@@ -1,0 +1,589 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
+import type { Build, Contribution } from '../../src/core/engine/types.ts';
+import { api, type CharEntry, type CharacterResponse, type Status } from './api.ts';
+import { Settings } from './Settings.tsx';
+
+const TYPE_LABEL: Record<string, string> = {
+  Physical: 'Physical',
+  Pierce: 'Piercing',
+  Fire: 'Fire',
+  Cold: 'Cold',
+  Lightning: 'Lightning',
+  Poison: 'Acid',
+  Life: 'Vitality',
+  Aether: 'Aether',
+  Chaos: 'Chaos',
+  SlowPhysical: 'Internal Trauma',
+  SlowBleeding: 'Bleeding',
+  SlowFire: 'Burn',
+  SlowCold: 'Frostburn',
+  SlowLightning: 'Electrocute',
+  SlowPoison: 'Poison',
+  SlowLife: 'Vitality Decay',
+};
+const typeClass = (t: string) => 't-' + t.replace(/^Slow/, '').toLowerCase();
+
+export function n(x: number, digits = 0): string {
+  const d = Math.abs(x) < 100 && !Number.isInteger(Math.round(x * 10) / 10) ? Math.max(digits, 1) : digits;
+  return x.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 });
+}
+const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
+
+const TABS = ['Overview', 'Equipment', 'Skills', 'Pets', 'All stats'] as const;
+type Tab = (typeof TABS)[number];
+
+export function App() {
+  const [status, setStatus] = useState<Status>();
+  const [chars, setChars] = useState<CharEntry[]>([]);
+  const [id, setId] = useState<string>();
+  const [data, setData] = useState<CharacterResponse>();
+  const [edited, setEdited] = useState(false);
+  const [tab, setTab] = useState<Tab>('Overview');
+  const [error, setError] = useState('');
+  const [showSettings, setShowSettings] = useState(false);
+
+  const refresh = async () => {
+    try {
+      const s = await api.status();
+      setStatus(s);
+      if (!s.ready) setShowSettings(true);
+      const list = await api.characters();
+      setChars(list);
+      setId((cur) => (cur && list.some((c) => c.id === cur) ? cur : list[0]?.id));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  useEffect(() => {
+    void refresh();
+  }, []);
+  useEffect(() => {
+    if (!id || !status?.ready) return;
+    let stale = false;
+    setError('');
+    api
+      .character(id)
+      .then((d) => {
+        if (stale) return;
+        setData(d);
+        setEdited(false);
+      })
+      .catch((e) => !stale && setError((e as Error).message));
+    return () => {
+      stale = true;
+    };
+  }, [id, status?.ready]);
+
+  /** Re-run the simulation with a changed build (the save file is never touched). */
+  const change = (fn: (b: Build) => void) => {
+    if (!data) return;
+    const build: Build = structuredClone(data.build);
+    fn(build);
+    api
+      .simulate(build)
+      .then((sim) => {
+        setData({ ...data, build, sim });
+        setEdited(true);
+      })
+      .catch((e) => setError((e as Error).message));
+  };
+
+  const sim = data?.sim;
+  return (
+    <div className="app">
+      <header>
+        <h1>grimsim</h1>
+        <label className="picker">
+          <span>Character</span>
+          <select
+            value={id ?? ''}
+            onChange={(e) => setId(e.target.value)}
+          >
+            {chars.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} · {c.level} {c.className}
+                {c.source === 'ssh' ? ' (remote)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        {sim && (
+          <label className="picker">
+            <span>Difficulty</span>
+            <select value={sim.difficulty} onChange={(e) => change((b) => void (b.difficulty = Number(e.target.value)))}>
+              <option value={0}>Normal</option>
+              <option value={1}>Elite</option>
+              <option value={2}>Ultimate</option>
+            </select>
+          </label>
+        )}
+        <nav>
+          {TABS.map((t) => (
+            <button key={t} className={t === tab ? 'on' : ''} onClick={() => setTab(t)}>
+              {t}
+            </button>
+          ))}
+        </nav>
+        <button className="ghost" onClick={() => setShowSettings((v) => !v)}>
+          Sources
+        </button>
+      </header>
+      {showSettings && status && <Settings status={status} onChanged={refresh} onClose={() => setShowSettings(false)} />}
+      {error && <div className="banner bad">{error}</div>}
+      {status && !status.ready && <div className="banner bad">{status.error} Set the game directory under Sources.</div>}
+      {sim && (
+        <main>
+          <div className="title">
+            <h2>{sim.name}</h2>
+            <span>
+              Level {sim.level} {sim.className}
+            </span>
+            {edited && (
+              <button className="ghost" onClick={() => id && api.character(id).then((d) => (setData(d), setEdited(false)))}>
+                Changed from the save · reset
+              </button>
+            )}
+          </div>
+          {[...sim.warnings, ...(data?.saveWarnings.filter((w) => !/block (1|8) /.test(w)) ?? [])].map((w) => (
+            <div className="banner" key={w}>
+              {w}
+            </div>
+          ))}
+          {tab === 'Overview' && <Overview sim={sim} />}
+          {tab === 'Equipment' && <Equipment sim={sim} />}
+          {tab === 'Skills' && <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />}
+          {tab === 'Pets' && <Pets sim={sim} />}
+          {tab === 'All stats' && <AllStats sim={sim} />}
+        </main>
+      )}
+    </div>
+  );
+}
+
+// ---------- shared pieces ----------
+
+function Parts({ parts, unit }: { parts: Contribution[]; unit?: string }) {
+  const sorted = useMemo(() => [...parts].sort((a, b) => Math.abs(b.value) - Math.abs(a.value)), [parts]);
+  return (
+    <ul className="parts">
+      {sorted.map((p, i) => (
+        <li key={i}>
+          <b className={p.value < 0 ? 'neg' : ''}>
+            {p.value > 0 ? '+' : ''}
+            {n(p.value, 1)}
+            {unit}
+          </b>
+          <span>{p.source.name}</span>
+          {p.source.detail && <i>{p.source.detail}</i>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Stat({ s, value }: { s: StatValue; value?: string }) {
+  const [open, setOpen] = useState(false);
+  const unit = s.unit === '-%' ? '%' : s.unit;
+  const can = s.parts.length > 0;
+  return (
+    <div className={'stat' + (open ? ' open' : '')}>
+      <button className="row" disabled={!can} onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <span className="label">{s.label}</span>
+        <span className="value">
+          {value ?? n(s.value, 1) + unit}
+        </span>
+      </button>
+      {s.note && <div className="note">{s.note}</div>}
+      {open && <Parts parts={s.parts} unit={unit} />}
+    </div>
+  );
+}
+
+function Panel({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
+  return (
+    <section className="panel">
+      <h3>
+        {title}
+        {aside && <small>{aside}</small>}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+// ---------- overview ----------
+
+function Overview({ sim }: { sim: SimResult }) {
+  return (
+    <div className="grid">
+      {sim.sheet.map((g) => (
+        <Panel key={g.title} title={g.title}>
+          {g.stats.map((s) => (
+            <Stat key={s.key} s={s} />
+          ))}
+        </Panel>
+      ))}
+      <Panel title="Resistances" aside="effective / total before cap">
+        {sim.resistances.map((r) => (
+          <ResistRow key={r.type} r={r} />
+        ))}
+      </Panel>
+      <Panel title="Damage bonuses" aside="includes attribute bonus">
+        {sim.damageBonuses
+          .filter((s) => s.value)
+          .map((s) => (
+            <Stat key={s.key} s={s} />
+          ))}
+        {sim.conversions.length > 0 && (
+          <div className="convlist">
+            <h4>Conversion</h4>
+            {sim.conversions.map((c, i) => (
+              <div key={i} className="conv">
+                {n(c.pct)}% <span className={typeClass(c.from)}>{TYPE_LABEL[c.from] ?? c.from}</span> → <span className={typeClass(c.to)}>{TYPE_LABEL[c.to] ?? c.to}</span>
+                <i>{c.source.name}</i>
+              </div>
+            ))}
+          </div>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+function ResistRow({ r }: { r: SimResult['resistances'][number] }) {
+  const [open, setOpen] = useState(false);
+  const over = r.total - r.cap;
+  const cls = r.total < r.cap && r.cap < 100 ? (r.effective < 40 ? 'low' : 'mid') : 'ok';
+  return (
+    <div className={'stat' + (open ? ' open' : '')}>
+      <button className="row" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <span className={'label ' + typeClass(r.type)}>{r.label}</span>
+        <span className={'value res-' + cls}>
+          {n(r.effective)}%{r.cap < 100 && <small>{over > 0 ? ` +${n(over)} over` : over < 0 ? ` ${n(over)} to cap` : ' at cap'}</small>}
+        </span>
+      </button>
+      {open && (
+        <>
+          <Parts parts={r.parts} unit="%" />
+          {r.capParts.length > 1 && (
+            <>
+              <div className="note">Maximum {r.cap}%</div>
+              <Parts parts={r.capParts} unit="%" />
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------- equipment ----------
+
+function Equipment({ sim }: { sim: SimResult }) {
+  return (
+    <>
+      <div className="grid items">
+        {sim.items.map((it) => (
+          <ItemCard key={it.slot} it={it} />
+        ))}
+      </div>
+      {sim.sets.length > 0 && (
+        <div className="grid">
+          {sim.sets.map((s) => (
+            <Panel key={s.name} title={s.name} aside={`${s.count} of ${s.total} pieces`}>
+              {s.lines.map((l, i) => (
+                <div key={i} className="line">
+                  {l}
+                </div>
+              ))}
+            </Panel>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ItemCard({ it }: { it: ItemView }) {
+  return (
+    <section className="panel item">
+      <div className="slot">{it.slot}</div>
+      <h3 className={'rarity-' + it.rarity.toLowerCase()}>{it.name}</h3>
+      <div className="meta">
+        {it.rarity} · level {it.level}
+        {it.set ? ` · ${it.set}` : ''}
+      </div>
+      {it.parts.map((p) => (
+        <div key={p.role} className="part">
+          {p.role !== 'base' && (
+            <h4>
+              {p.role}: {p.name}
+            </h4>
+          )}
+          {p.lines.map((l, i) => (
+            <div key={i} className={'line' + (l.startsWith('Pets:') ? ' pet' : '')}>
+              {l}
+            </div>
+          ))}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+// ---------- skills ----------
+
+function Skills({ sim, onToggle }: { sim: SimResult; onToggle: (record: string, on: boolean) => void }) {
+  const groups = useMemo(() => {
+    const m = new Map<string, SkillView[]>();
+    for (const s of sim.skills) m.set(s.group, [...(m.get(s.group) ?? []), s]);
+    return [...m];
+  }, [sim]);
+  return (
+    <div className="grid skills">
+      {groups.map(([g, list]) => (
+        <Panel key={g} title={g} aside={`${list.length}`}>
+          {list.map((s) => (
+            <SkillRow key={s.record} s={s} onToggle={onToggle} />
+          ))}
+        </Panel>
+      ))}
+    </div>
+  );
+}
+
+function SkillRow({ s, onToggle }: { s: SkillView; onToggle: (record: string, on: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  const bonus = s.level - s.base;
+  return (
+    <div className={'stat skill' + (open ? ' open' : '')}>
+      <button className="row" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <span className="label">
+          {s.parent && <em>↳ </em>}
+          {s.name}
+          {s.applied && <mark title="Its stats are counted on the character">active</mark>}
+          {s.boundProc && <mark className="proc">{s.boundProc}</mark>}
+        </span>
+        <span className="value">
+          {s.level}
+          {s.group !== 'Devotion' && <small>/{s.cap}</small>}
+          {bonus > 0 && <small className="plus"> ({s.base}+{bonus})</small>}
+        </span>
+      </button>
+      {open && (
+        <div className="detail">
+          {s.toggleable && (
+            <label className="toggle">
+              <input type="checkbox" checked={s.applied} onChange={(e) => onToggle(s.record, e.target.checked)} />
+              Count this skill's bonuses as active
+            </label>
+          )}
+          {s.levelParts.length > 1 && <Parts parts={s.levelParts} />}
+          {s.lines.map((l, i) => (
+            <div key={i} className="line">
+              {l}
+            </div>
+          ))}
+          {s.petLines.length > 0 && <h4>Bonus to all pets</h4>}
+          {s.petLines.map((l, i) => (
+            <div key={i} className="line pet">
+              {l}
+            </div>
+          ))}
+          {s.attack && <Attack a={s.attack} />}
+          <div className="rec">{s.record}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- damage ----------
+
+function Attack({ a }: { a: AttackView }) {
+  const d = a.damage;
+  if (!d.lines.length) return null;
+  return (
+    <div className="attack">
+      <div className="head">
+        <b>{a.name}</b>
+        <span className="total">
+          {range(d.totalMin, d.totalMax)}
+          {d.dotPerSecond > 0 && <small> + {n(d.dotPerSecond)}/s</small>}
+        </span>
+      </div>
+      {a.notes.length > 0 && <div className="note">{a.notes.join(' · ')}</div>}
+      <table>
+        <thead>
+          <tr>
+            <th>Type</th>
+            <th>Base</th>
+            <th>Converted</th>
+            <th>Bonus</th>
+            <th>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          {d.lines.map((l) => (
+            <tr key={l.type} className={l.finalMax < 0.5 ? 'gone' : ''}>
+              <td className={typeClass(l.type)}>{TYPE_LABEL[l.type] ?? l.type}</td>
+              <td>{range(l.baseMin, l.baseMax)}</td>
+              <td>{range(l.min, l.max)}</td>
+              <td title={l.pctParts.map((p) => `${n(p.value, 1)}% ${p.source.name}`).join('\n')}>+{n(l.pct)}%</td>
+              <td>
+                {range(l.finalMin, l.finalMax)}
+                {l.type.startsWith('Slow') && '/s'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {d.flows.map((f, i) => (
+        <div key={i} className="flow">
+          <span className={typeClass(f.from)}>
+            {n(f.unconvertedAvg)} {TYPE_LABEL[f.from] ?? f.from}
+          </span>
+          {' → '}
+          <span className={typeClass(f.to)}>
+            {n(f.finalAvg)} {TYPE_LABEL[f.to] ?? f.to}
+          </span>
+          <i>
+            {n(f.pct)}% converted by {f.source.name}
+            {f.stage === 0 ? ' (skill)' : ''}
+          </i>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---------- pets ----------
+
+function Pets({ sim }: { sim: SimResult }) {
+  if (!sim.pets.length) return <div className="banner">This character has no summons.</div>;
+  return (
+    <div className="pets">
+      <aside>
+        <Panel title="Bonuses to all pets">
+          {sim.petBonuses.map((s) => (
+            <Stat key={s.key} s={s} />
+          ))}
+          {sim.petConversions.length > 0 && (
+            <div className="convlist">
+              <h4>Conversion</h4>
+              {sim.petConversions.map((c, i) => (
+                <div key={i} className="conv">
+                  {n(c.pct)}% <span className={typeClass(c.from)}>{TYPE_LABEL[c.from] ?? c.from}</span> → <span className={typeClass(c.to)}>{TYPE_LABEL[c.to] ?? c.to}</span>
+                  <i>{c.source.name}</i>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+      </aside>
+      <div className="summons">
+        {sim.pets.map((p) => (
+          <PetCard key={p.skill} p={p} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PetCard({ p }: { p: PetView }) {
+  const [vi, setVi] = useState(0);
+  const v = p.variants[Math.min(vi, p.variants.length - 1)];
+  const [showCount, setShowCount] = useState(false);
+  return (
+    <section className="panel pet">
+      <h3>
+        {p.skillName}
+        <small>
+          level {p.level}
+          {p.source.detail ? ` · ${p.source.detail}` : ''}
+        </small>
+      </h3>
+      <div className="meta">
+        <button className="link" onClick={() => setShowCount((x) => !x)}>
+          {p.count} summoned
+        </button>
+        {p.timeToLive ? ` · lasts ${n(p.timeToLive)}s` : ' · permanent'}
+        {p.cooldown ? ` · ${n(p.cooldown, 1)}s recharge` : ''}
+        {p.scalesWithPlayer && <mark>scales with player damage, not pet bonuses</mark>}
+      </div>
+      {showCount && <Parts parts={p.countParts} />}
+      {p.variants.length > 1 && (
+        <div className="variants">
+          {p.variants.map((x, i) => (
+            <button key={x.record} className={i === vi ? 'on' : ''} onClick={() => setVi(i)} title={x.record}>
+              {x.name} {n(x.share * 100)}%
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="petbody">
+        <div>
+          <h4>
+            {v.name} <small>~{n(v.dpsEstimate)} dps each (rough)</small>
+          </h4>
+          {v.stats.map((s) => (
+            <Stat key={s.key} s={s} />
+          ))}
+          <h4>Resistances</h4>
+          <div className="reslist">
+            {v.resistances
+              .filter((r) => r.value)
+              .map((r) => (
+                <span key={r.type} title={r.parts.map((x) => `${n(x.value)}% ${x.source.name}`).join('\n')}>
+                  <em className={typeClass(r.type)}>{r.label.replace(' Resistance', '')}</em> {n(r.value)}%
+                </span>
+              ))}
+          </div>
+          {v.passives.length > 0 && <h4>Passives and auras</h4>}
+          {v.passives.map((ps) => (
+            <details key={ps.name}>
+              <summary>
+                {ps.name} <small>level {ps.level}</small>
+              </summary>
+              {ps.lines.map((l, i) => (
+                <div key={i} className="line">
+                  {l}
+                </div>
+              ))}
+            </details>
+          ))}
+        </div>
+        <div>
+          {v.attacks.map((a) => (
+            <Attack key={a.name + (a.record ?? '')} a={a} />
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ---------- all stats ----------
+
+function AllStats({ sim }: { sim: SimResult }) {
+  const [q, setQ] = useState('');
+  const f = (s: StatValue) => !q || (s.label + ' ' + s.key + ' ' + s.parts.map((p) => p.source.name).join(' ')).toLowerCase().includes(q.toLowerCase());
+  return (
+    <>
+      <input className="search" placeholder="Filter by stat or by source (item, skill, constellation)…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="grid">
+        <Panel title="Character" aside="raw totals from every source">
+          {sim.allStats.filter(f).map((s) => (
+            <Stat key={s.key} s={s} />
+          ))}
+        </Panel>
+        <Panel title="Pets" aside="bonuses granted to all pets">
+          {sim.petBonuses.filter(f).map((s) => (
+            <Stat key={s.key} s={s} />
+          ))}
+        </Panel>
+      </div>
+    </>
+  );
+}

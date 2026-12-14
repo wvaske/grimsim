@@ -1,0 +1,164 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, normalize, resolve } from 'node:path';
+import { GameDB } from '../core/gamedb.ts';
+import { parseCharacter } from '../core/save/parse.ts';
+import { buildFromSave } from '../core/engine/build.ts';
+import { simulate } from '../core/engine/sim.ts';
+import type { Build } from '../core/engine/types.ts';
+import { loadConfig, saveConfig, type Config } from './config.ts';
+import { pullSaves } from './ssh.ts';
+
+let config = loadConfig();
+let db: GameDB | undefined;
+let dbError = '';
+const REMOTE_MIRROR = resolve('.cache/remote-save');
+
+function openDb(): void {
+  db = undefined;
+  dbError = '';
+  if (!config.gameDir) {
+    dbError = 'No game directory configured.';
+    return;
+  }
+  try {
+    const t = Date.now();
+    db = new GameDB(config.gameDir);
+    console.log(`game database loaded from ${config.gameDir} in ${Date.now() - t} ms`);
+  } catch (e) {
+    dbError = (e as Error).message;
+  }
+}
+openDb();
+
+interface CharEntry {
+  id: string;
+  source: 'local' | 'ssh';
+  file: string;
+  name: string;
+  level: number;
+  className: string;
+  hardcore: boolean;
+  modified: number;
+}
+
+function listCharacters(): CharEntry[] {
+  const out: CharEntry[] = [];
+  const scan = (root: string, source: 'local' | 'ssh') => {
+    for (const group of ['main', 'user']) {
+      const dir = join(root, group);
+      if (!existsSync(dir)) continue;
+      for (const d of readdirSync(dir)) {
+        const file = join(dir, d, 'player.gdc');
+        if (!existsSync(file)) continue;
+        try {
+          const c = parseCharacter(readFileSync(file));
+          out.push({ id: `${source}:${group}/${d}`, source, file, name: c.name, level: c.bio?.level ?? c.level, className: db?.tag(c.classTag) ?? '', hardcore: !!c.hardcore, modified: statSync(file).mtimeMs });
+        } catch (e) {
+          console.warn(`cannot read ${file}: ${(e as Error).message}`);
+        }
+      }
+    }
+  };
+  if (config.saveDir) scan(config.saveDir, 'local');
+  if (existsSync(REMOTE_MIRROR)) scan(REMOTE_MIRROR, 'ssh');
+  return out.sort((a, b) => b.level - a.level);
+}
+
+function characterFile(id: string): string {
+  const e = listCharacters().find((c) => c.id === id);
+  if (!e) throw new HttpError(404, `unknown character ${id}`);
+  return e.file;
+}
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function needDb(): GameDB {
+  if (!db) throw new HttpError(409, dbError || 'Game database not loaded.');
+  return db;
+}
+
+async function body(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const s = Buffer.concat(chunks).toString('utf8');
+  return s ? JSON.parse(s) : {};
+}
+
+async function api(req: IncomingMessage, url: URL): Promise<unknown> {
+  const p = url.pathname;
+  if (p === '/api/status') {
+    return { ready: !!db, error: dbError, config: { ...config, ssh: config.ssh ? { ...config.ssh } : undefined }, databases: db?.sources ?? [] };
+  }
+  if (p === '/api/config' && req.method === 'POST') {
+    const next = (await body(req)) as Partial<Config>;
+    const gameChanged = next.gameDir !== undefined && next.gameDir !== config.gameDir;
+    config = { ...config, ...next };
+    saveConfig(config);
+    if (gameChanged) openDb();
+    return { ok: true, ready: !!db, error: dbError };
+  }
+  if (p === '/api/characters') return listCharacters().map(({ file: _f, ...c }) => c);
+  if (p === '/api/character') {
+    const d = needDb();
+    const save = parseCharacter(readFileSync(characterFile(url.searchParams.get('id') ?? '')));
+    const build = buildFromSave(save);
+    const diff = url.searchParams.get('difficulty');
+    if (diff !== null) {
+      const d = Number(diff);
+      if (![0, 1, 2].includes(d)) throw new HttpError(400, 'difficulty must be 0, 1 or 2');
+      build.difficulty = d;
+    }
+    return { build, sim: simulate(d, build), saveWarnings: save.warnings };
+  }
+  if (p === '/api/simulate' && req.method === 'POST') {
+    return simulate(needDb(), (await body(req)) as Build);
+  }
+  if (p === '/api/ssh/pull' && req.method === 'POST') {
+    if (!config.ssh) throw new HttpError(400, 'No SSH source configured.');
+    return pullSaves(config.ssh, REMOTE_MIRROR);
+  }
+  throw new HttpError(404, 'not found');
+}
+
+const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon' };
+const DIST = resolve('dist');
+
+function serveStatic(url: URL, res: ServerResponse): void {
+  let path = '/';
+  try {
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    // malformed escape: serve the app shell
+  }
+  let rel = normalize(path).replace(/^([/\\])+/, '');
+  if (!rel || !existsSync(join(DIST, rel)) || statSync(join(DIST, rel)).isDirectory()) rel = 'index.html';
+  const file = join(DIST, rel);
+  if (!file.startsWith(DIST) || !existsSync(file)) {
+    res.writeHead(404, { 'content-type': 'text/plain' }).end('UI not built. Run: npm run build');
+    return;
+  }
+  res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
+    const out = await api(req, url);
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : 500;
+    if (status === 500) console.error(e);
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: (e as Error).message }));
+  }
+});
+
+// Local use only: bind to loopback.
+server.listen(config.port, '127.0.0.1', () => console.log(`grimsim listening on http://127.0.0.1:${config.port}`));

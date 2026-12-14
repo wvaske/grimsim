@@ -6,11 +6,41 @@ It reads everything from your own copy of the game. No game data ships with this
 project: you point it at a Grim Dawn install (or a copy of its `database/` and
 `resources/` folders) and at a save folder, local or over SSH.
 
-Status: early. Working so far:
+## What works
 
-- `src/core/arz.ts`, `arc.ts`: game database and text archive readers
-- `src/core/save/`: character (`player.gdc`) and shared stash (`transfer.gst`) parsers
-- `src/core/engine/`: the simulation engine (in progress)
+- Import a character save and simulate it: attributes, health, energy, offensive and
+  defensive ability, armor per hit location, resistances with caps and difficulty
+  penalties, damage bonuses, skill levels with their +skill sources
+- Every number expands into the items, skills and constellations it comes from
+- Pets: stats, resistances and per-attack damage for every summon (class skills, item
+  skills and celestial powers), with each damage conversion listed as
+  "x Physical -> y Vitality, converted by <item>"
+- Saves from another machine over SSH (copied read-only into `.cache/remote-save`)
+
+Not built yet: hypothetical builds and side-by-side comparison, item database search,
+item roll quality, stash management and save editing.
+
+## Run
+
+    npm install
+    npm run build      # builds the UI into dist/
+    npm start          # http://127.0.0.1:4777
+
+Open Sources in the UI and set the Grim Dawn install directory and your save directory
+(or set `GD_GAME` / `GD_SAVE`). Remote saves use your system `ssh`/`scp`, so host aliases
+and keys from `~/.ssh/config` work.
+
+## Accuracy
+
+The formulas come from the game database where it has them (`combatformulas.dbr`,
+`playerlevels.dbr`, the difficulty attribute paks). Known gaps and assumptions:
+
+- Item stats use the database values; the per-item random roll (seed) is not applied
+- Health and energy regeneration from attributes are not included
+- Temporary buffs and procs are listed but not counted; permanent toggles and passives are
+- Pet attribute bonuses to damage use the same cunning/spirit equations as the player
+- Duration damage is converted with its base type when the target type has a duration form
+- Pet damage per second is a rough estimate (basic attack rate plus specials on their delay)
 
 ## Requirements
 

@@ -21,7 +21,8 @@ export function extractStats(rec: Rec, level: number, source: Source, bag: Bag, 
   const scale = opts.scale ?? 1;
   const globalChance = numAt(rec.offensiveGlobalChance, level);
   for (const [key, raw] of Object.entries(rec)) {
-    if (!STAT_KEY.test(key) || NOT_STAT.test(key) || key.endsWith('Chance')) continue;
+    if (!STAT_KEY.test(key) || NOT_STAT.test(key)) continue;
+    if (key.endsWith('Chance') && key !== 'defensiveBlockChance') continue;
     if (opts.skip?.(key)) continue;
     const v = at(raw, level);
     if (typeof v !== 'number' || !v) continue;
@@ -29,11 +30,12 @@ export function extractStats(rec: Rec, level: number, source: Source, bag: Bag, 
     let src = source;
     // per-stat chance: offensiveFireMin -> offensiveFireChance, offensiveFireModifier -> offensiveFireModifierChance
     const stem = key.replace(/(Min|Max)$/, '');
-    const chance = numAt(rec[stem + 'Chance'], level);
+    const proc = /^(offensive|retaliation)/.test(key);
+    const chance = proc ? numAt(rec[stem + 'Chance'], level) : 0;
     if (chance > 0 && chance < 100) {
       value *= chance / 100;
       src = { ...source, detail: join(source.detail, `${fmt(chance)}% chance`) };
-    } else if (globalChance > 0 && globalChance < 100 && rec[stem.replace(/Modifier$/, '') + 'Global']) {
+    } else if (proc && globalChance > 0 && globalChance < 100 && rec[stem.replace(/Modifier$/, '') + 'Global']) {
       value *= globalChance / 100;
       src = { ...source, detail: join(source.detail, `${fmt(globalChance)}% chance`) };
     }

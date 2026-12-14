@@ -1,0 +1,1086 @@
+import type { Rec } from '../arz.ts';
+import { at, num, str, type GameDB } from '../gamedb.ts';
+import { Bag } from './bag.ts';
+import { evalEquation, extractSkillBonuses, extractStats, fmt, type SkillBonuses } from './collect.ts';
+import { runDamage, type DamageResult, type Vec } from './damage.ts';
+import { keyLabel } from './labels.ts';
+import type { Build, Contribution, Conversion, ItemRef, Slot, Source } from './types.ts';
+import { DAMAGE_TYPES, DOT_TYPES, ELEMENTAL, SLOTS, TYPE_LABEL } from './types.ts';
+
+// ---------- result types ----------
+
+export interface StatValue {
+  key: string;
+  label: string;
+  unit: string;
+  value: number;
+  parts: Contribution[];
+  note?: string;
+}
+
+export interface ResistView {
+  type: string;
+  label: string;
+  /** Sum of all sources including the difficulty penalty. */
+  total: number;
+  cap: number;
+  effective: number;
+  parts: Contribution[];
+  capParts: Contribution[];
+}
+
+export interface ItemPartView {
+  role: string;
+  record: string;
+  name: string;
+  lines: string[];
+}
+
+export interface ItemView {
+  slot: Slot;
+  name: string;
+  rarity: string;
+  level: number;
+  itemClass: string;
+  set?: string;
+  parts: ItemPartView[];
+}
+
+export interface AttackView {
+  name: string;
+  record?: string;
+  level?: number;
+  weaponPct: number;
+  cooldown?: number;
+  notes: string[];
+  damage: DamageResult;
+}
+
+export interface SkillView {
+  record: string;
+  name: string;
+  cls: string;
+  group: string;
+  base: number;
+  level: number;
+  cap: number;
+  levelParts: Contribution[];
+  /** Whether the skill's stats are applied to the character. */
+  applied: boolean;
+  /** Can be switched on/off in the build's toggles. */
+  toggleable: boolean;
+  boundProc?: string;
+  parent?: string;
+  lines: string[];
+  petLines: string[];
+  attack?: AttackView;
+}
+
+export interface PetVariant {
+  record: string;
+  name: string;
+  /** Share of spawns that are this variant (0..1). */
+  share: number;
+  level: number;
+  stats: StatValue[];
+  resistances: { type: string; label: string; value: number; parts: Contribution[] }[];
+  attacks: AttackView[];
+  /** Rough sustained damage per second: basic attacks plus special attacks on their delay. */
+  dpsEstimate: number;
+  passives: { name: string; level: number; lines: string[] }[];
+}
+
+export interface PetView {
+  skill: string;
+  skillName: string;
+  source: Source;
+  level: number;
+  count: number;
+  countParts: Contribution[];
+  timeToLive?: number;
+  cooldown?: number;
+  scalesWithPlayer: boolean;
+  variants: PetVariant[];
+}
+
+export interface SimResult {
+  name: string;
+  level: number;
+  className: string;
+  difficulty: number;
+  sheet: { title: string; stats: StatValue[] }[];
+  resistances: ResistView[];
+  damageBonuses: StatValue[];
+  allStats: StatValue[];
+  conversions: { from: string; to: string; pct: number; source: Source }[];
+  items: ItemView[];
+  sets: { name: string; count: number; total: number; lines: string[] }[];
+  skills: SkillView[];
+  pets: PetView[];
+  petBonuses: StatValue[];
+  petConversions: { from: string; to: string; pct: number; source: Source }[];
+  warnings: string[];
+}
+
+// ---------- helpers ----------
+
+const ARMOR_REGION: Record<string, string> = {
+  ArmorProtective_Head: 'Head',
+  ArmorProtective_Shoulders: 'Shoulders',
+  ArmorProtective_Chest: 'Torso',
+  ArmorProtective_Hands: 'Arms',
+  ArmorProtective_Legs: 'Legs',
+  ArmorProtective_Feet: 'Feet',
+};
+const SLOT_LABEL: Record<Slot, string> = {
+  head: 'Head',
+  amulet: 'Amulet',
+  chest: 'Chest',
+  legs: 'Legs',
+  feet: 'Feet',
+  hands: 'Hands',
+  ring1: 'Ring 1',
+  ring2: 'Ring 2',
+  waist: 'Belt',
+  shoulders: 'Shoulders',
+  medal: 'Medal',
+  relic: 'Relic',
+  mainhand: 'Main hand',
+  offhand: 'Off hand',
+};
+const RESISTS = ['Fire', 'Cold', 'Lightning', 'Poison', 'Pierce', 'Bleeding', 'Life', 'Aether', 'Chaos', 'Physical', 'Stun', 'Freeze', 'Petrify', 'Trap', 'TotalSpeedResistance', 'Knockdown', 'Sleep', 'Disruption', 'SlowLifeLeach', 'SlowManaLeach', 'Reflect', 'PercentCurrentLife'];
+const MODIFIER_CLASS = /^(Skill_Modifier|Skill_Transmuter|SkillSecondary_|Skill_ProjectileModifier|Skill_ProjectileTransmuter|Skill_SpawnPetTransmuter)/;
+const ALWAYS_ON = /^(Skill_Mastery$|Skill_Passive$|SkillBuff_Passive$|Skill_PassiveDualWieldWeapon$|Skill_PassiveShield$|Skill_Buff.*Toggled$)/;
+const NON_STAT_SKILL_FIELDS: [string, string][] = [
+  ['weaponDamagePct', '% Weapon Damage'],
+  ['skillCooldownTime', 's Skill Recharge'],
+  ['skillActiveDuration', 's Duration'],
+  ['skillManaCost', ' Energy Cost'],
+  ['skillTargetRadius', 'm Radius'],
+  ['skillTargetNumber', ' Target Maximum'],
+  ['skillProjectileNumber', ' Projectile(s)'],
+  ['spawnObjectsTimeToLive', 's Summon Lifespan'],
+  ['skillChanceWeight', '% Chance to be Used'],
+  ['damageAbsorptionPercent', '% Damage Absorption'],
+  ['lifeMonitorPercent', '% Health activation threshold'],
+];
+
+/** Format the stats in a bag as tooltip-style lines. */
+export function bagLines(bag: Bag): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const key of bag.keys()) {
+    const m = key.match(/^(.*)(Min|Max)$/);
+    if (m && /^(offensive|retaliation)/.test(key)) {
+      const stem = m[1];
+      if (seen.has(stem)) continue;
+      seen.add(stem);
+      const mn = bag.sum(stem + 'Min');
+      const mx = bag.sum(stem + 'Max') || mn;
+      const { label, unit } = keyLabel(stem + 'Min');
+      const l = label.replace(/ \(min\)$/, '');
+      const v = Math.abs(mn - mx) < 1e-9 || !mn ? fmt(mx || mn) : `${fmt(mn)}-${fmt(mx)}`;
+      out.push(unit === '%' ? `${v}% ${l}` : `${v} ${l}`);
+      continue;
+    }
+    const v = bag.sum(key);
+    if (!v) continue;
+    const { label, unit } = keyLabel(key);
+    const sign = v > 0 ? '+' : '';
+    if (unit === '%') out.push(`${sign}${fmt(v)}% ${label}`);
+    else if (unit === '-%') out.push(`-${fmt(v)}% ${label}`);
+    else out.push(`${sign}${fmt(v)} ${label}`);
+  }
+  for (const c of bag.conversions) if (c.pct) out.push(`${fmt(c.pct)}% ${typeList(c.from)} converted to ${typeList(c.to)}`);
+  return out;
+}
+
+function typeList(t: string): string {
+  return t
+    .split(';')
+    .map((x) => TYPE_LABEL[x] ?? x)
+    .join('/');
+}
+
+function recLines(rec: Rec, level: number, src: Source): string[] {
+  const b = new Bag();
+  extractStats(rec, level, src, b);
+  const lines: string[] = [];
+  for (const [k, suffix] of NON_STAT_SKILL_FIELDS) {
+    if (k === 'damageAbsorptionPercent') continue;
+    const v = num(rec[k], level);
+    if (v) lines.push(`${fmt(v)}${suffix}`);
+  }
+  return [...lines, ...bagLines(b)];
+}
+
+function stat(key: string, label: string, unit: string, value: number, parts: Contribution[], note?: string): StatValue {
+  return { key, label, unit, value, parts: parts.filter((p) => p.value), note };
+}
+
+// ---------- the simulation ----------
+
+interface SkillState {
+  path: string;
+  rec: Rec;
+  /** Record carrying the stats (the buff record for buff skills). */
+  statRec: Rec;
+  linked?: Rec;
+  cls: string;
+  name: string;
+  group: string;
+  base: number;
+  level: number;
+  cap: number;
+  levelParts: Contribution[];
+  parent?: SkillState;
+  children: SkillState[];
+  applied: boolean;
+  toggleable: boolean;
+  source: Source;
+  kind: 'class' | 'devotion' | 'item';
+}
+
+export function simulate(db: GameDB, build: Build): SimResult {
+  const warnings: string[] = [];
+  const player = new Bag();
+  const petBag = new Bag();
+  const bonuses: SkillBonuses = { skills: [], masteries: [], all: [] };
+  const L = build.level;
+  const pc = db.get('records/creatures/pc/malepc01.dbr') ?? {};
+  const levels = db.get('records/creatures/pc/playerlevels.dbr') ?? {};
+  const formulas = db.get('records/game/combatformulas.dbr') ?? {};
+  const engine = db.get('records/game/gameengine.dbr') ?? {};
+
+  // ----- items -----
+  const items: ItemView[] = [];
+  const armorBySlot = new Map<string, Contribution[]>();
+  const setCounts = new Map<string, Set<string>>();
+  const itemSkills: { path: string; level: number; source: Source }[] = [];
+  const itemModifiers: { target: string; modifier: string; source: Source }[] = [];
+
+  const addPetBonus = (rec: Rec, level: number, source: Source, into = petBag) => {
+    const pb = db.get(str(rec.petBonusName));
+    if (pb) extractStats(pb, level, source, into);
+  };
+
+  const scanGrants = (rec: Rec, level: number, source: Source) => {
+    const sk = str(rec.itemSkillName, level);
+    if (sk) {
+      const lv = num(rec.itemSkillLevel, level) || evalEquation(rec.itemSkillLevelEq, { itemLevel: num(rec.itemLevel) }) || 1;
+      if (!Array.isArray(rec.itemSkillLevel) || num(rec.itemSkillLevel, level) > 0) itemSkills.push({ path: sk.toLowerCase(), level: Math.max(1, Math.round(lv)), source });
+    }
+    for (let i = 1; i <= 6; i++) {
+      const target = str(rec['modifiedSkillName' + i], level);
+      const modifier = str(rec['modifierSkillName' + i], level);
+      if (target && modifier) itemModifiers.push({ target: target.toLowerCase(), modifier: modifier.toLowerCase(), source });
+    }
+  };
+
+  for (const slot of SLOTS) {
+    const ref: ItemRef | undefined = build.equipment[slot];
+    if (!ref) continue;
+    const base = db.get(ref.base);
+    if (!base) {
+      warnings.push(`${SLOT_LABEL[slot]}: unknown item record ${ref.base}`);
+      continue;
+    }
+    const cls = str(base.Class);
+    const isWeapon = cls.startsWith('Weapon');
+    const view: ItemView = { slot, name: '', rarity: str(base.itemClassification) || 'Common', level: num(base.levelRequirement), itemClass: cls, parts: [] };
+    const nameOf = (rec: Rec, role: string): string => {
+      if (role === 'base') {
+        return [db.tag(base.itemQualityTag), db.tag(base.itemStyleTag), db.tag(base.itemNameTag) || db.tag(base.description)].filter(Boolean).join(' ');
+      }
+      return db.tag(rec.lootRandomizerName) || db.tag(rec.itemNameTag) || db.tag(rec.description) || str(rec.FileDescription) || role;
+    };
+    const partDefs: [string, string | undefined][] = [
+      ['base', ref.base],
+      ['prefix', ref.prefix],
+      ['suffix', ref.suffix],
+      ['ascended affix', ref.ascendant],
+      ['crafting bonus', ref.modifier],
+      ['component', ref.component],
+      ['completion bonus', ref.relicBonus],
+      ['augment', ref.augment],
+    ];
+    const names: Record<string, string> = {};
+    for (const [role, path] of partDefs) {
+      if (!path) continue;
+      const rec = role === 'base' ? base : db.get(path);
+      if (!rec) {
+        warnings.push(`${SLOT_LABEL[slot]}: unknown ${role} record ${path}`);
+        continue;
+      }
+      names[role] = nameOf(rec, role);
+    }
+    view.name = [names.prefix, names.base, names.suffix].filter(Boolean).join(' ');
+    for (const [role, path] of partDefs) {
+      if (!path) continue;
+      const rec = role === 'base' ? base : db.get(path);
+      if (!rec) continue;
+      const source: Source = { kind: 'item', name: view.name, detail: role === 'base' ? SLOT_LABEL[slot] : `${SLOT_LABEL[slot]}, ${role}: ${names[role]}` };
+      const region = ARMOR_REGION[cls];
+      const partBag = new Bag();
+      extractStats(rec, 1, source, partBag, {
+        skip: (k) => {
+          // armor on an armor piece (and on its component) protects only that hit location
+          if (k === 'defensiveProtection' && region && (role === 'base' || role === 'component' || role === 'prefix' || role === 'suffix')) return true;
+          // an off-hand weapon's own damage is not part of main-hand attacks
+          if (slot === 'offhand' && isWeapon && role === 'base' && /^offensive\w+(Min|Max)$/.test(k) && !/Modifier/.test(k)) return true;
+          return false;
+        },
+      });
+      if (region) {
+        const a = num(rec.defensiveProtection);
+        if (a && (role === 'base' || role === 'component' || role === 'prefix' || role === 'suffix')) {
+          const l = armorBySlot.get(region) ?? [];
+          l.push({ value: a, source });
+          armorBySlot.set(region, l);
+        }
+      }
+      player.merge(partBag);
+      extractSkillBonuses(rec, source, bonuses);
+      addPetBonus(rec, 1, source);
+      scanGrants(rec, 1, source);
+      const lines = recLines(rec, 1, source);
+      const sb: SkillBonuses = { skills: [], masteries: [], all: [] };
+      extractSkillBonuses(rec, source, sb);
+      for (const s of sb.skills) lines.push(`+${s.levels} to ${skillDisplayName(db, s.skill)}`);
+      for (const s of sb.masteries) lines.push(`+${s.levels} to all skills in ${skillDisplayName(db, s.mastery)}`);
+      for (const s of sb.all) lines.push(`+${s.levels} to all skills`);
+      const pb = db.get(str(rec.petBonusName));
+      if (pb) for (const l of recLines(pb, 1, source)) lines.push(`Pets: ${l}`);
+      if (rec.itemSkillName) lines.push(`Grants skill: ${skillDisplayName(db, str(rec.itemSkillName))}`);
+      view.parts.push({ role, record: path, name: names[role] ?? role, lines });
+    }
+    const setName = str(base.itemSetName);
+    if (setName) {
+      const s = setCounts.get(setName.toLowerCase()) ?? new Set<string>();
+      s.add(ref.base.toLowerCase());
+      setCounts.set(setName.toLowerCase(), s);
+      view.set = db.tag(db.get(setName)?.setName);
+    }
+    items.push(view);
+  }
+
+  // ----- set bonuses -----
+  const sets: SimResult['sets'] = [];
+  for (const [path, members] of setCounts) {
+    const rec = db.get(path);
+    if (!rec) continue;
+    const count = members.size;
+    const name = db.tag(rec.setName) || path;
+    const source: Source = { kind: 'set', name, detail: `${count} pieces` };
+    extractStats(rec, count, source, player);
+    const sb: SkillBonuses = { skills: [], masteries: [], all: [] };
+    for (let i = 1; i <= 6; i++) {
+      const s = str(rec['augmentSkillName' + i]);
+      const l = num(rec['augmentSkillLevel' + i], count);
+      if (s && l) sb.skills.push({ skill: s.toLowerCase(), levels: l, source });
+      const m = str(rec['augmentMasteryName' + i]);
+      const ml = num(rec['augmentMasteryLevel' + i], count);
+      if (m && ml) sb.masteries.push({ mastery: m.toLowerCase(), levels: ml, source });
+    }
+    const all = num(rec.augmentAllLevel, count);
+    if (all) sb.all.push({ levels: all, source });
+    bonuses.skills.push(...sb.skills);
+    bonuses.masteries.push(...sb.masteries);
+    bonuses.all.push(...sb.all);
+    addPetBonus(rec, count, source);
+    scanGrants(rec, count, source);
+    const lines = recLines(rec, count, source);
+    for (const s of sb.skills) lines.push(`+${s.levels} to ${skillDisplayName(db, s.skill)}`);
+    sets.push({ name, count, total: Array.isArray(rec.setMembers) ? rec.setMembers.length : 0, lines });
+  }
+
+  // ----- skills: discover, link modifiers to their base skill, compute levels -----
+  const skills = new Map<string, SkillState>();
+  const mkSkill = (path: string, base: number, kind: SkillState['kind'], source?: Source): SkillState | undefined => {
+    const rec = db.get(path);
+    if (!rec) {
+      if (!path.includes('/default/')) warnings.push(`unknown skill record ${path}`);
+      return undefined;
+    }
+    const linked = db.get(str(rec.buffSkillName)) ?? db.get(str(rec.petSkillName));
+    const cls = str(rec.Class) || rec._class || '';
+    const name = db.tag(rec.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(rec.FileDescription) || path.split('/').pop()!;
+    const group = kind === 'devotion' ? 'Devotion' : kind === 'item' ? 'Granted by items' : masteryName(db, path);
+    const s: SkillState = {
+      path,
+      rec,
+      linked,
+      statRec: rec.buffSkillName && linked ? linked : rec,
+      cls,
+      name,
+      group,
+      base,
+      level: base,
+      cap: base,
+      levelParts: [],
+      children: [],
+      applied: false,
+      toggleable: false,
+      kind,
+      source: source ?? { kind: kind === 'devotion' ? 'devotion' : cls === 'Skill_Mastery' ? 'mastery' : 'skill', name },
+    };
+    skills.set(path, s);
+    return s;
+  };
+
+  for (const [path, pts] of Object.entries(build.skills)) {
+    if (pts <= 0 || path.includes('/default/') || path.includes('potionmodifiers')) continue;
+    const kind = path.includes('/devotion/') ? 'devotion' : 'class';
+    mkSkill(path, pts, kind);
+  }
+  // class tree order gives each modifier its base skill
+  const trees = new Set<string>();
+  for (const p of skills.keys()) {
+    const m = p.match(/^(records\/skills\/playerclass(\d+)\/)_classtraining_class\d+\.dbr$/);
+    if (m) trees.add(`${m[1]}_classtree_class${m[2]}.dbr`);
+  }
+  const parentOf = new Map<string, string>();
+  for (const t of trees) {
+    const tree = db.get(t);
+    if (!tree) continue;
+    let last: string | undefined;
+    for (let i = 1; i <= 80; i++) {
+      const p = str(tree['skillName' + i]).toLowerCase();
+      if (!p) continue;
+      const c = db.classOf(p) ?? '';
+      if (MODIFIER_CLASS.test(c)) {
+        if (last) parentOf.set(p, last);
+      } else last = p;
+    }
+  }
+  for (const s of skills.values()) {
+    const pp = parentOf.get(s.path);
+    const parent = pp ? skills.get(pp) : undefined;
+    if (parent) {
+      s.parent = parent;
+      parent.children.push(s);
+    }
+  }
+  // effective levels
+  for (const s of skills.values()) {
+    if (s.kind === 'devotion') {
+      s.level = build.devotionLevels[s.path] && s.cls !== 'Skill_Passive' ? build.devotionLevels[s.path] : 1;
+      s.cap = s.level;
+      continue;
+    }
+    const max = num(s.rec.skillMaxLevel) || num(s.linked?.skillMaxLevel);
+    const ult = num(s.rec.skillUltimateLevel) || num(s.linked?.skillUltimateLevel);
+    s.cap = ult || max || s.base;
+    s.levelParts = [{ value: s.base, source: { kind: 'skill', name: 'Invested points' } }];
+    if (s.cls === 'Skill_Mastery') {
+      s.cap = max || s.base;
+      continue;
+    }
+    const mastery = s.path.replace(/[^/]+$/, '').replace(/\/$/, '');
+    for (const b of bonuses.skills) if (b.skill === s.path) s.levelParts.push({ value: b.levels, source: b.source });
+    for (const b of bonuses.masteries) if (b.mastery.startsWith(mastery + '/')) s.levelParts.push({ value: b.levels, source: b.source });
+    for (const b of bonuses.all) s.levelParts.push({ value: b.levels, source: b.source });
+    const want = s.levelParts.reduce((a, p) => a + p.value, 0);
+    s.level = Math.min(want, Math.max(s.cap, s.base));
+  }
+  // item-granted skills and item skill modifiers
+  for (const g of itemSkills) {
+    if (skills.has(g.path)) continue;
+    const s = mkSkill(g.path, g.level, 'item', { kind: 'skill', name: '', detail: `granted by ${g.source.name}` });
+    if (s) {
+      s.source.name = s.name;
+      s.level = g.level;
+      s.cap = g.level;
+      s.levelParts = [{ value: g.level, source: g.source }];
+    }
+  }
+  const petSkillLevels = new Map<string, { level: number; source: Source }>();
+  for (const m of itemModifiers) {
+    const target = skills.get(m.target);
+    if (!target) continue; // modifies a skill this character does not have
+    const s = mkSkill(m.modifier, 1, 'item', { kind: 'skill', name: '', detail: `from ${m.source.name}` });
+    if (!s) continue;
+    s.name = `${target.name} modifier (${m.source.name})`;
+    s.source.name = s.name;
+    s.group = target.group;
+    s.levelParts = [{ value: 1, source: m.source }];
+    s.parent = target;
+    target.children.push(s);
+  }
+
+  // which skills apply their stats to the character
+  const explicit = (s: SkillState) => build.toggles[s.path];
+  for (const s of skills.values()) {
+    if (MODIFIER_CLASS.test(s.cls) && s.parent) continue; // decided with the parent below
+    const def = ALWAYS_ON.test(s.cls) || (s.kind === 'devotion' && s.cls === 'Skill_Passive');
+    // buffs, auras and conditional passives can be switched on or off; attacks and summons cannot
+    const buffLike = /Buff|PassiveOn|Shield/.test(s.cls) || !!s.rec.petBonusName || !!s.linked?.petBonusName;
+    s.toggleable = !/^(Skill_Mastery|Skill_Passive)$/.test(s.cls) && buffLike && !isDebuff(s) && !isSpawn(s.statRec) && hasCharacterStats(s.statRec, db);
+    s.applied = !isDebuff(s) && (explicit(s) ?? def);
+  }
+  // only one exclusive skill can be active
+  const excl = [...skills.values()].filter((s) => s.applied && (num(s.rec.exclusiveSkill) || num(s.linked?.exclusiveSkill)));
+  if (excl.length > 1) {
+    const keep = excl.find((s) => explicit(s) === true) ?? excl.sort((a, b) => b.base - a.base)[0];
+    for (const s of excl) if (s !== keep) s.applied = false;
+    warnings.push(`Several exclusive skills are learned; using ${keep.name}.`);
+  }
+  for (const s of skills.values()) if (MODIFIER_CLASS.test(s.cls) && s.parent) s.applied = s.parent.applied && !isDebuff(s);
+
+  for (const s of skills.values()) {
+    if (s.cls === 'SkillSecondary_PetModifier' && s.rec.petSkillName) {
+      petSkillLevels.set(str(s.rec.petSkillName).toLowerCase(), { level: s.level, source: s.source });
+      continue;
+    }
+    if (!s.applied) continue;
+    const src: Source = { ...s.source, detail: s.kind === 'devotion' ? s.source.detail : join(s.source.detail, `level ${s.level}`) };
+    // a modifier of an attack skill changes that skill, not the character sheet
+    const affectsCharacter = !s.parent || ALWAYS_ON.test(s.parent.cls) || s.parent.applied;
+    if (affectsCharacter && !isSpawn(s.statRec)) extractStats(s.statRec, s.level, src, player, { skip: (k) => k === 'petLimit' || k === 'petBurstSpawn' });
+    addPetBonus(s.rec, s.level, src);
+    if (s.linked && s.linked !== s.rec) addPetBonus(s.linked, s.level, src);
+  }
+
+  // ----- character sheet -----
+  const base = (name: string): Source => ({ kind: 'base', name });
+  const attr = (label: string, invested: number, flatKey: string, modKey: string) => {
+    const flat = player.sum(flatKey);
+    const mod = player.sum(modKey);
+    const value = (invested + flat) * (1 + mod / 100);
+    const parts: Contribution[] = [{ value: invested, source: base('Level and attribute points') }, ...player.list(flatKey)];
+    if (mod) parts.push({ value: value - invested - flat, source: { kind: 'attribute', name: `+${fmt(mod)}% ${label}`, detail: player.list(modKey).map((c) => `${c.source.name} ${fmt(c.value)}%`).join(', ') } });
+    return { value, parts, bonus: value - invested };
+  };
+  const phys = attr('Physique', build.physique, 'characterStrength', 'characterStrengthModifier');
+  const cun = attr('Cunning', build.cunning, 'characterDexterity', 'characterDexterityModifier');
+  const spi = attr('Spirit', build.spirit, 'characterIntelligence', 'characterIntelligenceModifier');
+  const lifePerPhys = num(levels.lifeIncrement) / (num(levels.strengthIncrement) || 8) || 2.5;
+  const lifePerCun = num(levels.lifeIncrementDexterity) / (num(levels.dexterityIncrement) || 8) || 1;
+  const lifePerSpi = num(levels.lifeIncrementIntelligence) / (num(levels.intelligenceIncrement) || 8) || 1.5;
+  const manaPerSpi = num(levels.manaIncrement) / (num(levels.intelligenceIncrement) || 8) || 2;
+
+  const scaled = (flatParts: Contribution[], modKey: string, label: string) => {
+    const flat = flatParts.reduce((a, p) => a + p.value, 0);
+    const mod = player.sum(modKey);
+    const value = flat * (1 + mod / 100);
+    const parts = [...flatParts];
+    if (mod) parts.push({ value: value - flat, source: { kind: 'attribute', name: `+${fmt(mod)}% ${label}`, detail: player.list(modKey).map((c) => `${c.source.name} ${fmt(c.value)}%`).join(', ') } });
+    return { value, parts };
+  };
+  const health = scaled(
+    [
+      { value: build.baseHealth, source: base('Level and attribute points') },
+      { value: phys.bonus * lifePerPhys, source: { kind: 'attribute', name: `Bonus Physique (${fmt(lifePerPhys)} per point)` } },
+      { value: cun.bonus * lifePerCun, source: { kind: 'attribute', name: `Bonus Cunning (${fmt(lifePerCun)} per point)` } },
+      { value: spi.bonus * lifePerSpi, source: { kind: 'attribute', name: `Bonus Spirit (${fmt(lifePerSpi)} per point)` } },
+      ...player.list('characterLife'),
+    ],
+    'characterLifeModifier',
+    'Health',
+  );
+  const energy = scaled(
+    [{ value: build.baseEnergy, source: base('Level and attribute points') }, { value: spi.bonus * manaPerSpi, source: { kind: 'attribute', name: `Bonus Spirit (${fmt(manaPerSpi)} per point)` } }, ...player.list('characterMana')],
+    'characterManaModifier',
+    'Energy',
+  );
+  const abilityEq = (eq: unknown, flatKey: string, modKey: string, attrVal: number, attrName: string, label: string) => {
+    const flat = num(pc[flatKey]) + player.sum(flatKey);
+    const mod = player.sum(modKey);
+    const vars = { offensiveAbilityDV: flat, defensiveAbilityDV: flat, characterLevelDV: L, dexterityDV: attrVal, strengthDV: attrVal, bonusDV: 0, offensiveAbilityModifierDV: mod, defensiveAbilityModifierDV: mod };
+    const value = evalEquation(eq, vars);
+    const noMod = evalEquation(eq, { ...vars, offensiveAbilityModifierDV: 0, defensiveAbilityModifierDV: 0 });
+    const noAttr = evalEquation(eq, { ...vars, offensiveAbilityModifierDV: 0, defensiveAbilityModifierDV: 0, dexterityDV: 0, strengthDV: 0 });
+    const noFlat = evalEquation(eq, { ...vars, offensiveAbilityModifierDV: 0, defensiveAbilityModifierDV: 0, dexterityDV: 0, strengthDV: 0, offensiveAbilityDV: num(pc[flatKey]), defensiveAbilityDV: num(pc[flatKey]) });
+    const parts: Contribution[] = [{ value: noFlat, source: base(`Base at level ${L}`) }, ...player.list(flatKey), { value: noMod - noAttr, source: { kind: 'attribute', name: `${attrName} (${fmt(attrVal)})` } }];
+    if (mod) parts.push({ value: value - noMod, source: { kind: 'attribute', name: `+${fmt(mod)}% ${label}`, detail: player.list(modKey).map((c) => `${c.source.name} ${fmt(c.value)}%`).join(', ') } });
+    return { value, parts };
+  };
+  const oa = abilityEq(formulas.offensiveAbilityEquation, 'characterOffensiveAbility', 'characterOffensiveAbilityModifier', cun.value, 'Cunning', 'Offensive Ability');
+  const da = abilityEq(formulas.defensiveAbilityEquation, 'characterDefensiveAbility', 'characterDefensiveAbilityModifier', phys.value, 'Physique', 'Defensive Ability');
+
+  // armor: per hit location, then the average weighted by the chance to be hit there
+  const regionChance: [string, number][] = [
+    ['Head', num(formulas.combatRegionHeadChance)],
+    ['Shoulders', num(formulas.combatRegionShouldersChance)],
+    ['Torso', num(formulas.combatRegionTorsoChance)],
+    ['Arms', num(formulas.combatRegionArmsChance)],
+    ['Legs', num(formulas.combatRegionLegsChance)],
+    ['Feet', num(formulas.combatRegionFeetChance)],
+  ];
+  const bonusArmor = player.sum('defensiveProtection');
+  const armorMod = player.sum('defensiveProtectionModifier');
+  const armorStats: StatValue[] = [];
+  let armorAvg = 0;
+  const chanceTotal = regionChance.reduce((a, r) => a + r[1], 0) || 100;
+  for (const [region, chance] of regionChance) {
+    const own = armorBySlot.get(region) ?? [];
+    const flat = own.reduce((a, p) => a + p.value, 0) + bonusArmor;
+    const value = flat * (1 + armorMod / 100);
+    armorAvg += (value * chance) / chanceTotal;
+    const parts = [...own, ...player.list('defensiveProtection')];
+    if (armorMod) parts.push({ value: value - flat, source: { kind: 'attribute', name: `+${fmt(armorMod)}% Armor` } });
+    armorStats.push(stat(`armor:${region}`, `${region} (${fmt(chance)}% of hits)`, '', value, parts));
+  }
+  const absorption = num(engine.armorDefensiveAbsorption) || 70;
+  const absorb = absorption * (1 + player.sum('defensiveAbsorptionModifier') / 100);
+
+  // resistances
+  const diffIdx = Math.max(0, Math.min(2, build.difficulty)) * 4;
+  const pak = db.get(str(engine.playerAttributePak)) ?? {};
+  const capBase = num(engine.playerDefenseCap, build.difficulty + 1) || 80;
+  const DIFF = ['Normal', 'Elite', 'Ultimate'][build.difficulty] ?? 'Normal';
+  const resistances: ResistView[] = [];
+  for (const t of RESISTS) {
+    const key = 'defensive' + t;
+    const parts = [...player.list(key)];
+    if ((ELEMENTAL as readonly string[]).includes(t)) parts.push(...player.list('defensiveElementalResistance'));
+    const pen = num(pak[key], diffIdx + 1);
+    if (pen) parts.push({ value: pen, source: { kind: 'setting', name: `${DIFF} difficulty penalty` } });
+    const total = parts.reduce((a, p) => a + p.value, 0);
+    const capped = !['Stun', 'Freeze', 'Petrify', 'Trap', 'Knockdown', 'Sleep', 'Disruption', 'Reflect', 'PercentCurrentLife'].includes(t);
+    const capParts: Contribution[] = capped ? [{ value: capBase, source: base('Base maximum') }, ...player.list(`defensive${t}MaxResist`), ...(t === 'Physical' ? [] : player.list('defensiveAllMaxResist'))] : [];
+    const cap = capped ? capParts.reduce((a, p) => a + p.value, 0) : 100;
+    if (!total && !['Fire', 'Cold', 'Lightning', 'Poison', 'Pierce', 'Bleeding', 'Life', 'Aether', 'Chaos', 'Physical', 'Stun'].includes(t)) continue;
+    resistances.push({ type: t, label: keyLabel(key).label, total, cap, effective: Math.min(total, cap), parts, capParts });
+  }
+
+  // damage bonuses per type (also used for skill damage)
+  const cunPhys = evalEquation(formulas.physicalDamageEquation, { physicalDamageDV: 100, dexterityDV: cun.value }) - 100;
+  const cunDot = evalEquation(formulas.physicalDurationDamageEquation, { physicalDamageDV: 100, dexterityDV: cun.value }) - 100;
+  const spiMag = evalEquation(formulas.magicalDamageEquation, { magicalDamageDV: 100, intelligenceDV: spi.value }) - 100;
+  const spiDot = evalEquation(formulas.magicalDurationDamageEquation, { magicalDamageDV: 100, intelligenceDV: spi.value }) - 100;
+  const playerBonus = makeBonus(player, { cunPhys, cunDot, spiMag, spiDot, cun: cun.value, spi: spi.value, cunLabel: 'Cunning', spiLabel: 'Spirit' });
+  const damageBonuses: StatValue[] = [...DAMAGE_TYPES, ...DOT_TYPES].map((t) => {
+    const b = playerBonus(t);
+    return stat('dmg:' + t, `${TYPE_LABEL[t]} Damage`, '%', b.pct, b.parts);
+  });
+
+  const speed = (key: string, label: string, capKey: string) => {
+    const parts = [...player.list(key), ...player.list('characterTotalSpeedModifier')];
+    const v = 100 + parts.reduce((a, p) => a + p.value, 0);
+    const cap = num(engine[capKey]) || 200;
+    return stat(key, label, '%', Math.min(v, cap), [{ value: 100, source: base('Base') }, ...parts], v > cap ? `capped at ${cap}% (uncapped ${fmt(v)}%)` : undefined);
+  };
+  const simple = (key: string, label?: string) => {
+    const k = keyLabel(key);
+    return stat(key, label ?? k.label, k.unit, player.sum(key), player.list(key));
+  };
+  const lifeRegenFlat: Contribution[] = [{ value: num(pc.characterLifeRegen), source: base('Base') }, ...player.list('characterLifeRegen')];
+  const lifeRegen = scaled(lifeRegenFlat, 'characterLifeRegenModifier', 'Health Regeneration');
+  const manaRegen = scaled([{ value: num(pc.characterManaRegen), source: base('Base') }, ...player.list('characterManaRegen')], 'characterManaRegenModifier', 'Energy Regeneration');
+
+  const sheet: SimResult['sheet'] = [
+    {
+      title: 'Attributes',
+      stats: [
+        stat('physique', 'Physique', '', phys.value, phys.parts),
+        stat('cunning', 'Cunning', '', cun.value, cun.parts),
+        stat('spirit', 'Spirit', '', spi.value, spi.parts),
+        stat('health', 'Health', '', health.value, health.parts),
+        stat('energy', 'Energy', '', energy.value, energy.parts),
+        stat('healthRegen', 'Health Regeneration per Second', '', lifeRegen.value, lifeRegen.parts, 'does not yet include the regeneration that comes from Physique'),
+        stat('energyRegen', 'Energy Regeneration per Second', '', manaRegen.value, manaRegen.parts, 'does not yet include the regeneration that comes from Spirit'),
+      ],
+    },
+    {
+      title: 'Offense',
+      stats: [
+        stat('oa', 'Offensive Ability', '', oa.value, oa.parts),
+        simple('offensiveCritDamageModifier', 'Crit Damage'),
+        speed('characterAttackSpeedModifier', 'Attack Speed', 'playerAttackSpeedCapMax'),
+        speed('characterSpellCastSpeedModifier', 'Casting Speed', 'playerSpellCastSpeedCapMax'),
+        simple('skillCooldownReduction'),
+        simple('skillManaCostReduction'),
+        simple('offensiveLifeLeechMin'),
+        simple('offensiveTotalDamageModifier'),
+      ],
+    },
+    {
+      title: 'Defense',
+      stats: [
+        stat('da', 'Defensive Ability', '', da.value, da.parts),
+        stat('armor', 'Armor (average over hit locations)', '', armorAvg, [...[...armorBySlot.values()].flat(), ...player.list('defensiveProtection')], `${fmt(absorb)}% absorption`),
+        ...armorStats,
+        speed('characterRunSpeedModifier', 'Movement Speed', 'playerRunSpeedCapMax'),
+        simple('characterDodgePercent'),
+        simple('characterDeflectProjectile'),
+        simple('defensiveBlockChance'),
+        simple('defensiveBlock'),
+        simple('characterHealIncreasePercent'),
+        simple('damageAbsorptionPercent'),
+        simple('damageAbsorption'),
+      ].filter((s) => s.value || ['da', 'armor'].includes(s.key)),
+    },
+  ];
+
+  const allStats: StatValue[] = player.keys().map((k) => {
+    const kl = keyLabel(k);
+    return stat(k, kl.label, kl.unit, player.sum(k), player.list(k));
+  });
+
+  // ----- skills view + player skill damage -----
+  const playerPool = flatPool(player);
+  const skillViews: SkillView[] = [];
+  const order = (s: SkillState) => (s.kind === 'class' ? 0 : s.kind === 'item' ? 1 : 2);
+  const sorted = [...skills.values()].sort((a, b) => order(a) - order(b));
+  for (const s of sorted) {
+    const src: Source = { ...s.source, detail: `level ${s.level}` };
+    const lines = recLines(s.statRec, s.level, src);
+    const petLines: string[] = [];
+    for (const r of [s.rec, s.linked]) {
+      const pb = r && db.get(str(r.petBonusName));
+      if (pb) petLines.push(...recLines(pb, s.level, src));
+    }
+    const bound = Object.entries(build.bindings).find(([, to]) => to === s.path)?.[0];
+    const view: SkillView = {
+      record: s.path,
+      name: s.name,
+      cls: s.cls,
+      group: s.group,
+      base: s.base,
+      level: s.level,
+      cap: s.cap,
+      levelParts: s.levelParts,
+      applied: s.applied,
+      toggleable: s.toggleable,
+      boundProc: bound ? skills.get(bound)?.name : undefined,
+      parent: s.parent?.name,
+      lines,
+      petLines,
+    };
+    const isAttack = !MODIFIER_CLASS.test(s.cls) && !ALWAYS_ON.test(s.cls) && !isSpawn(s.statRec);
+    if (isAttack) {
+      const own = new Bag();
+      extractStats(s.statRec, s.level, src, own);
+      let weaponPct = num(s.statRec.weaponDamagePct, s.level);
+      for (const c of s.children) {
+        const cs: Source = { ...c.source, detail: `level ${c.level}` };
+        extractStats(c.statRec, c.level, cs, own);
+        weaponPct += num(c.statRec.weaponDamagePct, c.level);
+      }
+      const baseDmg = flatPool(own);
+      if (baseDmg.size || weaponPct) {
+        const dmg = new Map<string, Vec>();
+        for (const [t, v] of baseDmg) dmg.set(t, [v[0], v[1]]);
+        for (const [t, v] of playerPool) {
+          const d = dmg.get(t) ?? [0, 0];
+          d[0] += (v[0] * weaponPct) / 100;
+          d[1] += (v[1] * weaponPct) / 100;
+          dmg.set(t, d);
+        }
+        const bonus = (t: string) => {
+          const b = playerBonus(t);
+          const extra = bonusParts(own, t);
+          return { pct: b.pct + extra.reduce((a, p) => a + p.value, 0), parts: [...b.parts, ...extra] };
+        };
+        const damage = runDamage(dmg, [own.conversions, player.conversions], bonus);
+        const notes: string[] = [];
+        if (weaponPct) notes.push(`${fmt(weaponPct)}% weapon damage`);
+        view.attack = { name: s.name, record: s.path, level: s.level, weaponPct, cooldown: num(s.statRec.skillCooldownTime, s.level) || undefined, notes, damage };
+      }
+    }
+    skillViews.push(view);
+  }
+
+  // ----- pets -----
+  const pets: PetView[] = [];
+  // pets that scale with the player use the player's damage bonuses and conversions, nothing else
+  const playerDamageBag = new Bag();
+  for (const [k, l] of player.stats) if (/^offensive\w*Modifier$/.test(k)) for (const c of l) playerDamageBag.add(k, c.value, c.source);
+  playerDamageBag.conversions.push(...player.conversions);
+  for (const s of sorted) {
+    if (!isSpawn(s.statRec)) continue;
+    const r = s.statRec;
+    const countParts: Contribution[] = [{ value: num(r.petLimit, s.level) || 1, source: { ...s.source, detail: `level ${s.level}` } }];
+    for (const c of s.children) {
+      const pl = num(c.statRec.petLimit, c.level);
+      if (pl) countParts.push({ value: pl, source: { ...c.source, detail: `level ${c.level}` } });
+    }
+    const variants: PetVariant[] = [];
+    const defs: { rec: string; weight: number }[] = [];
+    for (const sfx of ['', '2', '3', '4', '5', '6']) {
+      const p = str(r['spawnObjects' + sfx], s.level);
+      if (!p) continue;
+      const w = r['spawnObjectWeights' + sfx] === undefined ? (sfx === '' ? 1 : 0) : num(r['spawnObjectWeights' + sfx], s.level);
+      if (w > 0 || sfx === '') defs.push({ rec: p.toLowerCase(), weight: w || 1 });
+    }
+    const wsum = defs.reduce((a, d) => a + d.weight, 0) || 1;
+    let scalesWithPlayer = false;
+    for (const d of defs) {
+      const pr = db.get(d.rec);
+      if (!pr) {
+        warnings.push(`unknown pet record ${d.rec}`);
+        continue;
+      }
+      if (pr._class === 'PetPlayerScaling') scalesWithPlayer = true;
+      const ps = pr._class === 'PetPlayerScaling';
+      variants.push(simulatePet(db, pr, d.weight / wsum, L, ps ? playerDamageBag : petBag, petSkillLevels, ps ? { cunPhys, cunDot, spiMag, spiDot, cun: cun.value, spi: spi.value, cunLabel: 'Player Cunning', spiLabel: 'Player Spirit' } : undefined));
+    }
+    if (!variants.length) continue;
+    pets.push({
+      skill: s.path,
+      skillName: s.name,
+      source: s.source,
+      level: s.level,
+      count: countParts.reduce((a, p) => a + p.value, 0),
+      countParts,
+      timeToLive: num(r.spawnObjectsTimeToLive, s.level) || undefined,
+      cooldown: num(r.skillCooldownTime, s.level) || undefined,
+      scalesWithPlayer,
+      variants,
+    });
+  }
+
+  const petBonuses: StatValue[] = petBag.keys().map((k) => {
+    const kl = keyLabel(k);
+    return stat(k, kl.label, kl.unit, petBag.sum(k), petBag.list(k));
+  });
+
+  const masteries = [...skills.values()].filter((s) => s.cls === 'Skill_Mastery').map((s) => s.name);
+  return {
+    name: build.name,
+    level: L,
+    className: db.tag(build.classTag) || masteries.join(' + '),
+    difficulty: build.difficulty,
+    sheet,
+    resistances,
+    damageBonuses,
+    allStats,
+    conversions: player.conversions.filter((c) => c.pct),
+    items,
+    sets,
+    skills: skillViews,
+    pets,
+    petBonuses,
+    petConversions: petBag.conversions.filter((c) => c.pct),
+    warnings,
+  };
+}
+
+// ---------- shared pieces ----------
+
+function join(a: string | undefined, b: string): string {
+  return a ? `${a}, ${b}` : b;
+}
+
+/** Skills whose stats land on enemies (curses, resistance reduction), not on the character. */
+function isDebuff(s: { rec: Rec; linked?: Rec }): boolean {
+  return /^SkillBuff_Debuf/.test(str(s.linked?.Class)) || !!num(s.rec.debufSkill) || !!num(s.linked?.debufSkill);
+}
+
+function isSpawn(rec: Rec): boolean {
+  return rec.spawnObjects !== undefined;
+}
+
+function hasCharacterStats(rec: Rec, db: GameDB): boolean {
+  const b = new Bag();
+  extractStats(rec, 1, { kind: 'skill', name: '' }, b);
+  return b.stats.size > 0 || !!db.get(str(rec.petBonusName));
+}
+
+function skillDisplayName(db: GameDB, path: string): string {
+  const r = db.get(path);
+  if (!r) return path.split('/').pop() ?? path;
+  const linked = db.get(str(r.buffSkillName)) ?? db.get(str(r.petSkillName));
+  return db.tag(r.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(r.FileDescription) || path.split('/').pop()!;
+}
+
+function masteryName(db: GameDB, path: string): string {
+  const m = path.match(/^(records\/skills\/playerclass(\d+)\/)/);
+  if (!m) return 'Other';
+  const r = db.get(`${m[1]}_classtraining_class${m[2]}.dbr`);
+  return (r && db.tag(r.skillDisplayName)) || 'Other';
+}
+
+/** Flat damage in a bag as type -> [min, max] (elemental split evenly over fire, cold and lightning). */
+function flatPool(bag: Bag): Map<string, Vec> {
+  const out = new Map<string, Vec>();
+  const add = (t: string, a: number, b: number) => {
+    if (!a && !b) return;
+    const v = out.get(t) ?? [0, 0];
+    v[0] += a;
+    v[1] += b;
+    out.set(t, v);
+  };
+  for (const t of [...DAMAGE_TYPES, ...DOT_TYPES]) {
+    const mn = bag.sum(`offensive${t}Min`) + bag.sum(`offensiveBase${t}Min`);
+    const mx = bag.sum(`offensive${t}Max`) + bag.sum(`offensiveBase${t}Max`);
+    add(t, mn, Math.max(mx, mn));
+  }
+  const emn = bag.sum('offensiveElementalMin');
+  const emx = Math.max(bag.sum('offensiveElementalMax'), emn);
+  for (const t of ELEMENTAL) add(t, emn / 3, emx / 3);
+  return out;
+}
+
+/** % damage contributions for a type from a bag (type-specific, elemental, all damage). */
+function bonusParts(bag: Bag, t: string): Contribution[] {
+  const parts = [...bag.list(`offensive${t}Modifier`), ...bag.list('offensiveTotalDamageModifier')];
+  if ((ELEMENTAL as readonly string[]).includes(t)) parts.push(...bag.list('offensiveElementalModifier'));
+  return parts;
+}
+
+interface AttrBonus {
+  cunPhys: number;
+  cunDot: number;
+  spiMag: number;
+  spiDot: number;
+  cun: number;
+  spi: number;
+  cunLabel: string;
+  spiLabel: string;
+}
+
+function makeBonus(bag: Bag, a: AttrBonus): (t: string) => { pct: number; parts: Contribution[] } {
+  const cache = new Map<string, { pct: number; parts: Contribution[] }>();
+  return (t: string) => {
+    let r = cache.get(t);
+    if (r) return r;
+    const parts = bonusParts(bag, t);
+    const physical = t === 'Physical' || t === 'Pierce';
+    const physDot = t === 'SlowPhysical' || t === 'SlowBleeding';
+    const v = physical ? a.cunPhys : physDot ? a.cunDot : t.startsWith('Slow') ? a.spiDot : a.spiMag;
+    const usesCun = physical || physDot;
+    if (v) parts.push({ value: v, source: { kind: 'attribute', name: `${usesCun ? a.cunLabel : a.spiLabel} (${fmt(usesCun ? a.cun : a.spi)})` } });
+    r = { pct: parts.reduce((s, p) => s + p.value, 0), parts };
+    cache.set(t, r);
+    return r;
+  };
+}
+
+function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ownerBag: Bag, overrides: Map<string, { level: number; source: Source }>, ownerAttr?: AttrBonus): PetVariant {
+  const formulas = db.get('records/game/combatformulas.dbr') ?? {};
+  const name = db.tag(pr.description) || str(pr.FileDescription) || pr._path!.split('/').pop()!;
+  const lvl = Math.max(1, Math.round(evalEquation(pr.charLevel, { charLevel: playerLevel, averagePlayerLevel: playerLevel }) || playerLevel));
+  const vars = { charLevel: lvl, averagePlayerLevel: playerLevel };
+  const bag = new Bag();
+  const petSrc: Source = { kind: 'pet', name, detail: 'innate' };
+  extractStats(pr, 1, petSrc, bag);
+  const passives: PetVariant['passives'] = [];
+  const attackSkills: { rec: Rec; level: number; name: string; path: string }[] = [];
+  for (let i = 1; i <= 40; i++) {
+    const p = str(pr['skillName' + i]).toLowerCase();
+    if (!p) continue;
+    const ov = overrides.get(p);
+    const level = ov ? ov.level : Math.floor(evalEquation(pr['skillLevel' + i], vars));
+    if (level <= 0) continue;
+    const sr = db.get(p);
+    if (!sr) continue;
+    const linked = db.get(str(sr.buffSkillName));
+    const sname = db.tag(sr.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(sr.FileDescription) || p.split('/').pop()!.replace('.dbr', '');
+    const cls = str(sr.Class);
+    const src: Source = ov ? { ...ov.source, detail: `level ${level}` } : { kind: 'petskill', name: sname, detail: `level ${level}` };
+    if (cls === 'Skill_Passive' || cls === 'SkillBuff_Passive') {
+      extractStats(sr, level, src, bag);
+      passives.push({ name: sname, level, lines: recLines(sr, level, src) });
+    } else if (/Toggled/.test(cls) && linked) {
+      passives.push({ name: `${sname} (aura)`, level, lines: recLines(linked, level, src) });
+    } else if (!/Spawn|Move|Evade/.test(cls)) {
+      attackSkills.push({ rec: linked && sr.buffSkillName ? { ...linked, ...pickNonStat(sr) } : sr, level, name: sname, path: p });
+    }
+  }
+  bag.merge(ownerBag);
+
+  const bio = db.get(str(pr.characterAttributeEquations)) ?? {};
+  const attrOf = (key: string, modKey: string) => (evalEquation(bio[key], vars) + bag.sum(key)) * (1 + bag.sum(modKey) / 100);
+  const str_ = attrOf('characterStrength', 'characterStrengthModifier');
+  const dex = attrOf('characterDexterity', 'characterDexterityModifier');
+  const int = attrOf('characterIntelligence', 'characterIntelligenceModifier');
+  const scaledStat = (key: string, modKey: string, label: string): StatValue => {
+    const b = evalEquation(bio[key], vars);
+    const flat = b + bag.sum(key);
+    const mod = bag.sum(modKey);
+    const value = flat * (1 + mod / 100);
+    const parts: Contribution[] = [{ value: b, source: { kind: 'pet', name, detail: `base at level ${lvl}` } }, ...bag.list(key)];
+    if (mod) parts.push({ value: value - flat, source: { kind: 'attribute', name: `+${fmt(mod)}% ${label}`, detail: bag.list(modKey).map((c) => `${c.source.name} ${fmt(c.value)}%`).join(', ') } });
+    return stat(key, label, '', value, parts);
+  };
+  const speedStat = (key: string, label: string, baseRate: number): StatValue => {
+    const parts = [...bag.list(key), ...bag.list('characterTotalSpeedModifier')];
+    const pct = 100 + parts.reduce((a, p) => a + p.value, 0);
+    return stat(key, label, '%', pct, [{ value: 100, source: { kind: 'base', name: 'Base' } }, ...parts], baseRate ? `base rate ${fmt(baseRate)}` : undefined);
+  };
+  const attackSpeed = speedStat('characterAttackSpeedModifier', 'Attack Speed', num(pr.characterAttackSpeed));
+  const stats: StatValue[] = [
+    stat('level', 'Level', '', lvl, []),
+    scaledStat('characterLife', 'characterLifeModifier', 'Health'),
+    scaledStat('characterOffensiveAbility', 'characterOffensiveAbilityModifier', 'Offensive Ability'),
+    scaledStat('characterDefensiveAbility', 'characterDefensiveAbilityModifier', 'Defensive Ability'),
+    stat('physique', 'Physique', '', str_, []),
+    stat('cunning', 'Cunning', '', dex, []),
+    stat('spirit', 'Spirit', '', int, []),
+    attackSpeed,
+    speedStat('characterSpellCastSpeedModifier', 'Casting Speed', num(pr.characterSpellCastSpeed)),
+    speedStat('characterRunSpeedModifier', 'Movement Speed', 0),
+    stat('offensiveCritDamageModifier', 'Crit Damage', '%', bag.sum('offensiveCritDamageModifier'), bag.list('offensiveCritDamageModifier')),
+    stat('defensiveProtection', 'Armor', '', bag.sum('defensiveProtection') * (1 + bag.sum('defensiveProtectionModifier') / 100), bag.list('defensiveProtection')),
+    stat('offensiveLifeLeechMin', 'Attack Damage Converted to Health', '%', bag.sum('offensiveLifeLeechMin'), bag.list('offensiveLifeLeechMin')),
+  ].filter((s) => s.value || s.key === 'level');
+
+  const resistances = ['Physical', 'Pierce', 'Fire', 'Cold', 'Lightning', 'Poison', 'Life', 'Aether', 'Chaos', 'Bleeding', 'Stun', 'Freeze', 'TotalSpeedResistance'].map((t) => {
+    const parts = [...bag.list('defensive' + t)];
+    if ((ELEMENTAL as readonly string[]).includes(t)) parts.push(...bag.list('defensiveElementalResistance'));
+    return { type: t, label: keyLabel('defensive' + t).label, value: parts.reduce((a, p) => a + p.value, 0), parts };
+  });
+
+  // damage
+  const cunPhys = evalEquation(formulas.physicalDamageEquation, { physicalDamageDV: 100, dexterityDV: dex }) - 100;
+  const cunDot = evalEquation(formulas.physicalDurationDamageEquation, { physicalDamageDV: 100, dexterityDV: dex }) - 100;
+  const spiMag = evalEquation(formulas.magicalDamageEquation, { magicalDamageDV: 100, intelligenceDV: int }) - 100;
+  const spiDot = evalEquation(formulas.magicalDurationDamageEquation, { magicalDamageDV: 100, intelligenceDV: int }) - 100;
+  const petBonus = makeBonus(bag, ownerAttr ?? { cunPhys, cunDot, spiMag, spiDot, cun: dex, spi: int, cunLabel: 'Pet Cunning', spiLabel: 'Pet Spirit' });
+  const pool = flatPool(bag);
+  const attacks: AttackView[] = [];
+  const basic = runDamage(pool, [[], bag.conversions], petBonus);
+  if (basic.lines.length) attacks.push({ name: 'Basic attack', weaponPct: 100, notes: ['100% of the pet\'s base damage'], damage: basic });
+  const rate = (num(pr.characterAttackSpeed) || 1) * (attackSpeed.value / 100);
+  let dps = ((basic.totalMin + basic.totalMax) / 2) * rate + basic.dotPerSecond;
+  const special = str(pr.specialAttackSkillName).toLowerCase();
+  const defaultAttack = str(pr.attackSkillName).toLowerCase();
+  const delay = num(pr.specialAttackDelay);
+  for (const a of attackSkills) {
+    const own = new Bag();
+    const src: Source = { kind: 'petskill', name: a.name, detail: `level ${a.level}` };
+    extractStats(a.rec, a.level, src, own);
+    const weaponPct = num(a.rec.weaponDamagePct, a.level);
+    const dmg = flatPool(own);
+    for (const [t, v] of pool) {
+      const d = dmg.get(t) ?? [0, 0];
+      d[0] += (v[0] * weaponPct) / 100;
+      d[1] += (v[1] * weaponPct) / 100;
+      dmg.set(t, d);
+    }
+    if (!dmg.size) continue;
+    const bonus = (t: string) => {
+      const b = petBonus(t);
+      const extra = bonusParts(own, t);
+      return { pct: b.pct + extra.reduce((s, p) => s + p.value, 0), parts: [...b.parts, ...extra] };
+    };
+    const damage = runDamage(dmg, [own.conversions, bag.conversions], bonus);
+    const isDefault = a.path === defaultAttack;
+    const cd = num(a.rec.skillCooldownTime, a.level) || (a.path === special ? delay : 0);
+    const notes: string[] = [];
+    if (weaponPct) notes.push(`${fmt(weaponPct)}% of base damage`);
+    const targets = num(a.rec.skillTargetNumber, a.level);
+    if (targets > 1) notes.push(`up to ${targets} targets`);
+    const radius = num(a.rec.skillTargetRadius, a.level);
+    if (radius) notes.push(`${fmt(radius)}m radius`);
+    if (cd) notes.push(`every ${fmt(cd)}s`);
+    attacks.push({ name: a.name, record: a.path, level: a.level, weaponPct, cooldown: cd || undefined, notes, damage });
+    if (cd) dps += (damage.totalMin + damage.totalMax) / 2 / cd + damage.dotPerSecond * Math.min(1, 3 / cd);
+    else if (isDefault) {
+      if (weaponPct) dps -= ((basic.totalMin + basic.totalMax) / 2) * rate + basic.dotPerSecond; // replaces the plain basic attack
+      dps += ((damage.totalMin + damage.totalMax) / 2) * rate + damage.dotPerSecond;
+    }
+  }
+  return { record: pr._path!, name, share, level: lvl, stats, resistances, attacks, dpsEstimate: dps, passives };
+}
+
+/** Timing / targeting fields of a skill record (kept when its stats come from a linked buff record). */
+function pickNonStat(rec: Rec): Rec {
+  const out: Rec = {};
+  for (const k of ['skillCooldownTime', 'skillTargetNumber', 'skillTargetRadius', 'weaponDamagePct', 'skillActiveDuration']) if (rec[k] !== undefined) out[k] = rec[k];
+  return out;
+}
+
+export { at };
