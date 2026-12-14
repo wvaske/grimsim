@@ -8,7 +8,7 @@ import { simulate } from '../core/engine/sim.ts';
 import type { Build } from '../core/engine/types.ts';
 import { buildItemIndex, queryProblem, searchItems, type ItemEntry, type ItemQuery } from '../core/items.ts';
 import { keyLabel } from '../core/engine/labels.ts';
-import { loadConfig, saveConfig, type Config } from './config.ts';
+import { loadConfig, saveConfig, type Config, type SshSource } from './config.ts';
 import { pullSaves } from './ssh.ts';
 
 let config = loadConfig();
@@ -111,7 +111,22 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     return { ready: !!db, error: dbError, config: { ...config, ssh: config.ssh ? { ...config.ssh } : undefined }, databases: db?.sources ?? [] };
   }
   if (p === '/api/config' && req.method === 'POST') {
-    const next = (await body(req)) as Partial<Config>;
+    // Sources decide which files this machine reads and which host it copies saves from: only this machine may change them.
+    const from = req.socket.remoteAddress ?? '';
+    // The Host check stops a web page on another site from reaching this through a name that resolves to loopback.
+    const hostName = (req.headers.host ?? '').replace(/:\d+$/, '');
+    if (!/^(127\.|::1$|::ffff:127\.)/.test(from) || !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostName)) throw new HttpError(403, 'Sources can only be changed from the machine grimsim runs on.');
+    const sent = (await body(req)) as Partial<Config>;
+    const next: Partial<Config> = {};
+    if (sent.gameDir !== undefined) next.gameDir = sent.gameDir;
+    if (sent.saveDir !== undefined) next.saveDir = sent.saveDir;
+    for (const k of ['gameDir', 'saveDir'] as const) if (sent[k] !== undefined && typeof sent[k] !== 'string') throw new HttpError(400, `${k} must be a string`);
+    if (sent.ssh !== undefined) {
+      const h = sent.ssh as unknown;
+      // null clears the SSH source
+      if (h !== null && (typeof h !== 'object' || typeof (h as SshSource).host !== 'string' || typeof (h as SshSource).user !== 'string' || typeof (h as SshSource).saveDir !== 'string')) throw new HttpError(400, 'ssh must be { host, user, saveDir } or null');
+      next.ssh = (h as SshSource | null) ?? undefined;
+    }
     const gameChanged = next.gameDir !== undefined && next.gameDir !== config.gameDir;
     config = { ...config, ...next };
     saveConfig(config);
@@ -196,5 +211,9 @@ const server = createServer(async (req, res) => {
   }
 });
 
-// Local use only: bind to loopback.
-server.listen(config.port, '127.0.0.1', () => console.log(`grimsim listening on http://127.0.0.1:${config.port}`));
+// Loopback unless the config or HOST says otherwise. There is no sign-in, so only open it to a network you trust.
+server.on('error', (e) => {
+  console.error(`grimsim could not listen on ${config.host}:${config.port}: ${e.message}`);
+  process.exit(1);
+});
+server.listen(config.port, config.host, () => console.log(`grimsim listening on http://${config.host}:${config.port}`));
