@@ -21,14 +21,21 @@ export function Devotions({ build, onChange }: { build: Build; onChange: (fn: (b
   const [hover, setHover] = useState<{ c: Constellation; s?: StarNode }>();
   const [find, setFind] = useState('');
   const box = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | undefined>(undefined);
+  const drag = useRef<{ px: number; py: number; x: number; y: number } | undefined>(undefined);
 
   useEffect(() => {
-    api.devotions().then(setLayout).catch((e) => setError((e as Error).message));
+    let gone = false;
+    api
+      .devotions()
+      .then((l) => !gone && setLayout(l))
+      .catch((e) => !gone && setError((e as Error).message));
+    return () => {
+      gone = true;
+    };
   }, []);
 
   const bounds = useMemo(() => {
-    if (!layout) return { x0: 0, y0: 0, w: 1, h: 1 };
+    if (!layout || !layout.constellations.length) return { x0: 0, y0: 0, w: 1, h: 1 };
     const xs = layout.constellations.flatMap((c) => c.stars.map((s) => s.x));
     const ys = layout.constellations.flatMap((c) => c.stars.map((s) => s.y));
     const pad = 300;
@@ -44,6 +51,20 @@ export function Devotions({ build, onChange }: { build: Build; onChange: (fn: (b
     const k = 0.3;
     setView({ k, x: el.clientWidth / 2 - (bounds.w / 2) * k, y: el.clientHeight / 2 - (bounds.h / 2) * k });
   }, [layout, bounds]);
+
+  // zoom on the wheel without also scrolling the page (needs a non-passive listener)
+  const zoomRef = useRef<(factor: number, cx?: number, cy?: number) => void>(() => {});
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      zoomRef.current(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [layout]);
 
   const taken = (s: StarNode) => points(build, s.record) > 0;
   const state = useMemo(() => {
@@ -99,7 +120,7 @@ export function Devotions({ build, onChange }: { build: Build; onChange: (fn: (b
         for (const j of drop) set(c.stars[j], false);
       } else {
         // taking a star takes the stars leading up to it
-        for (let j: number | undefined = i, guard = 0; j !== undefined && guard < 30; j = c.stars[j].after, guard++) set(c.stars[j], true);
+        for (let j: number | undefined = i, guard = 0; j !== undefined && c.stars[j] && guard < c.stars.length; j = c.stars[j].after, guard++) set(c.stars[j], true);
       }
     });
   };
@@ -114,6 +135,7 @@ export function Devotions({ build, onChange }: { build: Build; onChange: (fn: (b
       return { k, x: px - ((px - v.x) / v.k) * k, y: py - ((py - v.y) / v.k) * k };
     });
   };
+  zoomRef.current = zoom;
   const goTo = (c: Constellation) => {
     const el = box.current;
     if (!el) return;
@@ -133,19 +155,14 @@ export function Devotions({ build, onChange }: { build: Build; onChange: (fn: (b
       <div
         className="devomap"
         ref={box}
-        onWheel={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
-        }}
         onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest('button')) return;
-          drag.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false };
+          drag.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y };
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
         onPointerMove={(e) => {
           const d = drag.current;
           if (!d) return;
-          d.moved = true;
           setView((v) => ({ ...v, x: d.x + e.clientX - d.px, y: d.y + e.clientY - d.py }));
         }}
         onPointerUp={() => (drag.current = undefined)}
