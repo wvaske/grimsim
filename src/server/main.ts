@@ -110,7 +110,11 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const save = parseCharacter(readFileSync(characterFile(url.searchParams.get('id') ?? '')));
     const build = buildFromSave(save);
     const diff = url.searchParams.get('difficulty');
-    if (diff !== null) build.difficulty = Number(diff);
+    if (diff !== null) {
+      const d = Number(diff);
+      if (![0, 1, 2].includes(d)) throw new HttpError(400, 'difficulty must be 0, 1 or 2');
+      build.difficulty = d;
+    }
     return { build, sim: simulate(d, build), saveWarnings: save.warnings };
   }
   if (p === '/api/simulate' && req.method === 'POST') {
@@ -127,7 +131,13 @@ const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javasc
 const DIST = resolve('dist');
 
 function serveStatic(url: URL, res: ServerResponse): void {
-  let rel = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, '');
+  let path = '/';
+  try {
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    // malformed escape: serve the app shell
+  }
+  let rel = normalize(path).replace(/^([/\\])+/, '');
   if (!rel || !existsSync(join(DIST, rel)) || statSync(join(DIST, rel)).isDirectory()) rel = 'index.html';
   const file = join(DIST, rel);
   if (!file.startsWith(DIST) || !existsSync(file)) {
@@ -138,9 +148,9 @@ function serveStatic(url: URL, res: ServerResponse): void {
 }
 
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://localhost');
-  if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
   try {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
     const out = await api(req, url);
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
   } catch (e) {

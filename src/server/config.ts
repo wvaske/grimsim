@@ -28,7 +28,14 @@ export function loadConfig(): Config {
     saveDir: process.env.GD_SAVE ?? (existsSync('data/save') ? resolve('data/save') : ''),
     port: Number(process.env.PORT ?? 4777),
   };
-  if (existsSync(FILE)) Object.assign(base, JSON.parse(readFileSync(FILE, 'utf8')));
+  if (existsSync(FILE)) {
+    try {
+      Object.assign(base, JSON.parse(readFileSync(FILE, 'utf8')));
+    } catch (e) {
+      console.error(`Ignoring unreadable ${FILE}: ${(e as Error).message}`);
+    }
+  }
+  if (process.env.PORT) base.port = Number(process.env.PORT);
   return base;
 }
 
