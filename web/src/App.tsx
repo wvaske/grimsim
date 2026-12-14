@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
-import type { Contribution } from '../../src/core/engine/types.ts';
+import type { Build, Contribution } from '../../src/core/engine/types.ts';
 import { api, type CharEntry, type CharacterResponse, type Status } from './api.ts';
 import { Settings } from './Settings.tsx';
 
@@ -38,7 +38,7 @@ export function App() {
   const [chars, setChars] = useState<CharEntry[]>([]);
   const [id, setId] = useState<string>();
   const [data, setData] = useState<CharacterResponse>();
-  const [difficulty, setDifficulty] = useState<number>();
+  const [edited, setEdited] = useState(false);
   const [tab, setTab] = useState<Tab>('Overview');
   const [error, setError] = useState('');
   const [showSettings, setShowSettings] = useState(false);
@@ -63,13 +63,31 @@ export function App() {
     let stale = false;
     setError('');
     api
-      .character(id, difficulty)
-      .then((d) => !stale && setData(d))
+      .character(id)
+      .then((d) => {
+        if (stale) return;
+        setData(d);
+        setEdited(false);
+      })
       .catch((e) => !stale && setError((e as Error).message));
     return () => {
       stale = true;
     };
-  }, [id, difficulty, status?.ready]);
+  }, [id, status?.ready]);
+
+  /** Re-run the simulation with a changed build (the save file is never touched). */
+  const change = (fn: (b: Build) => void) => {
+    if (!data) return;
+    const build: Build = structuredClone(data.build);
+    fn(build);
+    api
+      .simulate(build)
+      .then((sim) => {
+        setData({ ...data, build, sim });
+        setEdited(true);
+      })
+      .catch((e) => setError((e as Error).message));
+  };
 
   const sim = data?.sim;
   return (
@@ -80,10 +98,7 @@ export function App() {
           <span>Character</span>
           <select
             value={id ?? ''}
-            onChange={(e) => {
-              setDifficulty(undefined);
-              setId(e.target.value);
-            }}
+            onChange={(e) => setId(e.target.value)}
           >
             {chars.map((c) => (
               <option key={c.id} value={c.id}>
@@ -96,7 +111,7 @@ export function App() {
         {sim && (
           <label className="picker">
             <span>Difficulty</span>
-            <select value={sim.difficulty} onChange={(e) => setDifficulty(Number(e.target.value))}>
+            <select value={sim.difficulty} onChange={(e) => change((b) => void (b.difficulty = Number(e.target.value)))}>
               <option value={0}>Normal</option>
               <option value={1}>Elite</option>
               <option value={2}>Ultimate</option>
@@ -124,6 +139,11 @@ export function App() {
             <span>
               Level {sim.level} {sim.className}
             </span>
+            {edited && (
+              <button className="ghost" onClick={() => id && api.character(id).then((d) => (setData(d), setEdited(false)))}>
+                Changed from the save · reset
+              </button>
+            )}
           </div>
           {[...sim.warnings, ...(data?.saveWarnings.filter((w) => !/block (1|8) /.test(w)) ?? [])].map((w) => (
             <div className="banner" key={w}>
@@ -132,7 +152,7 @@ export function App() {
           ))}
           {tab === 'Overview' && <Overview sim={sim} />}
           {tab === 'Equipment' && <Equipment sim={sim} />}
-          {tab === 'Skills' && <Skills sim={sim} />}
+          {tab === 'Skills' && <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />}
           {tab === 'Pets' && <Pets sim={sim} />}
           {tab === 'All stats' && <AllStats sim={sim} />}
         </main>
@@ -314,7 +334,7 @@ function ItemCard({ it }: { it: ItemView }) {
 
 // ---------- skills ----------
 
-function Skills({ sim }: { sim: SimResult }) {
+function Skills({ sim, onToggle }: { sim: SimResult; onToggle: (record: string, on: boolean) => void }) {
   const groups = useMemo(() => {
     const m = new Map<string, SkillView[]>();
     for (const s of sim.skills) m.set(s.group, [...(m.get(s.group) ?? []), s]);
@@ -325,7 +345,7 @@ function Skills({ sim }: { sim: SimResult }) {
       {groups.map(([g, list]) => (
         <Panel key={g} title={g} aside={`${list.length}`}>
           {list.map((s) => (
-            <SkillRow key={s.record} s={s} />
+            <SkillRow key={s.record} s={s} onToggle={onToggle} />
           ))}
         </Panel>
       ))}
@@ -333,7 +353,7 @@ function Skills({ sim }: { sim: SimResult }) {
   );
 }
 
-function SkillRow({ s }: { s: SkillView }) {
+function SkillRow({ s, onToggle }: { s: SkillView; onToggle: (record: string, on: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const bonus = s.level - s.base;
   return (
@@ -353,6 +373,12 @@ function SkillRow({ s }: { s: SkillView }) {
       </button>
       {open && (
         <div className="detail">
+          {s.toggleable && (
+            <label className="toggle">
+              <input type="checkbox" checked={s.applied} onChange={(e) => onToggle(s.record, e.target.checked)} />
+              Count this skill's bonuses as active
+            </label>
+          )}
           {s.levelParts.length > 1 && <Parts parts={s.levelParts} />}
           {s.lines.map((l, i) => (
             <div key={i} className="line">

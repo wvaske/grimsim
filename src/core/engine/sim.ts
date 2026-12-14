@@ -513,7 +513,9 @@ export function simulate(db: GameDB, build: Build): SimResult {
   for (const s of skills.values()) {
     if (MODIFIER_CLASS.test(s.cls) && s.parent) continue; // decided with the parent below
     const def = ALWAYS_ON.test(s.cls) || (s.kind === 'devotion' && s.cls === 'Skill_Passive');
-    s.toggleable = !/^(Skill_Mastery|Skill_Passive)$/.test(s.cls) && !isDebuff(s) && hasCharacterStats(s.statRec, db);
+    // buffs, auras and conditional passives can be switched on or off; attacks and summons cannot
+    const buffLike = /Buff|PassiveOn|Shield/.test(s.cls) || !!s.rec.petBonusName || !!s.linked?.petBonusName;
+    s.toggleable = !/^(Skill_Mastery|Skill_Passive)$/.test(s.cls) && buffLike && !isDebuff(s) && !isSpawn(s.statRec) && hasCharacterStats(s.statRec, db);
     s.applied = !isDebuff(s) && (explicit(s) ?? def);
   }
   // only one exclusive skill can be active
