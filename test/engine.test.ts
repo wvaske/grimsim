@@ -73,3 +73,19 @@ test('simulate an imported character', { skip: !existsSync(`${GAME}/database/dat
   // debuffs must not land on the character
   assert.ok(!r.allStats.some((s) => s.parts.some((p) => p.source.name === 'Spectral Wrath')));
 });
+
+test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { buildItemIndex, searchItems, queryProblem } = await import('../src/core/items.ts');
+  assert.equal(queryProblem({ text: 'x', types: ['ring'], stats: [{ key: 'a', min: 1 }] }), undefined);
+  assert.ok(queryProblem({ text: 123 }));
+  assert.ok(queryProblem({ types: 'ring' }));
+  assert.ok(queryProblem({ stats: 5 }));
+  const ix = buildItemIndex(new GameDB(GAME));
+  assert.ok(ix.length > 5000);
+  const r = searchItems(ix, { types: ['ring'], stats: [{ key: 'offensiveTotalDamageModifier', pet: true, min: 30 }] });
+  assert.ok(r.total > 0);
+  assert.ok(r.items.every((e) => e.type === 'ring' && e.petStats.offensiveTotalDamageModifier >= 30));
+  // sorted by the first stat filter, best first
+  for (let i = 1; i < r.items.length; i++) assert.ok(r.items[i - 1].petStats.offensiveTotalDamageModifier >= r.items[i].petStats.offensiveTotalDamageModifier);
+  assert.ok(searchItems(ix, { text: 'raise skeletons' }).total > 0);
+});

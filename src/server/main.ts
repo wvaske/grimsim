@@ -6,6 +6,8 @@ import { parseCharacter } from '../core/save/parse.ts';
 import { buildFromSave } from '../core/engine/build.ts';
 import { simulate } from '../core/engine/sim.ts';
 import type { Build } from '../core/engine/types.ts';
+import { buildItemIndex, queryProblem, searchItems, type ItemEntry, type ItemQuery } from '../core/items.ts';
+import { keyLabel } from '../core/engine/labels.ts';
 import { loadConfig, saveConfig, type Config } from './config.ts';
 import { pullSaves } from './ssh.ts';
 
@@ -14,8 +16,20 @@ let db: GameDB | undefined;
 let dbError = '';
 const REMOTE_MIRROR = resolve('.cache/remote-save');
 
+let itemIndex: ItemEntry[] | undefined;
+
+function items(): ItemEntry[] {
+  if (!itemIndex) {
+    const t = Date.now();
+    itemIndex = buildItemIndex(needDb());
+    console.log(`item index: ${itemIndex.length} entries in ${Date.now() - t} ms`);
+  }
+  return itemIndex;
+}
+
 function openDb(): void {
   db = undefined;
+  itemIndex = undefined;
   dbError = '';
   if (!config.gameDir) {
     dbError = 'No game directory configured.';
@@ -119,6 +133,28 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   }
   if (p === '/api/simulate' && req.method === 'POST') {
     return simulate(needDb(), (await body(req)) as Build);
+  }
+  if (p === '/api/items/search' && req.method === 'POST') {
+    const q = await body(req);
+    const problem = queryProblem(q);
+    if (problem) throw new HttpError(400, problem);
+    return searchItems(items(), q as ItemQuery);
+  }
+  if (p === '/api/items/stats') {
+    // every stat that appears on some item, for the filter picker
+    const count = new Map<string, number>();
+    for (const e of items()) {
+      for (const k of Object.keys(e.stats)) count.set(k, (count.get(k) ?? 0) + 1);
+      for (const k of Object.keys(e.petStats)) count.set('pet:' + k, (count.get('pet:' + k) ?? 0) + 1);
+    }
+    return [...count]
+      .map(([id, n]) => {
+        const pet = id.startsWith('pet:');
+        const key = pet ? id.slice(4) : id;
+        const l = keyLabel(key);
+        return { key, pet, label: l.label + (l.unit.includes('%') ? ' %' : ''), count: n };
+      })
+      .sort((a, b) => Number(a.pet) - Number(b.pet) || a.label.localeCompare(b.label));
   }
   if (p === '/api/ssh/pull' && req.method === 'POST') {
     if (!config.ssh) throw new HttpError(400, 'No SSH source configured.');
