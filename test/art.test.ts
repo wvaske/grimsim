@@ -35,6 +35,32 @@ test('textures: uncompressed pixels decode to RGBA and encode to a valid PNG', (
   assert.deepEqual([...inflateSync(idat)], [0, 30, 20, 10, 40, 70, 60, 50, 80]);
 });
 
+test('textures: DXT5 alpha uses all sixteen 3-bit indices', () => {
+  const b = Buffer.alloc(12 + 4 + 124 + 16);
+  b.write('TEX\u0002', 0, 'latin1');
+  b.write('DDSR', 12, 'latin1');
+  const h = 16;
+  b.writeUInt32LE(124, h);
+  b.writeUInt32LE(4, h + 8);
+  b.writeUInt32LE(4, h + 12);
+  b.writeUInt32LE(4, h + 72 + 4);
+  b.write('DXT5', h + 72 + 8, 'latin1');
+  const p = h + 124;
+  b[p] = 0; // alpha0
+  b[p + 1] = 255; // alpha1
+  // every index = 1 (binary 001 repeated): pixels all take alpha1
+  Buffer.from([0x49, 0x92, 0x24, 0x49, 0x92, 0x24]).copy(b, p + 2);
+  b.writeUInt16LE(0xffff, p + 8); // white
+  b.writeUInt16LE(0xffff, p + 10);
+  const img = decodeTex(b);
+  for (let i = 0; i < 16; i++) assert.deepEqual([...img.rgba.subarray(i * 4, i * 4 + 4)], [255, 255, 255, 255], `pixel ${i}`);
+  // index 10 alone set to 0 (alpha0 = 0)
+  const bits = 0x249249249249n & ~(7n << 30n);
+  for (let i = 0; i < 6; i++) b[p + 2 + i] = Number((bits >> BigInt(8 * i)) & 0xffn);
+  const img2 = decodeTex(b);
+  for (let i = 0; i < 16; i++) assert.equal(img2.rgba[i * 4 + 3], i === 10 ? 0 : 255, `pixel ${i}`);
+});
+
 test('textures: bad input is rejected', () => {
   assert.throws(() => decodeTex(Buffer.from('nope')));
   assert.throws(() => decodeTex(tex(4, 4, 4, [1, 2, 3, 4])), /shorter/);
