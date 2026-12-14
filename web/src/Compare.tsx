@@ -27,6 +27,14 @@ function rows(sim: SimResult): Row[] {
     for (const s of p.variants[0]?.stats ?? []) out.push({ group, label: s.label, value: s.value, unit: s.unit });
     for (const r of p.variants[0]?.resistances ?? []) out.push({ group, label: `${r.label} resistance`, value: r.value, unit: '%' });
   }
+  // two pets or stats can share a name; number the repeats so every row has its own key
+  const seen = new Map<string, number>();
+  for (const r of out) {
+    const k = r.group + '\u0000' + r.label;
+    const n = (seen.get(k) ?? 0) + 1;
+    seen.set(k, n);
+    if (n > 1) r.label = `${r.label} (${n})`;
+  }
   return out;
 }
 
@@ -39,7 +47,8 @@ export function Compare({ sim, saved, edited, chars, currentId }: { sim: SimResu
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (other === 'save') return setOtherSim(undefined);
+    setOtherSim(undefined);
+    if (other === 'save') return;
     let stale = false;
     setError('');
     api
@@ -65,7 +74,7 @@ export function Compare({ sim, saved, edited, chars, currentId }: { sim: SimResu
       out.push({ group: r.group, label: r.label, unit: r.unit, a: r.value, b: theirs.get(key(r))?.value });
     }
     for (const [k, r] of theirs) if (!seen.has(k)) out.push({ group: r.group, label: r.label, unit: r.unit, b: r.value });
-    return out.filter((r) => !onlyDiff || Math.abs((r.a ?? 0) - (r.b ?? 0)) > 0.05);
+    return out.filter((r) => !onlyDiff || r.a === undefined || r.b === undefined || Math.abs(r.a - r.b) > 0.05);
   }, [sim, b, onlyDiff]);
 
   const groups = [...new Set(table.map((r) => r.group))];
@@ -113,7 +122,7 @@ export function Compare({ sim, saved, edited, chars, currentId }: { sim: SimResu
               ...table
                 .filter((r) => r.group === g)
                 .map((r) => {
-                  const d = (r.a ?? 0) - (r.b ?? 0);
+                  const d = r.a === undefined || r.b === undefined ? 0 : r.a - r.b;
                   return (
                     <tr key={g + r.label}>
                       <td>{r.label}</td>

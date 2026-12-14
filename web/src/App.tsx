@@ -146,7 +146,7 @@ export function App() {
               Level {sim.level} {sim.className}
             </span>
             {edited && (
-              <button className="ghost" onClick={() => id && api.character(id).then((d) => (setData(d), setSaved(d.sim), setEdited(false)))}>
+              <button className="ghost" onClick={() => id && api.character(id).then((d) => (setData(d), setSaved(d.sim), setEdited(false))).catch((e) => setError((e as Error).message))}>
                 Changed from the save · reset
               </button>
             )}
@@ -328,7 +328,7 @@ function Equipment({ sim, build, onChange }: { sim: SimResult; build: Build; onC
       const cur = b.equipment[slot];
       if (part === 'base') {
         // a different item keeps what was attached to the slot, but not the old item's own affixes
-        b.equipment[slot] = { base: e.record, component: cur?.component, augment: cur?.augment };
+        b.equipment[slot] = { base: e.record, component: cur?.component, relicBonus: cur?.relicBonus, augment: cur?.augment };
       } else if (cur) cur[part] = e.record;
     });
     setPicking(undefined);
@@ -359,7 +359,7 @@ function Equipment({ sim, build, onChange }: { sim: SimResult; build: Build; onC
           return (
             <section className="panel item" key={slot}>
               <div className="slot">{slot}</div>
-              {it ? <ItemBody it={it} onRemovePart={(role) => onChange((b) => void delete b.equipment[slot]![ROLE_KEY[role]])} /> : <div className="meta">Empty</div>}
+              {it ? <ItemBody it={it} onRemovePart={(role) => onChange((b) => void (b.equipment[slot] && delete b.equipment[slot][ROLE_KEY[role]]))} /> : <div className="meta">Empty</div>}
               <div className="actions">
                 {PART_KEYS.filter((k) => k === 'base' || ref).map((k) => (
                   <button key={k} className="ghost" onClick={() => setPicking({ slot, part: k })}>

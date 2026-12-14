@@ -169,7 +169,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; 
       const v = val(e, s.key, s.pet);
       if (!v || (s.min != null && v < s.min)) return false;
     }
-    for (const w of words) if (!e.text.includes(w) && !e.lines.some((l) => l.toLowerCase().includes(w)) && !e.petLines.some((l) => `pets pet ${l.toLowerCase()}`.includes(w))) return false;
+    for (const w of words) if (!e.text.includes(w) && !e.lines.some((l) => l.toLowerCase().includes(w)) && !e.petLines.some((l) => l.toLowerCase().includes(w)) && !((w === 'pet' || w === 'pets') && e.petLines.length > 0)) return false;
     return true;
   });
   const sort = q.sort ?? q.stats?.[0];
