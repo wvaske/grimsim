@@ -18,6 +18,8 @@ export interface Config {
   saveDir: string;
   ssh?: SshSource;
   port: number;
+  /** Address to listen on. 127.0.0.1 (the default) is this machine only; 0.0.0.0 opens it to the network. */
+  host: string;
 }
 
 const FILE = resolve(process.env.GRIMSIM_CONFIG ?? 'grimsim.config.json');
@@ -27,6 +29,7 @@ export function loadConfig(): Config {
     gameDir: process.env.GD_GAME ?? (existsSync('data/game') ? resolve('data/game') : ''),
     saveDir: process.env.GD_SAVE ?? (existsSync('data/save') ? resolve('data/save') : ''),
     port: Number(process.env.PORT ?? 4777),
+    host: '127.0.0.1',
   };
   if (existsSync(FILE)) {
     try {
@@ -36,6 +39,7 @@ export function loadConfig(): Config {
     }
   }
   if (process.env.PORT) base.port = Number(process.env.PORT);
+  if (process.env.HOST) base.host = process.env.HOST;
   return base;
 }
 

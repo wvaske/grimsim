@@ -30,6 +30,14 @@ Open Sources in the UI and set the Grim Dawn install directory and your save dir
 (or set `GD_GAME` / `GD_SAVE`). Remote saves use your system `ssh`/`scp`, so host aliases
 and keys from `~/.ssh/config` work.
 
+### Use it from another computer
+
+By default the app only answers on the machine it runs on. To reach it from other
+computers on your network, set `"host": "0.0.0.0"` in `grimsim.config.json` (or start
+it with `HOST=0.0.0.0`) and open `http://<that machine>:4777`. There is no sign-in, so
+do this only on a network you trust. Sources (game and save locations, the SSH host)
+can still only be changed from the machine the app runs on.
+
 ## Accuracy
 
 The formulas come from the game database where it has them (`combatformulas.dbr`,

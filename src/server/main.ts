@@ -111,7 +111,14 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     return { ready: !!db, error: dbError, config: { ...config, ssh: config.ssh ? { ...config.ssh } : undefined }, databases: db?.sources ?? [] };
   }
   if (p === '/api/config' && req.method === 'POST') {
-    const next = (await body(req)) as Partial<Config>;
+    // Sources decide which files this machine reads and which host it copies saves from: only this machine may change them.
+    const from = req.socket.remoteAddress ?? '';
+    if (!/^(127\.|::1$|::ffff:127\.)/.test(from)) throw new HttpError(403, 'Sources can only be changed from the machine grimsim runs on.');
+    const sent = (await body(req)) as Partial<Config>;
+    const next: Partial<Config> = {};
+    if (sent.gameDir !== undefined) next.gameDir = sent.gameDir;
+    if (sent.saveDir !== undefined) next.saveDir = sent.saveDir;
+    if (sent.ssh !== undefined) next.ssh = sent.ssh;
     const gameChanged = next.gameDir !== undefined && next.gameDir !== config.gameDir;
     config = { ...config, ...next };
     saveConfig(config);
@@ -196,5 +203,5 @@ const server = createServer(async (req, res) => {
   }
 });
 
-// Local use only: bind to loopback.
-server.listen(config.port, '127.0.0.1', () => console.log(`grimsim listening on http://127.0.0.1:${config.port}`));
+// Loopback unless the config or HOST says otherwise. There is no sign-in, so only open it to a network you trust.
+server.listen(config.port, config.host, () => console.log(`grimsim listening on http://${config.host}:${config.port}`));
