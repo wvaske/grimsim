@@ -1,0 +1,266 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Constellation, DevotionLayout, StarNode } from '../../src/core/layout.ts';
+import type { Build } from '../../src/core/engine/types.ts';
+import { api, tex } from './api.ts';
+import { points, setPoints } from './SkillTree.tsx';
+
+const STAR = 64; // star buttons are 64 px squares in the game's layout
+const MAX_POINTS = 55;
+const AFFINITY_COLOR: Record<string, string> = { Ascendant: '#cc80ff', Chaos: '#ff5980', Eldritch: '#a6ff33', Order: '#ffb366', Primordial: '#99c8eb' };
+
+interface View {
+  x: number;
+  y: number;
+  k: number;
+}
+
+export function Devotions({ build, onChange }: { build: Build; onChange: (fn: (b: Build) => void) => void }) {
+  const [layout, setLayout] = useState<DevotionLayout>();
+  const [error, setError] = useState('');
+  const [view, setView] = useState<View>({ x: 0, y: 0, k: 0.3 });
+  const [hover, setHover] = useState<{ c: Constellation; s?: StarNode }>();
+  const [find, setFind] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | undefined>(undefined);
+
+  useEffect(() => {
+    api.devotions().then(setLayout).catch((e) => setError((e as Error).message));
+  }, []);
+
+  const bounds = useMemo(() => {
+    if (!layout) return { x0: 0, y0: 0, w: 1, h: 1 };
+    const xs = layout.constellations.flatMap((c) => c.stars.map((s) => s.x));
+    const ys = layout.constellations.flatMap((c) => c.stars.map((s) => s.y));
+    const pad = 300;
+    const x0 = Math.min(...xs) - pad;
+    const y0 = Math.min(...ys) - pad;
+    return { x0, y0, w: Math.max(...xs) + STAR + pad - x0, h: Math.max(...ys) + STAR + pad - y0 };
+  }, [layout]);
+
+  // start centred on the middle of the map
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !layout) return;
+    const k = 0.3;
+    setView({ k, x: el.clientWidth / 2 - (bounds.w / 2) * k, y: el.clientHeight / 2 - (bounds.h / 2) * k });
+  }, [layout, bounds]);
+
+  const taken = (s: StarNode) => points(build, s.record) > 0;
+  const state = useMemo(() => {
+    const have: Record<string, number> = {};
+    let used = 0;
+    const unmet: { c: Constellation; missing: string }[] = [];
+    if (!layout) return { have, used, unmet };
+    for (const c of layout.constellations) {
+      const n = c.stars.filter(taken).length;
+      used += n;
+      if (n === c.stars.length) for (const [a, v] of Object.entries(c.grants)) have[a] = (have[a] ?? 0) + v;
+    }
+    for (const c of layout.constellations) {
+      if (!c.stars.some(taken)) continue;
+      // a finished constellation's own affinity counts toward keeping it, as in the game
+      const missing = Object.entries(c.requires)
+        .filter(([a, v]) => (have[a] ?? 0) < v)
+        .map(([a, v]) => `${v} ${a}`);
+      if (missing.length) unmet.push({ c, missing: missing.join(', ') });
+    }
+    return { have, used, unmet };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, build]);
+
+  if (error) return <div className="banner bad">{error}</div>;
+  if (!layout) return <div className="meta">Loading the devotion map…</div>;
+
+  const toggle = (c: Constellation, i: number) => {
+    const s = c.stars[i];
+    onChange((b) => {
+      const set = (star: StarNode, on: boolean) => {
+        setPoints(b, star.record, on ? 1 : 0);
+        if (star.power) {
+          if (on) b.devotionLevels[star.record] = star.powerMaxLevel ?? 1;
+          else {
+            delete b.devotionLevels[star.record];
+            for (const [k, v] of Object.entries(b.bindings)) if (k === star.record || v === star.record) delete b.bindings[k];
+          }
+        }
+      };
+      if (points(b, s.record) > 0) {
+        // dropping a star drops every star that hangs off it
+        const drop = new Set([i]);
+        for (let again = true; again; ) {
+          again = false;
+          c.stars.forEach((x, j) => {
+            if (!drop.has(j) && x.after !== undefined && drop.has(x.after)) {
+              drop.add(j);
+              again = true;
+            }
+          });
+        }
+        for (const j of drop) set(c.stars[j], false);
+      } else {
+        // taking a star takes the stars leading up to it
+        for (let j: number | undefined = i, guard = 0; j !== undefined && guard < 30; j = c.stars[j].after, guard++) set(c.stars[j], true);
+      }
+    });
+  };
+
+  const zoom = (factor: number, cx?: number, cy?: number) => {
+    const el = box.current;
+    if (!el) return;
+    const px = cx ?? el.clientWidth / 2;
+    const py = cy ?? el.clientHeight / 2;
+    setView((v) => {
+      const k = Math.max(0.12, Math.min(1.5, v.k * factor));
+      return { k, x: px - ((px - v.x) / v.k) * k, y: py - ((py - v.y) / v.k) * k };
+    });
+  };
+  const goTo = (c: Constellation) => {
+    const el = box.current;
+    if (!el) return;
+    const k = Math.max(view.k, 0.7);
+    const cx = c.stars.reduce((a, s) => a + s.x, 0) / c.stars.length + STAR / 2 - bounds.x0;
+    const cy = c.stars.reduce((a, s) => a + s.y, 0) / c.stars.length + STAR / 2 - bounds.y0;
+    setView({ k, x: el.clientWidth / 2 - cx * k, y: el.clientHeight / 2 - cy * k });
+    setHover({ c });
+  };
+
+  const q = find.trim().toLowerCase();
+  const matches = q ? layout.constellations.filter((c) => c.name.toLowerCase().includes(q) || c.stars.some((s) => s.power?.toLowerCase().includes(q) || s.lines.some((l) => l.toLowerCase().includes(q)) || s.petLines.some((l) => l.toLowerCase().includes(q)))) : [];
+  const matchSet = new Set(matches);
+
+  return (
+    <div className="devo">
+      <div
+        className="devomap"
+        ref={box}
+        onWheel={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
+        }}
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          drag.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d) return;
+          d.moved = true;
+          setView((v) => ({ ...v, x: d.x + e.clientX - d.px, y: d.y + e.clientY - d.py }));
+        }}
+        onPointerUp={() => (drag.current = undefined)}
+        onPointerCancel={() => (drag.current = undefined)}
+      >
+        <div className="devoworld" style={{ width: bounds.w, height: bounds.h, transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
+          {layout.constellations.map((c, ci) => {
+            const n = c.stars.filter(taken).length;
+            return c.image ? <img key={ci} className={'conart' + (n ? ' lit' : '') + (n === c.stars.length ? ' done' : '') + (matchSet.has(c) ? ' match' : '')} src={tex(c.image)} alt="" loading="lazy" draggable={false} style={{ left: c.x - bounds.x0, top: c.y - bounds.y0 }} /> : null;
+          })}
+          <svg className="devolinks" width={bounds.w} height={bounds.h}>
+            {layout.constellations.flatMap((c, ci) =>
+              c.stars.map((s, si) => {
+                if (s.after === undefined) return null;
+                const p = c.stars[s.after];
+                if (!p) return null;
+                const on = taken(s) && taken(p);
+                return <line key={`${ci}-${si}`} x1={p.x + STAR / 2 - bounds.x0} y1={p.y + STAR / 2 - bounds.y0} x2={s.x + STAR / 2 - bounds.x0} y2={s.y + STAR / 2 - bounds.y0} className={on ? 'on' : ''} />;
+              }),
+            )}
+          </svg>
+          {layout.constellations.flatMap((c, ci) =>
+            c.stars.map((s, si) => (
+              <button
+                key={`${ci}-${si}`}
+                className={'star' + (taken(s) ? ' on' : '') + (s.power ? ' power' : '') + (matchSet.has(c) ? ' match' : '')}
+                style={{ left: s.x - bounds.x0, top: s.y - bounds.y0 }}
+                aria-label={`${c.name} star ${si + 1}${s.power ? ', ' + s.power : ''}${taken(s) ? ', taken' : ''}`}
+                aria-pressed={taken(s)}
+                onMouseEnter={() => setHover({ c, s })}
+                onFocus={() => setHover({ c, s })}
+                onClick={() => toggle(c, si)}
+              >
+                {s.power && s.icon ? <img src={tex(s.icon)} alt="" draggable={false} /> : <i />}
+              </button>
+            )),
+          )}
+          {layout.constellations.map((c, ci) => {
+            const cx = c.stars.reduce((a, s) => a + s.x, 0) / c.stars.length + STAR / 2 - bounds.x0;
+            const top = Math.max(...c.stars.map((s) => s.y)) + STAR + 6 - bounds.y0;
+            return (
+              <div key={ci} className={'conname' + (c.stars.some(taken) ? ' lit' : '')} style={{ left: cx, top }}>
+                {c.name}
+              </div>
+            );
+          })}
+        </div>
+        <div className="devozoom">
+          <button aria-label="Zoom in" onClick={() => zoom(1.3)}>
+            +
+          </button>
+          <button aria-label="Zoom out" onClick={() => zoom(1 / 1.3)}>
+            −
+          </button>
+        </div>
+      </div>
+      <aside className="panel devoside">
+        <h3>Devotion</h3>
+        <div className={'big' + (state.used > MAX_POINTS ? ' over' : '')}>
+          {state.used} <small>of {MAX_POINTS} points</small>
+        </div>
+        <div className="affin">
+          {layout.affinities.map((a) => (
+            <span key={a} style={{ color: AFFINITY_COLOR[a] }}>
+              {state.have[a] ?? 0} <small>{a}</small>
+            </span>
+          ))}
+        </div>
+        <div className="meta">Affinity comes from finished constellations. The order you would have to take them in is not checked.</div>
+        {state.unmet.map(({ c, missing }) => (
+          <button key={c.name + missing} className="line warn linkish" onClick={() => goTo(c)}>
+            {c.name} needs {missing}
+          </button>
+        ))}
+        <input className="search" placeholder="Find a constellation, power or bonus…" value={find} onChange={(e) => setFind(e.target.value)} />
+        {q && (
+          <div className="found">
+            {matches.slice(0, 30).map((c, i) => (
+              <button key={i} className="linkish" onClick={() => goTo(c)}>
+                {c.name}
+              </button>
+            ))}
+            {!matches.length && <span className="meta">Nothing matches.</span>}
+          </div>
+        )}
+        {hover ? (
+          <div className="devoinfo">
+            <h3>{hover.c.name}</h3>
+            <div className="meta">
+              {Object.keys(hover.c.requires).length ? 'Needs ' + Object.entries(hover.c.requires).map(([a, v]) => `${v} ${a}`).join(', ') : 'No requirement'}
+              {Object.keys(hover.c.grants).length ? ' · gives ' + Object.entries(hover.c.grants).map(([a, v]) => `${v} ${a}`).join(', ') : ''}
+            </div>
+            {hover.c.stars.map((s, i) => (
+              <div key={i} className={'starinfo' + (s === hover.s ? ' cur' : '') + (taken(s) ? ' on' : '')}>
+                <b>{i + 1}</b>
+                <div>
+                  {s.power && <div className="line skillbonus">Celestial power: {s.power}</div>}
+                  {s.lines.map((l, j) => (
+                    <div key={j} className="line">
+                      {l}
+                    </div>
+                  ))}
+                  {s.petLines.map((l, j) => (
+                    <div key={'p' + j} className="line pet">
+                      Pets: {l}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="meta">Drag to move, scroll to zoom. Click a star to take it (and the stars before it); click again to drop it.</div>
+        )}
+      </aside>
+    </div>
+  );
+}

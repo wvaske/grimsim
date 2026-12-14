@@ -7,6 +7,7 @@ import { Settings } from './Settings.tsx';
 import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
 import { SkillTree } from './SkillTree.tsx';
+import { Devotions } from './Devotions.tsx';
 
 const TYPE_LABEL: Record<string, string> = {
   Physical: 'Physical',
@@ -34,7 +35,7 @@ export function n(x: number, digits = 0): string {
 }
 const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
 
-const TABS = ['Overview', 'Equipment', 'Skills', 'Pets', 'All stats', 'Compare', 'Item database'] as const;
+const TABS = ['Overview', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Compare', 'Item database'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -166,6 +167,7 @@ export function App() {
               <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />
             </>
           )}
+          {tab === 'Devotions' && data && <Devotions build={data.build} onChange={change} />}
           {tab === 'Pets' && <Pets sim={sim} />}
           {tab === 'All stats' && <AllStats sim={sim} />}
           {tab === 'Item database' && <Items />}
