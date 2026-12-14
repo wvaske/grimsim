@@ -22,7 +22,15 @@ function Chips({ all, value, onChange }: { all: string[]; value: string[]; onCha
   );
 }
 
-export function Items() {
+export interface ItemsProps {
+  /** Limit results to these item types and hide the slot filter. */
+  fixedTypes?: string[];
+  /** Show a button on each result that hands the item back. */
+  onPick?: (e: ItemEntry) => void;
+  pickLabel?: string;
+}
+
+export function Items({ fixedTypes, onPick, pickLabel }: ItemsProps = {}) {
   const [options, setOptions] = useState<StatOption[]>([]);
   const [text, setText] = useState('');
   const [types, setTypes] = useState<string[]>([]);
@@ -42,14 +50,14 @@ export function Items() {
   const query = useMemo<ItemQuery>(
     () => ({
       text,
-      types,
+      types: fixedTypes ?? types,
       rarities,
       minLevel: minLevel ? Number(minLevel) : undefined,
       maxLevel: maxLevel ? Number(maxLevel) : undefined,
       stats: filters.filter((f) => byId.has(f.id)).map((f) => ({ key: byId.get(f.id)!.key, pet: byId.get(f.id)!.pet, min: f.min ? Number(f.min) : undefined })),
       limit: 150,
     }),
-    [text, types, rarities, minLevel, maxLevel, filters, byId],
+    [text, types, fixedTypes, rarities, minLevel, maxLevel, filters, byId],
   );
   useEffect(() => {
     let stale = false;
@@ -71,8 +79,12 @@ export function Items() {
       <aside className="panel">
         <h3>Find items</h3>
         <input className="search" placeholder="Name, set, skill, or any stat text…" value={text} onChange={(e) => setText(e.target.value)} />
-        <h4>Slot</h4>
-        <Chips all={TYPES} value={types} onChange={setTypes} />
+        {!fixedTypes && (
+          <>
+            <h4>Slot</h4>
+            <Chips all={TYPES} value={types} onChange={setTypes} />
+          </>
+        )}
         <h4>Rarity</h4>
         <Chips all={RARITIES} value={rarities} onChange={setRarities} />
         <h4>Required level</h4>
@@ -152,6 +164,11 @@ export function Items() {
                 </div>
               ))}
               <div className="rec">{e.record}</div>
+              {onPick && (
+                <button className="pick" onClick={() => onPick(e)}>
+                  {pickLabel ?? 'Use this'}
+                </button>
+              )}
             </section>
           ))}
         </div>
