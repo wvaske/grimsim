@@ -22,6 +22,7 @@ test('equations', () => {
   assert.equal(evalEquation('(charLevel*2)+48', { charLevel: 100 }), 248);
   assert.ok(Math.abs(evalEquation('((charLevel*9.0)^1.29)+22', { charLevel: 100 }) - (900 ** 1.29 + 22)) < 1e-6);
   assert.equal(evalEquation('process.exit(1)', {}), 0);
+  assert.equal(evalEquation('2e3+x', { x: 1 }), 2001);
 });
 
 test('game database', { skip: !hasGame }, () => {
