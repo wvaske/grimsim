@@ -15,6 +15,8 @@ export interface Flow {
   max: number;
   /** Average converted amount after the target type's damage bonuses. */
   finalAvg: number;
+  /** What the same amount would have dealt had it stayed the source type. */
+  unconvertedAvg: number;
   source: Source;
 }
 
@@ -93,7 +95,7 @@ export function runDamage(base: Map<string, Vec>, stages: Conversion[][], bonus:
         const f = (pct * scale) / 100;
         keep -= f;
         put(to, v[0] * f, v[1] * f);
-        flows.push({ stage: si, from: t, to, pct: pct * scale, min: v[0] * f, max: v[1] * f, finalAvg: 0, source });
+        flows.push({ stage: si, from: t, to, pct: pct * scale, min: v[0] * f, max: v[1] * f, finalAvg: 0, unconvertedAvg: 0, source });
       }
       if (keep > 1e-9) put(t, v[0] * keep, v[1] * keep);
     }
@@ -119,7 +121,11 @@ export function runDamage(base: Map<string, Vec>, stages: Conversion[][], bonus:
       totalMax += v[1] * m;
     }
   }
-  for (const f of flows) f.finalAvg = ((f.min + f.max) / 2) * (mult.get(f.to) ?? 1 + bonus(f.to).pct / 100);
+  for (const f of flows) {
+    const avg = (f.min + f.max) / 2;
+    f.finalAvg = avg * (mult.get(f.to) ?? 1 + bonus(f.to).pct / 100);
+    f.unconvertedAvg = avg * (mult.get(f.from) ?? 1 + bonus(f.from).pct / 100);
+  }
   lines.sort((a, b) => b.finalMin + b.finalMax - (a.finalMin + a.finalMax));
   return { lines, flows, totalMin, totalMax, dotPerSecond };
 }
