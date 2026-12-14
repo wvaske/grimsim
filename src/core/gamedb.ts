@@ -1,19 +1,30 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Arz, type Rec, type Value } from './arz.ts';
 import { readArcTags } from './arc.ts';
 
 const EXPANSIONS = ['gdx3', 'gdx2', 'gdx1'];
 
-/** Find a path case-insensitively below `root` (game files differ in case between platforms). */
+/** Find a path below `root`, matching each segment case-insensitively (game files differ in case between platforms). */
 function ci(root: string, ...parts: string[]): string | undefined {
-  const exact = join(root, ...parts);
-  if (existsSync(exact)) return exact;
-  for (const variant of [parts.map((p) => p.toLowerCase()), parts.map((p) => p.toUpperCase())]) {
-    const p = join(root, ...variant);
-    if (existsSync(p)) return p;
+  let cur = root;
+  for (const part of parts) {
+    const exact = join(cur, part);
+    if (existsSync(exact)) {
+      cur = exact;
+      continue;
+    }
+    let names: string[];
+    try {
+      names = readdirSync(cur);
+    } catch {
+      return undefined;
+    }
+    const hit = names.find((n) => n.toLowerCase() === part.toLowerCase());
+    if (!hit) return undefined;
+    cur = join(cur, hit);
   }
-  return undefined;
+  return cur;
 }
 
 /**
@@ -38,7 +49,7 @@ export class GameDB {
     }
     // records: newest expansion wins
     for (const dir of EXPANSIONS) {
-      const p = ci(gameDir, dir, 'database', `${dir.toUpperCase()}.arz`) ?? ci(gameDir, dir, 'database', `${dir}.arz`);
+      const p = ci(gameDir, dir, 'database', `${dir}.arz`);
       if (p) {
         this.arz.push(new Arz(p));
         this.sources.push(p);
