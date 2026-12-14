@@ -6,7 +6,7 @@ import { parseCharacter } from '../core/save/parse.ts';
 import { buildFromSave } from '../core/engine/build.ts';
 import { simulate } from '../core/engine/sim.ts';
 import type { Build } from '../core/engine/types.ts';
-import { buildItemIndex, searchItems, type ItemEntry, type ItemQuery } from '../core/items.ts';
+import { buildItemIndex, queryProblem, searchItems, type ItemEntry, type ItemQuery } from '../core/items.ts';
 import { keyLabel } from '../core/engine/labels.ts';
 import { loadConfig, saveConfig, type Config } from './config.ts';
 import { pullSaves } from './ssh.ts';
@@ -135,7 +135,10 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     return simulate(needDb(), (await body(req)) as Build);
   }
   if (p === '/api/items/search' && req.method === 'POST') {
-    return searchItems(items(), (await body(req)) as ItemQuery);
+    const q = await body(req);
+    const problem = queryProblem(q);
+    if (problem) throw new HttpError(400, problem);
+    return searchItems(items(), q as ItemQuery);
   }
   if (p === '/api/items/stats') {
     // every stat that appears on some item, for the filter picker

@@ -75,7 +75,11 @@ test('simulate an imported character', { skip: !existsSync(`${GAME}/database/dat
 });
 
 test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
-  const { buildItemIndex, searchItems } = await import('../src/core/items.ts');
+  const { buildItemIndex, searchItems, queryProblem } = await import('../src/core/items.ts');
+  assert.equal(queryProblem({ text: 'x', types: ['ring'], stats: [{ key: 'a', min: 1 }] }), undefined);
+  assert.ok(queryProblem({ text: 123 }));
+  assert.ok(queryProblem({ types: 'ring' }));
+  assert.ok(queryProblem({ stats: 5 }));
   const ix = buildItemIndex(new GameDB(GAME));
   assert.ok(ix.length > 5000);
   const r = searchItems(ix, { types: ['ring'], stats: [{ key: 'offensiveTotalDamageModifier', pet: true, min: 30 }] });

@@ -46,7 +46,7 @@ export function Items() {
       rarities,
       minLevel: minLevel ? Number(minLevel) : undefined,
       maxLevel: maxLevel ? Number(maxLevel) : undefined,
-      stats: filters.filter((f) => byId.has(f.id)).map((f) => ({ key: byId.get(f.id)!.key, pet: byId.get(f.id)!.pet, min: f.min ? Number(f.min) : undefined })),
+      stats: filters.filter((f) => byId.has(f.id)).map((f) => ({ key: byId.get(f.id)!.key, pet: byId.get(f.id)!.pet, min: f.min && Number.isFinite(Number(f.min)) ? Number(f.min) : undefined })),
       limit: 150,
     }),
     [text, types, rarities, minLevel, maxLevel, filters, byId],
@@ -56,7 +56,7 @@ export function Items() {
     const t = setTimeout(() => {
       api
         .searchItems(query)
-        .then((r) => !stale && setResult(r))
+        .then((r) => !stale && (setResult(r), setError('')))
         .catch((e) => !stale && setError((e as Error).message));
     }, 150);
     return () => {
