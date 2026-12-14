@@ -1,0 +1,120 @@
+import { TYPE_LABEL } from './types.ts';
+
+const CHAR: Record<string, [string, string]> = {
+  characterStrength: ['Physique', ''],
+  characterDexterity: ['Cunning', ''],
+  characterIntelligence: ['Spirit', ''],
+  characterStrengthModifier: ['Physique', '%'],
+  characterDexterityModifier: ['Cunning', '%'],
+  characterIntelligenceModifier: ['Spirit', '%'],
+  characterLife: ['Health', ''],
+  characterLifeModifier: ['Health', '%'],
+  characterLifeRegen: ['Health Regenerated per Second', ''],
+  characterLifeRegenModifier: ['Health Regeneration', '%'],
+  characterMana: ['Energy', ''],
+  characterManaModifier: ['Energy', '%'],
+  characterManaRegen: ['Energy Regenerated per Second', ''],
+  characterManaRegenModifier: ['Energy Regeneration', '%'],
+  characterOffensiveAbility: ['Offensive Ability', ''],
+  characterOffensiveAbilityModifier: ['Offensive Ability', '%'],
+  characterDefensiveAbility: ['Defensive Ability', ''],
+  characterDefensiveAbilityModifier: ['Defensive Ability', '%'],
+  characterAttackSpeedModifier: ['Attack Speed', '%'],
+  characterSpellCastSpeedModifier: ['Casting Speed', '%'],
+  characterRunSpeedModifier: ['Movement Speed', '%'],
+  characterTotalSpeedModifier: ['Total Speed', '%'],
+  characterRunSpeedMaxModifier: ['Maximum Movement Speed', '%'],
+  characterDodgePercent: ['Chance to Avoid Melee Attacks', '%'],
+  characterDeflectProjectile: ['Chance to Avoid Projectiles', '%'],
+  characterHealIncreasePercent: ['Healing Effects Increased', '%'],
+  characterEnergyAbsorptionPercent: ['Energy Absorbed from Enemy Spells', '%'],
+  characterConstitutionModifier: ['Constitution', '%'],
+  characterIncreasedExperience: ['Experience Gained', '%'],
+  characterDefensiveBlockRecoveryReduction: ['Shield Recovery', '%'],
+  characterPhysToElementalRatio: ['Physical to Elemental', '%'],
+  characterLightRadius: ['Light Radius', '%'],
+  characterWeaponStrengthReqReduction: ['Physique Requirement for Melee Weapons', '-%'],
+  characterArmorStrengthReqReduction: ['Physique Requirement for Armor', '-%'],
+  characterHuntingDexterityReqReduction: ['Cunning Requirement for Ranged Weapons', '-%'],
+  characterMeleeDexterityReqReduction: ['Cunning Requirement for Melee Weapons', '-%'],
+  characterJewelryIntelligenceReqReduction: ['Spirit Requirement for Jewelry', '-%'],
+  characterWeaponIntelligenceReqReduction: ['Spirit Requirement for Weapons', '-%'],
+  characterShieldStrengthReqReduction: ['Physique Requirement for Shields', '-%'],
+  characterLevelReqReduction: ['Level Requirement', '-%'],
+  characterGlobalReqReduction: ['All Requirements', '-%'],
+  characterManaLimitReserve: ['Energy Reserved', ''],
+  characterManaLimitReserveReduction: ['Energy Reserved Reduction', ''],
+  skillCooldownReduction: ['Skill Cooldown Reduction', '%'],
+  skillManaCostReduction: ['Skill Energy Cost', '-%'],
+  offensiveTotalDamageModifier: ['All Damage', '%'],
+  offensiveCritDamageModifier: ['Crit Damage', '%'],
+  offensiveLifeLeechMin: ['Attack Damage Converted to Health', '%'],
+  offensivePierceRatioMin: ['Armor Piercing', '%'],
+  offensiveStunMin: ['Stun Duration (s)', ''],
+  offensiveFreezeMin: ['Freeze Duration (s)', ''],
+  offensiveTauntMin: ['Generates Additional Threat', ''],
+  offensiveTotalDamageReductionPercentMin: ["Reduced target's Damage", '%'],
+  offensiveTotalResistanceReductionAbsoluteMin: ["Reduced target's Resistances (flat)", ''],
+  offensiveTotalResistanceReductionPercentMin: ["Reduced target's Resistances", '%'],
+  offensiveElementalResistanceReductionAbsoluteMin: ["Reduced target's Elemental Resistances (flat)", ''],
+  offensivePhysicalResistanceReductionAbsoluteMin: ["Reduced target's Physical Resistance (flat)", ''],
+  offensiveSlowDefensiveAbilityMin: ["Reduced target's Defensive Ability", ''],
+  offensiveSlowOffensiveAbilityMin: ["Reduced target's Offensive Ability", ''],
+  offensiveSlowAttackSpeedMin: ['Slower target Attack', '%'],
+  offensiveSlowRunSpeedMin: ['Slower target Movement', '%'],
+  offensiveSlowTotalSpeedMin: ['Slower target Total Speed', '%'],
+  offensiveSlowOffensiveReductionMin: ["Reduced target's chance to hit", '%'],
+  defensiveProtection: ['Armor', ''],
+  defensiveProtectionModifier: ['Armor', '%'],
+  defensiveAbsorptionModifier: ['Armor Absorption', '%'],
+  defensiveBlock: ['Shield Block Chance', '%'],
+  defensiveBlockModifier: ['Shield Block Chance', '%'],
+  defensiveBlockAmount: ['Shield Damage Blocked', ''],
+  defensiveBlockAmountModifier: ['Shield Damage Blocked', '%'],
+  defensiveAllMaxResist: ['Maximum All Resistances', '%'],
+  defensiveElementalResistance: ['Elemental Resistance', '%'],
+  defensiveTotalSpeedResistance: ['Slow Resistance', '%'],
+  defensiveSlowLifeLeach: ['Life Leech Resistance', '%'],
+  defensiveSlowManaLeach: ['Energy Leech Resistance', '%'],
+  defensiveManaBurnRatio: ['Mana Burn Resistance', '%'],
+  defensiveDisruption: ['Skill Disruption Protection', '%'],
+  defensiveReflect: ['Reflected Damage Reduction', '%'],
+  defensivePercentCurrentLife: ['Reduction in Life Reduction', '%'],
+  defensiveStun: ['Reduced Stun Duration', '%'],
+  defensiveFreeze: ['Reduced Freeze Duration', '%'],
+  defensivePetrify: ['Reduced Petrify Duration', '%'],
+  defensiveTrap: ['Reduced Entrapment Duration', '%'],
+  defensiveKnockdown: ['Knockdown Resistance', '%'],
+  defensiveSleep: ['Sleep Resistance', '%'],
+  defensiveFear: ['Fear Resistance', '%'],
+  defensiveConfusion: ['Confusion Resistance', '%'],
+  defensiveConvert: ['Mind Control Resistance', '%'],
+  defensiveTaunt: ['Taunt Resistance', '%'],
+  defensiveBleeding: ['Bleeding Resistance', '%'],
+  defensivePhysical: ['Physical Resistance', '%'],
+  retaliationTotalDamageModifier: ['All Retaliation Damage', '%'],
+  damageAbsorption: ['Damage Absorption', ''],
+  damageAbsorptionPercent: ['Damage Absorption', '%'],
+  projectilePiercing: ['Chance to pass through Enemies', '%'],
+  petLimit: ['Summon Limit', ''],
+  petBurstSpawn: ['Summons per cast', ''],
+};
+
+function type(t: string): string {
+  return TYPE_LABEL[t] ?? t.replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
+/** Human label and unit for a stat key. */
+export function keyLabel(key: string): { label: string; unit: string } {
+  const c = CHAR[key];
+  if (c) return { label: c[0], unit: c[1] };
+  let m: RegExpMatchArray | null;
+  if ((m = key.match(/^offensiveBase(\w+?)(Min|Max)$/))) return { label: `${type(m[1])} Damage (weapon, ${m[2].toLowerCase()})`, unit: '' };
+  if ((m = key.match(/^(offensive|retaliation)(Slow\w+?)Duration(Modifier)$/))) return { label: `${type(m[2])} Duration${m[1] === 'retaliation' ? ' Retaliation' : ''}`, unit: '%' };
+  if ((m = key.match(/^(offensive|retaliation)(\w+?)(Min|Max)$/)))
+    return { label: `${type(m[2])} ${m[1] === 'retaliation' ? 'Retaliation' : 'Damage'}${m[2].startsWith('Slow') ? ' per Second' : ''} (${m[3].toLowerCase()})`, unit: '' };
+  if ((m = key.match(/^(offensive|retaliation)(\w+?)Modifier$/))) return { label: `${type(m[2])} ${m[1] === 'retaliation' ? 'Retaliation' : 'Damage'}`, unit: '%' };
+  if ((m = key.match(/^defensive(\w+?)MaxResist$/))) return { label: `Maximum ${type(m[1])} Resistance`, unit: '%' };
+  if ((m = key.match(/^defensive(\w+?)(Resistance)?$/))) return { label: `${type(m[1])} Resistance`, unit: '%' };
+  return { label: key.replace(/^(character|offensive|defensive)/, '').replace(/([a-z])([A-Z])/g, '$1 $2'), unit: '' };
+}
