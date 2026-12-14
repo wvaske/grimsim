@@ -89,7 +89,8 @@ export function evalEquation(expr: unknown, vars: Record<string, number>): numbe
   if (typeof expr === 'number') return expr;
   if (typeof expr !== 'string' || !expr) return 0;
   let s = expr;
-  s = s.replace(/[A-Za-z_][A-Za-z0-9_]*/g, (name) => String(vars[name] ?? 0));
+  // names only: the lookbehind keeps exponent literals such as 2e3 intact
+  s = s.replace(/(?<![\w.])[A-Za-z_][A-Za-z0-9_]*/g, (name) => String(vars[name] ?? 0));
   if (!/^[0-9+\-*/^().\seE]*$/.test(s)) return 0;
   try {
     return Number(new Function(`return (${s.replace(/\^/g, '**')});`)()) || 0;
