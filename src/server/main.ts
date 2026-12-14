@@ -8,6 +8,8 @@ import { simulate } from '../core/engine/sim.ts';
 import type { Build } from '../core/engine/types.ts';
 import { buildItemIndex, queryProblem, searchItems, type ItemEntry, type ItemQuery } from '../core/items.ts';
 import { keyLabel } from '../core/engine/labels.ts';
+import { Assets } from '../core/assets.ts';
+import { devotionLayout, masteryLayouts, type DevotionLayout, type MasteryLayout } from '../core/layout.ts';
 import { loadConfig, saveConfig, type Config, type SshSource } from './config.ts';
 import { pullSaves } from './ssh.ts';
 
@@ -17,6 +19,16 @@ let dbError = '';
 const REMOTE_MIRROR = resolve('.cache/remote-save');
 
 let itemIndex: ItemEntry[] | undefined;
+let assets: Assets | undefined;
+let layouts: { masteries: MasteryLayout[]; devotions: DevotionLayout } | undefined;
+
+function layout() {
+  if (!layouts) {
+    const d = needDb();
+    layouts = { masteries: masteryLayouts(d), devotions: devotionLayout(d) };
+  }
+  return layouts;
+}
 
 function items(): ItemEntry[] {
   if (!itemIndex) {
@@ -30,6 +42,9 @@ function items(): ItemEntry[] {
 function openDb(): void {
   db = undefined;
   itemIndex = undefined;
+  layouts = undefined;
+  assets?.close();
+  assets = config.gameDir ? new Assets(config.gameDir) : undefined;
   dbError = '';
   if (!config.gameDir) {
     dbError = 'No game directory configured.';
@@ -133,6 +148,8 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     if (gameChanged) openDb();
     return { ok: true, ready: !!db, error: dbError };
   }
+  if (p === '/api/layout/masteries') return layout().masteries;
+  if (p === '/api/layout/devotions') return layout().devotions;
   if (p === '/api/characters') return listCharacters().map(({ file: _f, ...c }) => c);
   if (p === '/api/character') {
     const d = needDb();
@@ -202,6 +219,17 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
+    if (url.pathname === '/api/tex') {
+      // game art, converted to PNG on first use
+      let png: Buffer | undefined;
+      try {
+        png = assets?.png(url.searchParams.get('p') ?? '');
+      } catch (e) {
+        console.error(`texture ${url.searchParams.get('p')}: ${(e as Error).message}`);
+      }
+      if (!png) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('no such texture');
+      return void res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }).end(png);
+    }
     const out = await api(req, url);
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
   } catch (e) {

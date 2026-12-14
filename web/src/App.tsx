@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
 import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
-import { api, type CharEntry, type CharacterResponse, type Status } from './api.ts';
+import { api, tex, type CharEntry, type CharacterResponse, type Status } from './api.ts';
 import { Settings } from './Settings.tsx';
 import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
+import { SkillTree } from './SkillTree.tsx';
 
 const TYPE_LABEL: Record<string, string> = {
   Physical: 'Physical',
@@ -159,7 +160,12 @@ export function App() {
           {tab === 'Overview' && <Overview sim={sim} />}
           {tab === 'Equipment' && data && <Equipment sim={sim} build={data.build} onChange={change} />}
           {tab === 'Compare' && saved && <Compare sim={sim} saved={saved} edited={edited} chars={chars} currentId={id} />}
-          {tab === 'Skills' && <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />}
+          {tab === 'Skills' && data && (
+            <>
+              <SkillTree build={data.build} sim={sim} onChange={change} />
+              <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />
+            </>
+          )}
           {tab === 'Pets' && <Pets sim={sim} />}
           {tab === 'All stats' && <AllStats sim={sim} />}
           {tab === 'Item database' && <Items />}
@@ -396,6 +402,7 @@ function Equipment({ sim, build, onChange }: { sim: SimResult; build: Build; onC
 function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart: (role: string) => void }) {
   return (
     <>
+      {it.bitmap && <img className="art" src={tex(it.bitmap)} alt="" loading="lazy" />}
       <h3 className={'rarity-' + it.rarity.toLowerCase()}>{it.name}</h3>
       <div className="meta">
         {it.rarity} · level {it.level}

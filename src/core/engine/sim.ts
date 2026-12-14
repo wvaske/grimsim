@@ -43,6 +43,8 @@ export interface ItemView {
   level: number;
   itemClass: string;
   set?: string;
+  /** Inventory picture (a resource path for /api/tex). */
+  bitmap?: string;
   parts: ItemPartView[];
 }
 
@@ -149,7 +151,7 @@ const SLOT_LABEL: Record<Slot, string> = {
   offhand: 'Off hand',
 };
 const RESISTS = ['Fire', 'Cold', 'Lightning', 'Poison', 'Pierce', 'Bleeding', 'Life', 'Aether', 'Chaos', 'Physical', 'Stun', 'Freeze', 'Petrify', 'Trap', 'TotalSpeedResistance', 'Knockdown', 'Sleep', 'Disruption', 'SlowLifeLeach', 'SlowManaLeach', 'Reflect', 'PercentCurrentLife'];
-const MODIFIER_CLASS = /^(Skill_Modifier|Skill_Transmuter|SkillSecondary_|Skill_ProjectileModifier|Skill_ProjectileTransmuter|Skill_SpawnPetTransmuter)/;
+export const MODIFIER_CLASS = /^(Skill_Modifier|Skill_Transmuter|SkillSecondary_|Skill_ProjectileModifier|Skill_ProjectileTransmuter|Skill_SpawnPetTransmuter)/;
 const ALWAYS_ON = /^(Skill_Mastery$|Skill_Passive$|SkillBuff_Passive$|Skill_PassiveDualWieldWeapon$|Skill_PassiveShield$|Skill_Buff.*Toggled$)/;
 const NON_STAT_SKILL_FIELDS: [string, string][] = [
   ['weaponDamagePct', '% Weapon Damage'],
@@ -287,7 +289,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     }
     const cls = str(base.Class);
     const isWeapon = cls.startsWith('Weapon');
-    const view: ItemView = { slot, name: '', rarity: str(base.itemClassification) || 'Common', level: num(base.levelRequirement), itemClass: cls, parts: [] };
+    const view: ItemView = { slot, name: '', rarity: str(base.itemClassification) || 'Common', level: num(base.levelRequirement), itemClass: cls, bitmap: str(base.bitmap) || str(base.artifactBitmap) || str(base.relicBitmap) || undefined, parts: [] };
     const nameOf = (rec: Rec, role: string): string => {
       if (role === 'base') {
         return [db.tag(base.itemQualityTag), db.tag(base.itemStyleTag), db.tag(base.itemNameTag) || db.tag(base.description)].filter(Boolean).join(' ');

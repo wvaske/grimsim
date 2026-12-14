@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ItemEntry, ItemQuery } from '../../src/core/items.ts';
-import { api, type StatOption } from './api.ts';
+import { api, tex, type StatOption } from './api.ts';
 
 const TYPES = ['head', 'shoulders', 'chest', 'hands', 'legs', 'feet', 'waist', 'amulet', 'ring', 'medal', 'weapon', 'offhand', 'shield', 'relic', 'component', 'augment', 'prefix', 'suffix'];
 const RARITIES = ['Common', 'Magical', 'Rare', 'Epic', 'Legendary'];
@@ -136,6 +136,7 @@ export function Items({ fixedTypes, onPick, pickLabel }: ItemsProps = {}) {
               <div className="slot">
                 {e.subtype || e.type} · level {e.level}
               </div>
+              {e.bitmap && <img className="art" src={tex(e.bitmap)} alt="" loading="lazy" />}
               <h3 className={'rarity-' + e.rarity.toLowerCase()}>{e.name}</h3>
               {e.set && <div className="meta">{e.set}</div>}
               {shown.length > 0 && (

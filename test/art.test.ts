@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
+import { decodeTex, encodePng } from '../src/core/tex.ts';
+
+const GAME = process.env.GD_GAME ?? 'data/game';
+
+/** A TEX file holding an uncompressed DDS image. */
+function tex(width: number, height: number, bpp: 3 | 4, pixels: number[]): Buffer {
+  const b = Buffer.alloc(12 + 4 + 124 + pixels.length);
+  b.write('TEX\u0002', 0, 'latin1');
+  b.writeUInt32LE(4 + 124 + pixels.length, 8);
+  b.write('DDSR', 12, 'latin1');
+  const h = 16;
+  b.writeUInt32LE(124, h);
+  b.writeUInt32LE(height, h + 8);
+  b.writeUInt32LE(width, h + 12);
+  b.writeUInt32LE(0x40, h + 72 + 4);
+  b.writeUInt32LE(bpp * 8, h + 72 + 12);
+  Buffer.from(pixels).copy(b, h + 124);
+  return b;
+}
+
+test('textures: uncompressed pixels decode to RGBA and encode to a valid PNG', () => {
+  // stored blue, green, red, alpha
+  const img = decodeTex(tex(2, 1, 4, [10, 20, 30, 40, 50, 60, 70, 80]));
+  assert.deepEqual([...img.rgba], [30, 20, 10, 40, 70, 60, 50, 80]);
+  assert.deepEqual([...decodeTex(tex(1, 1, 3, [1, 2, 3])).rgba], [3, 2, 1, 255]);
+  const png = encodePng(img);
+  assert.equal(png.toString('latin1', 1, 4), 'PNG');
+  assert.equal(png.readUInt32BE(16), 2);
+  assert.equal(png.readUInt32BE(20), 1);
+  const idat = png.subarray(41, 41 + png.readUInt32BE(33));
+  assert.deepEqual([...inflateSync(idat)], [0, 30, 20, 10, 40, 70, 60, 50, 80]);
+});
+
+test('textures: bad input is rejected', () => {
+  assert.throws(() => decodeTex(Buffer.from('nope')));
+  assert.throws(() => decodeTex(tex(4, 4, 4, [1, 2, 3, 4])), /shorter/);
+});
+
+test('game art and layouts', { skip: !existsSync(`${GAME}/resources/UI.arc`) && 'game art archives not present' }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { Assets } = await import('../src/core/assets.ts');
+  const { masteryLayouts, devotionLayout } = await import('../src/core/layout.ts');
+  const db = new GameDB(GAME);
+  const assets = new Assets(GAME);
+  const png = assets.png('items/gearhead/bitmaps/a01_head001.tex');
+  assert.ok(png && png.toString('latin1', 1, 4) === 'PNG');
+  assert.equal(assets.png('items/no/such.tex'), undefined);
+  assert.equal(assets.png('../../etc/passwd'), undefined);
+
+  const masteries = masteryLayouts(db);
+  assert.ok(masteries.length >= 6);
+  const soldier = masteries.find((m) => m.name === 'Soldier')!;
+  assert.equal(soldier.maxLevel, 50);
+  const cadence = soldier.skills.find((s) => s.name === 'Cadence')!;
+  assert.equal(cadence.maxLevel, 16);
+  assert.equal(cadence.masteryLevel, 1);
+  // a modifier points at the skill it changes
+  assert.equal(soldier.skills.find((s) => s.name === 'Discord')!.parent, cadence.record);
+  assert.ok(soldier.skills.some((s) => s.masteryLevel === 50));
+  assert.ok(assets.read(cadence.icon));
+
+  const dev = devotionLayout(db);
+  assert.ok(dev.constellations.length > 80);
+  const anvil = dev.constellations.find((c) => c.name === 'Anvil')!;
+  assert.equal(anvil.stars.length, 5);
+  assert.deepEqual(anvil.requires, { Ascendant: 1 });
+  assert.equal(anvil.stars[0].after, undefined);
+  assert.equal(anvil.stars[1].after, 0);
+  assert.ok(anvil.stars[4].power);
+  assets.close();
+});
