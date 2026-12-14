@@ -142,17 +142,32 @@ export interface ItemQuery {
   limit?: number;
 }
 
+/** Check a query that arrived as JSON; returns what is wrong with it, if anything. */
+export function queryProblem(q: unknown): string | undefined {
+  if (!q || typeof q !== 'object' || Array.isArray(q)) return 'query must be an object';
+  const o = q as Record<string, unknown>;
+  const strings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+  const number = (v: unknown) => v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v));
+  if (o.text !== undefined && typeof o.text !== 'string') return 'text must be a string';
+  if (o.types !== undefined && !strings(o.types)) return 'types must be a list of strings';
+  if (o.rarities !== undefined && !strings(o.rarities)) return 'rarities must be a list of strings';
+  if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
+  if (o.stats !== undefined && !(Array.isArray(o.stats) && o.stats.every((s) => s && typeof s === 'object' && typeof s.key === 'string' && number(s.min)))) return 'stats must be a list of { key, min?, pet? }';
+  if (o.sort !== undefined && !(o.sort && typeof o.sort === 'object' && typeof (o.sort as { key?: unknown }).key === 'string')) return 'sort must be { key, pet? }';
+  return undefined;
+}
+
 export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; items: ItemEntry[] } {
   const words = (q.text ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   const val = (e: ItemEntry, key: string, pet?: boolean) => (pet ? e.petStats : e.stats)[key] ?? 0;
   const hits = index.filter((e) => {
     if (q.types?.length && !q.types.includes(e.type)) return false;
     if (q.rarities?.length && !q.rarities.includes(e.rarity)) return false;
-    if (q.minLevel !== undefined && e.level < q.minLevel) return false;
-    if (q.maxLevel !== undefined && e.level > q.maxLevel) return false;
+    if (q.minLevel != null && e.level < q.minLevel) return false;
+    if (q.maxLevel != null && e.level > q.maxLevel) return false;
     for (const s of q.stats ?? []) {
       const v = val(e, s.key, s.pet);
-      if (!v || (s.min !== undefined && v < s.min)) return false;
+      if (!v || (s.min != null && v < s.min)) return false;
     }
     for (const w of words) if (!e.text.includes(w) && !e.lines.some((l) => l.toLowerCase().includes(w)) && !e.petLines.some((l) => `pets pet ${l.toLowerCase()}`.includes(w))) return false;
     return true;
