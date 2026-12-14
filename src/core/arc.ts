@@ -81,6 +81,16 @@ export class ArcFile {
   constructor(path: string) {
     this.path = path;
     this.fd = openSync(path, 'r');
+    try {
+      this.partTable = this.load();
+    } catch (e) {
+      closeSync(this.fd);
+      throw e;
+    }
+  }
+
+  private load(): Buffer {
+    const path = this.path;
     const head = Buffer.alloc(28);
     readSync(this.fd, head, 0, 28, 0);
     if (head.toString('latin1', 0, 3) !== 'ARC') throw new Error(`${path} is not an ARC archive`);
@@ -89,8 +99,8 @@ export class ArcFile {
     const psz = head.readInt32LE(16);
     const ssz = head.readInt32LE(20);
     const poff = head.readUInt32LE(24);
-    this.partTable = Buffer.alloc(nparts * 12);
-    readSync(this.fd, this.partTable, 0, this.partTable.length, poff);
+    const partTable = Buffer.alloc(nparts * 12);
+    readSync(this.fd, partTable, 0, partTable.length, poff);
     const rest = Buffer.alloc(ssz + nfiles * 44);
     readSync(this.fd, rest, 0, rest.length, poff + psz);
     for (let i = 0; i < nfiles; i++) {
@@ -102,6 +112,7 @@ export class ArcFile {
       const name = rest.toString('latin1', so, so + sl).toLowerCase();
       this.entries.set(name, { type, offset: rest.readUInt32LE(t + 4), packed: rest.readInt32LE(t + 8), size: rest.readInt32LE(t + 12), parts: rest.readInt32LE(t + 28), first: rest.readInt32LE(t + 32) });
     }
+    return partTable;
   }
 
   names(): string[] {

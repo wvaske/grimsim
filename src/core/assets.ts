@@ -24,6 +24,7 @@ export class Assets {
   private gameDir: string;
   private arcs = new Map<string, ArcFile[]>();
   private pngs = new Map<string, Buffer>();
+  private pngBytes = 0;
 
   constructor(gameDir: string) {
     this.gameDir = gameDir;
@@ -70,8 +71,14 @@ export class Assets {
     const d = this.read(key);
     if (!d) return undefined;
     const out = encodePng(decodeTex(d));
-    if (this.pngs.size >= 1500) this.pngs.delete(this.pngs.keys().next().value!);
+    // keep at most ~64 MB of converted images, dropping the oldest first
     this.pngs.set(key, out);
+    this.pngBytes += out.length;
+    for (const [k, v] of this.pngs) {
+      if (this.pngBytes <= 64 << 20 || k === key) break;
+      this.pngs.delete(k);
+      this.pngBytes -= v.length;
+    }
     return out;
   }
 
@@ -79,5 +86,6 @@ export class Assets {
     for (const list of this.arcs.values()) for (const a of list) a.close();
     this.arcs.clear();
     this.pngs.clear();
+    this.pngBytes = 0;
   }
 }

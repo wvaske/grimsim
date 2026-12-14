@@ -36,13 +36,12 @@ function decodeDxt(d: Buffer, off: number, w: number, h: number, kind: 1 | 3 | 5
           table[6] = 0;
           table[7] = 255;
         }
-        // 48 bits of 3-bit indices
-        const lo = d.readUInt32LE(p + 2);
-        const hi = d.readUInt16LE(p + 6);
-        for (let i = 0; i < 16; i++) {
-          const bit = i * 3;
-          const idx = bit < 30 ? (bit + 3 <= 32 ? (lo >>> bit) & 7 : ((lo >>> bit) | (hi << (32 - bit))) & 7) : (hi >>> (bit - 32)) & 7;
-          alpha[i] = table[idx];
+        // 48 bits of 3-bit indices, low bits first
+        const lo = d.readUIntLE(p + 2, 3);
+        const hi = d.readUIntLE(p + 5, 3);
+        for (let i = 0; i < 8; i++) {
+          alpha[i] = table[(lo >>> (i * 3)) & 7];
+          alpha[i + 8] = table[(hi >>> (i * 3)) & 7];
         }
         p += 8;
       }
@@ -96,7 +95,8 @@ export function decodeTex(d: Buffer): Image {
   const pfFlags = d.readUInt32LE(pf + 4);
   const fourCC = d.toString('latin1', pf + 8, pf + 12);
   const bits = d.readUInt32LE(pf + 12);
-  const data = h + d.readUInt32LE(h);
+  if (d.readUInt32LE(h) !== 124) throw new Error('unexpected DDS header size');
+  const data = h + 124;
   if (pfFlags & 4) {
     const kind = fourCC === 'DXT1' ? 1 : fourCC === 'DXT3' ? 3 : fourCC === 'DXT5' ? 5 : 0;
     if (!kind) throw new Error(`unsupported texture compression ${fourCC}`);
