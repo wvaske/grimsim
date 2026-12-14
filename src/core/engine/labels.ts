@@ -109,7 +109,7 @@ export function keyLabel(key: string): { label: string; unit: string } {
   const c = CHAR[key];
   if (c) return { label: c[0], unit: c[1] };
   let m: RegExpMatchArray | null;
-  if ((m = key.match(/^offensiveBase(\w+?)(Min|Max)$/))) return { label: `${type(m[1])} Damage (weapon, ${m[2].toLowerCase()})`, unit: '' };
+  if ((m = key.match(/^offensiveBase(\w+?)(Min|Max)$/))) return { label: `${type(m[1])} Weapon Damage (${m[2].toLowerCase()})`, unit: "" };
   if ((m = key.match(/^(offensive|retaliation)(Slow\w+?)Duration(Modifier)$/))) return { label: `${type(m[2])} Duration${m[1] === 'retaliation' ? ' Retaliation' : ''}`, unit: '%' };
   if ((m = key.match(/^(offensive|retaliation)(\w+?)(Min|Max)$/)))
     return { label: `${type(m[2])} ${m[1] === 'retaliation' ? 'Retaliation' : 'Damage'}${m[2].startsWith('Slow') ? ' per Second' : ''} (${m[3].toLowerCase()})`, unit: '' };

@@ -3,6 +3,7 @@ import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } f
 import type { Build, Contribution } from '../../src/core/engine/types.ts';
 import { api, type CharEntry, type CharacterResponse, type Status } from './api.ts';
 import { Settings } from './Settings.tsx';
+import { Items } from './Items.tsx';
 
 const TYPE_LABEL: Record<string, string> = {
   Physical: 'Physical',
@@ -30,7 +31,7 @@ export function n(x: number, digits = 0): string {
 }
 const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
 
-const TABS = ['Overview', 'Equipment', 'Skills', 'Pets', 'All stats'] as const;
+const TABS = ['Overview', 'Equipment', 'Skills', 'Pets', 'All stats', 'Item database'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -155,6 +156,7 @@ export function App() {
           {tab === 'Skills' && <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />}
           {tab === 'Pets' && <Pets sim={sim} />}
           {tab === 'All stats' && <AllStats sim={sim} />}
+          {tab === 'Item database' && <Items />}
         </main>
       )}
     </div>

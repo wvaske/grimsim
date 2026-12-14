@@ -1,4 +1,5 @@
 import type { SimResult } from '../../src/core/engine/sim.ts';
+import type { ItemEntry, ItemQuery } from '../../src/core/items.ts';
 import type { Build } from '../../src/core/engine/types.ts';
 
 export interface SshSource {
@@ -13,6 +14,12 @@ export interface Status {
   error: string;
   config: { gameDir: string; saveDir: string; ssh?: SshSource };
   databases: string[];
+}
+export interface StatOption {
+  key: string;
+  pet: boolean;
+  label: string;
+  count: number;
 }
 export interface CharEntry {
   id: string;
@@ -42,6 +49,8 @@ export const api = {
   characters: () => call<CharEntry[]>('/api/characters'),
   character: (id: string, difficulty?: number) => call<CharacterResponse>(`/api/character?id=${encodeURIComponent(id)}${difficulty === undefined ? '' : `&difficulty=${difficulty}`}`),
   simulate: (build: Build) => post('/api/simulate', build) as Promise<SimResult>,
+  itemStats: () => call<StatOption[]>('/api/items/stats'),
+  searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[] }>,
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
 };

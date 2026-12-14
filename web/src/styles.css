@@ -141,3 +141,17 @@ summary small { color: var(--dim); }
 .toggle { display: flex; gap: 8px; align-items: center; padding: 4px 6px; color: var(--accent); font-size: 13px; }
 .toggle input { accent-color: var(--accent); }
 .title .ghost { font-size: 12px; }
+
+.itemdb { display: grid; grid-template-columns: 320px 1fr; gap: 12px; align-items: start; }
+.itemdb aside { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips button { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; font-size: 12px; color: var(--dim); cursor: pointer; }
+.chips button.on { background: var(--accent); border-color: var(--accent); color: #1a1408; font-weight: 600; }
+.lvl { display: flex; gap: 8px; align-items: center; color: var(--dim); }
+.lvl input { width: 80px; }
+.statfilter { display: grid; grid-template-columns: 1fr 64px auto; gap: 4px; margin-bottom: 4px; }
+.statfilter select { width: 100%; }
+.hit { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0 6px; padding: 4px 6px; background: #2b2515; border-radius: 4px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.hit small { color: var(--dim); font-weight: 400; }
+.line.skillbonus { color: #9fd0e8; }
+@media (max-width: 900px) { .itemdb { grid-template-columns: 1fr; } .itemdb aside { position: static; max-height: none; } }
