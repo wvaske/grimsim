@@ -1,0 +1,185 @@
+import { SaveReader } from './reader.ts';
+import type { CharacterSave, SaveItem, StashSave, StashTab } from './types.ts';
+
+function readItem(r: SaveReader, newFmt: boolean): SaveItem {
+  const it: SaveItem = {
+    base: r.str(),
+    prefix: r.str(),
+    suffix: r.str(),
+    modifier: r.str(),
+    transmute: r.str(),
+    seed: r.int(),
+    component: r.str(),
+    relicBonus: r.str(),
+    componentSeed: r.int(),
+    augment: r.str(),
+    unknown: r.int(),
+    augmentSeed: r.int(),
+    extra: [],
+    stack: 0,
+  };
+  if (newFmt) {
+    it.extra.push(r.intOrRecord(), r.intOrRecord(), r.intOrRecord());
+    it.stack = r.int();
+    it.extra.push(r.intOrRecord(), r.intOrRecord());
+  } else {
+    it.extra.push(r.int());
+    it.stack = r.int();
+  }
+  return it;
+}
+
+function readStashTab(r: SaveReader, newFmt: boolean): StashTab {
+  r.blockStart();
+  const w = r.int();
+  const h = r.int();
+  const n = r.int();
+  const items: SaveItem[] = [];
+  for (let i = 0; i < n; i++) {
+    const it = readItem(r, newFmt);
+    it.x = r.float();
+    it.y = r.float();
+    items.push(it);
+  }
+  r.blockEnd();
+  return { w, h, items };
+}
+
+/** Parse a character save (player.gdc). */
+export function parseCharacter(data: Buffer): CharacterSave {
+  const r = new SaveReader(data);
+  const magic = r.int();
+  if (magic !== 0x58434447) throw new Error('not a Grim Dawn character file (bad magic)');
+  const headerVersion = r.int();
+  const out: CharacterSave = {
+    headerVersion,
+    name: r.wstr(),
+    sex: r.byte(),
+    classTag: r.str(),
+    level: r.int(),
+    hardcore: r.byte(),
+    dataVersion: 0,
+    uid: '',
+    warnings: [],
+  };
+  if (headerVersion >= 2) out.expansionStatus = r.byte();
+  if (r.nextInt() !== 0) throw new Error('bad header end marker');
+  out.dataVersion = r.int();
+  out.uid = r.bytes(16).toString('hex');
+  while (!r.eof) {
+    const { id } = r.blockStart();
+    const ver = r.int();
+    try {
+      if (id === 1) {
+        r.byte();
+        r.byte();
+        const difficulty = r.byte();
+        const greatestDifficulty = r.byte();
+        out.info = { difficulty, greatestDifficulty, money: r.int() };
+      } else if (id === 2) {
+        out.bio = {
+          level: r.int(),
+          xp: r.int(),
+          attrUnspent: r.int(),
+          skillUnspent: r.int(),
+          devotionUnspent: r.int(),
+          devotionTotal: r.int(),
+          physique: r.float(),
+          cunning: r.float(),
+          spirit: r.float(),
+          health: r.float(),
+          energy: r.float(),
+        };
+      } else if (id === 3) {
+        const newFmt = ver >= 5;
+        const inv = { sacks: [] as SaveItem[][], equipment: [] as SaveItem[], weapon1: [] as SaveItem[], weapon2: [] as SaveItem[], alternate: 0 };
+        if (r.byte()) {
+          const nb = r.int();
+          r.int();
+          r.int();
+          for (let b = 0; b < nb; b++) {
+            r.blockStart();
+            r.byte();
+            const n = r.int();
+            const items: SaveItem[] = [];
+            for (let i = 0; i < n; i++) {
+              const it = readItem(r, newFmt);
+              it.x = r.int();
+              it.y = r.int();
+              items.push(it);
+            }
+            r.blockEnd();
+            inv.sacks.push(items);
+          }
+          r.byte();
+          for (let i = 0; i < 12; i++) {
+            const it = readItem(r, newFmt);
+            it.attached = r.byte();
+            inv.equipment.push(it);
+          }
+          inv.alternate = r.byte();
+          for (let i = 0; i < 2; i++) {
+            const it = readItem(r, newFmt);
+            it.attached = r.byte();
+            inv.weapon1.push(it);
+          }
+          r.byte();
+          for (let i = 0; i < 2; i++) {
+            const it = readItem(r, newFmt);
+            it.attached = r.byte();
+            inv.weapon2.push(it);
+          }
+        }
+        out.inventory = inv;
+      } else if (id === 4) {
+        const n = r.int();
+        out.stash = [];
+        for (let i = 0; i < n; i++) out.stash.push(readStashTab(r, ver >= 7));
+      } else if (id === 8) {
+        const n = r.int();
+        out.skills = [];
+        for (let i = 0; i < n; i++) {
+          const name = r.str();
+          const level = r.int();
+          const enabled = r.byte();
+          if (ver >= 7) r.byte();
+          const devotionLevel = r.int();
+          const devotionXp = r.int();
+          const active = r.int();
+          r.byte();
+          r.byte();
+          out.skills.push({ name, level, enabled, devotionLevel, devotionXp, active, autocastSkill: r.str(), autocastController: r.str() });
+        }
+        out.masteriesAllowed = r.int();
+        r.int();
+        r.int();
+        const m = r.int();
+        out.itemSkills = [];
+        for (let i = 0; i < m; i++) {
+          out.itemSkills.push({ name: r.str(), autocastSkill: r.str(), autocastController: r.str(), slot: r.int(), item: r.str() });
+        }
+      }
+    } catch (e) {
+      out.warnings.push(`block ${id} v${ver}: ${(e as Error).message}`);
+    }
+    const skipped = r.blockEnd();
+    if (skipped && [1, 2, 3, 4, 8].includes(id)) out.warnings.push(`block ${id} v${ver}: ${skipped} trailing bytes not understood`);
+  }
+  return out;
+}
+
+/** Parse a shared stash (transfer.gst and friends). */
+export function parseStash(data: Buffer): StashSave {
+  const r = new SaveReader(data);
+  r.int();
+  r.blockStart();
+  const version = r.int();
+  r.nextInt();
+  const mod = r.str();
+  if (version >= 5) r.byte();
+  const n = r.int();
+  const tabs: StashTab[] = [];
+  for (let i = 0; i < n; i++) tabs.push(readStashTab(r, version >= 6));
+  r.blockEnd();
+  return { mod, version, tabs };
+}
