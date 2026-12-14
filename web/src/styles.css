@@ -167,3 +167,32 @@ button.x { padding: 0 6px; margin-left: 6px; }
 .compare tr.group td { color: var(--accent); font-weight: 600; padding-top: 12px; text-align: left; }
 .compare .up { color: var(--good); } .compare .down { color: var(--bad); }
 .compare .controls { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+
+.item .art { float: right; max-width: 72px; max-height: 110px; margin: 0 0 6px 8px; image-rendering: auto; }
+.tree .treebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.tree .treebar button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+.tree .treebar button.on { border-color: var(--accent); color: var(--accent); }
+.treewrap { display: flex; gap: 14px; align-items: flex-start; overflow-x: auto; }
+.treepanel { position: relative; flex: none; background-color: #0b0a08; background-repeat: no-repeat; user-select: none; }
+.treeinfo { flex: 1 1 240px; min-width: 220px; font-size: 13px; }
+.treeinfo p { color: var(--dim); margin: 8px 0; }
+.treeinfo .warn { color: var(--warn); }
+.treeinfo button { margin-top: 12px; }
+.skillbtn { position: absolute; width: 40px; height: 40px; padding: 3px; background: #14110d; border: 1px solid #6b5f48; border-radius: 4px; cursor: pointer; }
+.skillbtn.round { border-radius: 50%; }
+.skillbtn img { width: 32px; height: 32px; display: block; filter: grayscale(1) brightness(0.55); }
+.skillbtn.round img { border-radius: 50%; }
+.skillbtn.has { border-color: var(--accent); }
+.skillbtn.has img { filter: none; }
+.skillbtn.full { box-shadow: 0 0 6px var(--accent); }
+.skillbtn.locked { opacity: 0.45; cursor: not-allowed; }
+.skillbtn:hover, .skillbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.skillbtn .lvl { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 1px; font-size: 10.5px; line-height: 1.2; padding: 0 3px; background: #0b0a08cc; border-radius: 3px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--dim); }
+.skillbtn.has .lvl { color: var(--text); }
+.skillbtn .lvl.plus { color: #7cc0ea; }
+.masterybar { position: absolute; pointer-events: none; }
+.masterybar img { display: block; }
+.masterybox { position: absolute; left: 6px; top: 562px; width: 148px; height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.masterybox b { font-variant-numeric: tabular-nums; }
+.masterybox button { width: 28px; height: 26px; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.masterybox button:disabled { opacity: 0.4; cursor: default; }

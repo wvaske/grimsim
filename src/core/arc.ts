@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
 import { lz4Block } from './lz4.ts';
 
 /** Read every file in a Grim Dawn resource archive (.arc). Returns name -> bytes. */
@@ -57,4 +57,93 @@ export function readArcTags(path: string, into: Map<string, string> = new Map())
     }
   }
   return into;
+}
+
+interface ArcEntry {
+  type: number;
+  offset: number;
+  packed: number;
+  size: number;
+  parts: number;
+  first: number;
+}
+
+/**
+ * A resource archive opened for reading single files on demand. Only the table of
+ * contents is kept in memory, so large archives (item and UI art) stay on disk.
+ */
+export class ArcFile {
+  readonly path: string;
+  private fd: number;
+  private entries = new Map<string, ArcEntry>();
+  private partTable: Buffer;
+
+  constructor(path: string) {
+    this.path = path;
+    this.fd = openSync(path, 'r');
+    try {
+      this.partTable = this.load();
+    } catch (e) {
+      closeSync(this.fd);
+      throw e;
+    }
+  }
+
+  private load(): Buffer {
+    const path = this.path;
+    const head = Buffer.alloc(28);
+    readSync(this.fd, head, 0, 28, 0);
+    if (head.toString('latin1', 0, 3) !== 'ARC') throw new Error(`${path} is not an ARC archive`);
+    const nfiles = head.readInt32LE(8);
+    const nparts = head.readInt32LE(12);
+    const psz = head.readInt32LE(16);
+    const ssz = head.readInt32LE(20);
+    const poff = head.readUInt32LE(24);
+    const partTable = Buffer.alloc(nparts * 12);
+    readSync(this.fd, partTable, 0, partTable.length, poff);
+    const rest = Buffer.alloc(ssz + nfiles * 44);
+    readSync(this.fd, rest, 0, rest.length, poff + psz);
+    for (let i = 0; i < nfiles; i++) {
+      const t = ssz + 44 * i;
+      const sl = rest.readInt32LE(t + 36);
+      const so = rest.readInt32LE(t + 40);
+      const type = rest.readInt32LE(t);
+      if (type === 0) continue; // deleted entry
+      const name = rest.toString('latin1', so, so + sl).toLowerCase();
+      this.entries.set(name, { type, offset: rest.readUInt32LE(t + 4), packed: rest.readInt32LE(t + 8), size: rest.readInt32LE(t + 12), parts: rest.readInt32LE(t + 28), first: rest.readInt32LE(t + 32) });
+    }
+    return partTable;
+  }
+
+  names(): string[] {
+    return [...this.entries.keys()];
+  }
+
+  has(name: string): boolean {
+    return this.entries.has(name.toLowerCase());
+  }
+
+  read(name: string): Buffer | undefined {
+    const e = this.entries.get(name.toLowerCase());
+    if (!e) return undefined;
+    const at = (off: number, len: number) => {
+      const b = Buffer.alloc(len);
+      readSync(this.fd, b, 0, len, off);
+      return b;
+    };
+    if (e.type === 1 && e.packed === e.size) return at(e.offset, e.size);
+    const chunks: Uint8Array[] = [];
+    for (let j = e.first; j < e.first + e.parts; j++) {
+      const o = this.partTable.readUInt32LE(12 * j);
+      const c = this.partTable.readInt32LE(12 * j + 4);
+      const u = this.partTable.readInt32LE(12 * j + 8);
+      const raw = at(o, c);
+      chunks.push(c === u ? raw : lz4Block(raw, u));
+    }
+    return Buffer.concat(chunks);
+  }
+
+  close(): void {
+    closeSync(this.fd);
+  }
 }

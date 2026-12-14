@@ -15,6 +15,8 @@ export interface ItemEntry {
   rarity: string;
   level: number;
   set?: string;
+  /** Inventory picture (a resource path for /api/tex). */
+  bitmap?: string;
   /** Stat key -> value for the player. */
   stats: Record<string, number>;
   /** Stat key -> value granted to pets. */
@@ -97,6 +99,7 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
     rarity: affix ? (path.includes('/b_') || /\/b[a-z]?\d/.test(path.split('/').pop()!) ? 'Rare' : 'Magical') : str(rec.itemClassification) || 'Common',
     level: num(rec.levelRequirement) || num(rec.itemLevel),
     set,
+    bitmap: str(rec.bitmap) || str(rec.artifactBitmap) || str(rec.relicBitmap) || undefined,
     stats: sums(bag),
     petStats: sums(pet),
     skills,
