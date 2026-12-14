@@ -88,4 +88,9 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   // sorted by the first stat filter, best first
   for (let i = 1; i < r.items.length; i++) assert.ok(r.items[i - 1].petStats.offensiveTotalDamageModifier >= r.items[i].petStats.offensiveTotalDamageModifier);
   assert.ok(searchItems(ix, { text: 'raise skeletons' }).total > 0);
+  // "pets" finds items with pet bonuses, a single letter does not match every one of them
+  const pets = searchItems(ix, { text: 'pets', types: ['amulet'] });
+  assert.ok(pets.total > 0 && pets.items.every((e) => e.petLines.length > 0 || /pets/.test(e.text) || e.lines.some((l) => /pets/i.test(l))));
+  assert.ok(searchItems(ix, { text: 'prefix-that-does-not-exist' }).total === 0);
+  assert.ok(searchItems(ix, { types: ['prefix'] }).total > 0);
 });

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
-import type { Build, Contribution } from '../../src/core/engine/types.ts';
+import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
+import type { ItemEntry } from '../../src/core/items.ts';
 import { api, type CharEntry, type CharacterResponse, type Status } from './api.ts';
 import { Settings } from './Settings.tsx';
 import { Items } from './Items.tsx';
+import { Compare } from './Compare.tsx';
 
 const TYPE_LABEL: Record<string, string> = {
   Physical: 'Physical',
@@ -31,7 +33,7 @@ export function n(x: number, digits = 0): string {
 }
 const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
 
-const TABS = ['Overview', 'Equipment', 'Skills', 'Pets', 'All stats', 'Item database'] as const;
+const TABS = ['Overview', 'Equipment', 'Skills', 'Pets', 'All stats', 'Compare', 'Item database'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -40,6 +42,8 @@ export function App() {
   const [id, setId] = useState<string>();
   const [data, setData] = useState<CharacterResponse>();
   const [edited, setEdited] = useState(false);
+  /** The simulation of the character as saved, kept for comparison while the build is edited. */
+  const [saved, setSaved] = useState<SimResult>();
   const [tab, setTab] = useState<Tab>('Overview');
   const [error, setError] = useState('');
   const [showSettings, setShowSettings] = useState(false);
@@ -68,6 +72,7 @@ export function App() {
       .then((d) => {
         if (stale) return;
         setData(d);
+        setSaved(d.sim);
         setEdited(false);
       })
       .catch((e) => !stale && setError((e as Error).message));
@@ -141,7 +146,7 @@ export function App() {
               Level {sim.level} {sim.className}
             </span>
             {edited && (
-              <button className="ghost" onClick={() => id && api.character(id).then((d) => (setData(d), setEdited(false)))}>
+              <button className="ghost" onClick={() => id && api.character(id).then((d) => (setData(d), setSaved(d.sim), setEdited(false))).catch((e) => setError((e as Error).message))}>
                 Changed from the save · reset
               </button>
             )}
@@ -152,7 +157,8 @@ export function App() {
             </div>
           ))}
           {tab === 'Overview' && <Overview sim={sim} />}
-          {tab === 'Equipment' && <Equipment sim={sim} />}
+          {tab === 'Equipment' && data && <Equipment sim={sim} build={data.build} onChange={change} />}
+          {tab === 'Compare' && saved && <Compare sim={sim} saved={saved} edited={edited} chars={chars} currentId={id} />}
           {tab === 'Skills' && <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />}
           {tab === 'Pets' && <Pets sim={sim} />}
           {tab === 'All stats' && <AllStats sim={sim} />}
@@ -282,13 +288,93 @@ function ResistRow({ r }: { r: SimResult['resistances'][number] }) {
 
 // ---------- equipment ----------
 
-function Equipment({ sim }: { sim: SimResult }) {
+/** Which item types fit each equipment slot, and each attachable part. */
+const SLOT_TYPES: Record<Slot, string[]> = {
+  head: ['head'],
+  amulet: ['amulet'],
+  chest: ['chest'],
+  legs: ['legs'],
+  feet: ['feet'],
+  hands: ['hands'],
+  ring1: ['ring'],
+  ring2: ['ring'],
+  waist: ['waist'],
+  shoulders: ['shoulders'],
+  medal: ['medal'],
+  relic: ['relic'],
+  mainhand: ['weapon'],
+  offhand: ['weapon', 'offhand', 'shield'],
+};
+type PartKey = 'base' | 'prefix' | 'suffix' | 'component' | 'augment';
+const PART_KEYS: PartKey[] = ['base', 'prefix', 'suffix', 'component', 'augment'];
+const ROLE_KEY: Record<string, keyof ItemRef> = {
+  prefix: 'prefix',
+  suffix: 'suffix',
+  'ascended affix': 'ascendant',
+  'crafting bonus': 'modifier',
+  component: 'component',
+  'completion bonus': 'relicBonus',
+  augment: 'augment',
+};
+
+function Equipment({ sim, build, onChange }: { sim: SimResult; build: Build; onChange: (fn: (b: Build) => void) => void }) {
+  const [picking, setPicking] = useState<{ slot: Slot; part: PartKey }>();
+  const bySlot = new Map(sim.items.map((it) => [it.slot, it]));
+
+  const pick = (e: ItemEntry) => {
+    if (!picking) return;
+    const { slot, part } = picking;
+    onChange((b) => {
+      const cur = b.equipment[slot];
+      if (part === 'base') {
+        // a different item keeps what was attached to the slot, but not the old item's own affixes
+        b.equipment[slot] = { base: e.record, component: cur?.component, relicBonus: cur?.relicBonus, augment: cur?.augment };
+      } else if (cur) cur[part] = e.record;
+    });
+    setPicking(undefined);
+  };
+
+  if (picking) {
+    return (
+      <>
+        <div className="title">
+          <h3>
+            Choose {picking.part === 'base' ? 'an item' : `a ${picking.part}`} for {picking.slot}
+          </h3>
+          <button className="ghost" onClick={() => setPicking(undefined)}>
+            Cancel
+          </button>
+        </div>
+        {picking.part !== 'base' && <div className="note">Affixes, components and augments are not filtered by which slots they can go on.</div>}
+        <Items fixedTypes={picking.part === 'base' ? SLOT_TYPES[picking.slot] : [picking.part]} onPick={pick} pickLabel="Equip" />
+      </>
+    );
+  }
   return (
     <>
       <div className="grid items">
-        {sim.items.map((it) => (
-          <ItemCard key={it.slot} it={it} />
-        ))}
+        {SLOTS.map((slot) => {
+          const it = bySlot.get(slot);
+          const ref = build.equipment[slot];
+          return (
+            <section className="panel item" key={slot}>
+              <div className="slot">{slot}</div>
+              {it ? <ItemBody it={it} onRemovePart={(role) => onChange((b) => void (b.equipment[slot] && delete b.equipment[slot][ROLE_KEY[role]]))} /> : <div className="meta">Empty</div>}
+              <div className="actions">
+                {PART_KEYS.filter((k) => k === 'base' || ref).map((k) => (
+                  <button key={k} className="ghost" onClick={() => setPicking({ slot, part: k })}>
+                    {k === 'base' ? (ref ? 'Change item' : 'Add item') : ref?.[k] ? `Change ${k}` : `+ ${k}`}
+                  </button>
+                ))}
+                {ref && (
+                  <button className="ghost" onClick={() => onChange((b) => void delete b.equipment[slot])}>
+                    Unequip
+                  </button>
+                )}
+              </div>
+            </section>
+          );
+        })}
       </div>
       {sim.sets.length > 0 && (
         <div className="grid">
@@ -307,10 +393,9 @@ function Equipment({ sim }: { sim: SimResult }) {
   );
 }
 
-function ItemCard({ it }: { it: ItemView }) {
+function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart: (role: string) => void }) {
   return (
-    <section className="panel item">
-      <div className="slot">{it.slot}</div>
+    <>
       <h3 className={'rarity-' + it.rarity.toLowerCase()}>{it.name}</h3>
       <div className="meta">
         {it.rarity} · level {it.level}
@@ -321,6 +406,11 @@ function ItemCard({ it }: { it: ItemView }) {
           {p.role !== 'base' && (
             <h4>
               {p.role}: {p.name}
+              {ROLE_KEY[p.role] && (
+                <button className="ghost x" aria-label={`Remove ${p.role} ${p.name}`} onClick={() => onRemovePart(p.role)}>
+                  ×
+                </button>
+              )}
             </h4>
           )}
           {p.lines.map((l, i) => (
@@ -330,7 +420,7 @@ function ItemCard({ it }: { it: ItemView }) {
           ))}
         </div>
       ))}
-    </section>
+    </>
   );
 }
 
