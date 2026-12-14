@@ -9,7 +9,8 @@ import { Compare } from './Compare.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
 
-const TYPE_LABEL: Record<string, string> = {
+import { PaperDoll, PetDamageTable, PetOverview } from './PetSummary.tsx';
+export const TYPE_LABEL: Record<string, string> = {
   Physical: 'Physical',
   Pierce: 'Piercing',
   Fire: 'Fire',
@@ -27,7 +28,7 @@ const TYPE_LABEL: Record<string, string> = {
   SlowPoison: 'Poison',
   SlowLife: 'Vitality Decay',
 };
-const typeClass = (t: string) => 't-' + t.replace(/^Slow/, '').toLowerCase();
+export const typeClass = (t: string) => 't-' + t.replace(/^Slow/, '').toLowerCase();
 
 export function n(x: number, digits = 0): string {
   const d = Math.abs(x) < 100 && !Number.isInteger(Math.round(x * 10) / 10) ? Math.max(digits, 1) : digits;
@@ -158,7 +159,7 @@ export function App() {
               {w}
             </div>
           ))}
-          {tab === 'Overview' && <Overview sim={sim} />}
+          {tab === 'Overview' && <Overview sim={sim} onPets={() => setTab('Pets')} />}
           {tab === 'Equipment' && data && <Equipment sim={sim} build={data.build} onChange={change} />}
           {tab === 'Compare' && saved && <Compare sim={sim} saved={saved} edited={edited} chars={chars} currentId={id} />}
           {tab === 'Skills' && data && (
@@ -230,9 +231,11 @@ function Panel({ title, children, aside }: { title: string; children: React.Reac
 
 // ---------- overview ----------
 
-function Overview({ sim }: { sim: SimResult }) {
+function Overview({ sim, onPets }: { sim: SimResult; onPets: () => void }) {
   return (
     <div className="grid">
+      <PaperDoll items={sim.items} />
+      {sim.pets.length > 0 && <PetOverview sim={sim} onOpen={onPets} />}
       {sim.sheet.map((g) => (
         <Panel key={g.title} title={g.title}>
           {g.stats.map((s) => (
@@ -564,6 +567,8 @@ function Attack({ a }: { a: AttackView }) {
 function Pets({ sim }: { sim: SimResult }) {
   if (!sim.pets.length) return <div className="banner">This character has no summons.</div>;
   return (
+    <>
+    <PetDamageTable summary={sim.petSummary} />
     <div className="pets">
       <aside>
         <Panel title="Bonuses to all pets">
@@ -589,6 +594,7 @@ function Pets({ sim }: { sim: SimResult }) {
         ))}
       </div>
     </div>
+    </>
   );
 }
 
