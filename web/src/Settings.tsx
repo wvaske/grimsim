@@ -31,7 +31,7 @@ export function Settings({ status, onChanged, onClose }: { status: Status; onCha
     run(async () => {
       await api.saveConfig({ gameDir, saveDir, ssh: { host, user, saveDir: remoteDir } });
       const r = await api.pull();
-      return `Copied ${r.files.length} files from ${host}.`;
+      return `Copied ${r.files} files from ${host}.`;
     });
 
   return (
@@ -50,11 +50,11 @@ export function Settings({ status, onChanged, onClose }: { status: Status; onCha
       <div className="row3">
         <label>
           <span>Host</span>
-          <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="steam-machine.local" />
+          <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="host name or ~/.ssh/config alias" />
         </label>
         <label>
           <span>User</span>
-          <input value={user} onChange={(e) => setUser(e.target.value)} placeholder="deck" />
+          <input value={user} onChange={(e) => setUser(e.target.value)} placeholder="optional" />
         </label>
       </div>
       <label>
@@ -65,7 +65,7 @@ export function Settings({ status, onChanged, onClose }: { status: Status; onCha
         <button disabled={busy} onClick={save}>
           Save
         </button>
-        <button disabled={busy || !host || !user || !remoteDir} onClick={pull}>
+        <button disabled={busy || !host || !remoteDir} onClick={pull}>
           Copy saves from remote
         </button>
         <button className="ghost" onClick={onClose}>

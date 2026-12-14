@@ -42,5 +42,5 @@ export const api = {
   characters: () => call<CharEntry[]>('/api/characters'),
   character: (id: string, difficulty?: number) => call<CharacterResponse>(`/api/character?id=${encodeURIComponent(id)}${difficulty === undefined ? '' : `&difficulty=${difficulty}`}`),
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,
-  pull: () => post('/api/ssh/pull') as Promise<{ files: string[]; skipped: number }>,
+  pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
 };

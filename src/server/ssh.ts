@@ -1,79 +1,65 @@
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { Client, type SFTPWrapper } from 'ssh2';
+import { execFile } from 'node:child_process';
+import { mkdirSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import type { SshSource } from './config.ts';
 
-function connect(src: SshSource): Promise<Client> {
+/**
+ * Remote access goes through the system OpenSSH client (ssh/scp, present on Windows 10+, macOS
+ * and Linux). That way host aliases, keys, agents and jump hosts from ~/.ssh/config just work.
+ */
+function run(cmd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const keys = src.keyFile ? [src.keyFile] : ['id_ed25519', 'id_ecdsa', 'id_rsa'].map((k) => join(homedir(), '.ssh', k)).filter(existsSync);
-    let i = 0;
-    const attempt = () => {
-      const c = new Client();
-      const key = keys[i];
-      c.on('ready', () => resolve(c));
-      c.on('error', (e) => {
-        if (/authentication/i.test(e.message) && ++i < keys.length) attempt();
-        else reject(new Error(`SSH ${src.user}@${src.host}: ${e.message}`));
-      });
-      c.connect({
-        host: src.host,
-        port: src.port ?? 22,
-        username: src.user,
-        agent: process.env.SSH_AUTH_SOCK,
-        privateKey: key ? readFileSync(key) : undefined,
-        readyTimeout: 10000,
-      });
-    };
-    attempt();
+    execFile(cmd, args, { timeout: 120000, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
+      if (err) {
+        const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+        reject(new Error(missing ? `${cmd} not found - install the OpenSSH client` : `${cmd}: ${(stderr || err.message).trim().split('\n').slice(-2).join(' ')}`));
+      } else resolve(stdout);
+    });
   });
 }
 
-const sftpOf = (c: Client) => new Promise<SFTPWrapper>((res, rej) => c.sftp((e, s) => (e ? rej(e) : res(s))));
-const readdir = (s: SFTPWrapper, p: string) => new Promise<{ filename: string; attrs: { mtime: number; size: number; isDirectory(): boolean } }[]>((res, rej) => s.readdir(p, (e, l) => (e ? rej(e) : res(l as never))));
-const readFile = (s: SFTPWrapper, p: string) => new Promise<Buffer>((res, rej) => s.readFile(p, (e, d) => (e ? rej(e) : res(d))));
+function target(src: SshSource): string {
+  if (!/^[\w.-]+$/.test(src.host) || (src.user && !/^[\w.@-]+$/.test(src.user))) throw new Error('invalid SSH host or user');
+  return src.user ? `${src.user}@${src.host}` : src.host;
+}
+
+function options(src: SshSource, portFlag: string): string[] {
+  const o = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10'];
+  if (src.port) o.push(portFlag, String(src.port));
+  if (src.keyFile) o.push('-i', src.keyFile);
+  return o;
+}
+
+function countFiles(dir: string): number {
+  let n = 0;
+  for (const e of readdirSync(dir)) {
+    const p = join(dir, e);
+    if (statSync(p).isDirectory()) n += countFiles(p);
+    else n++;
+  }
+  return n;
+}
 
 /**
- * Copy character files and shared stashes from a remote save directory into a local mirror.
- * Read-only on the remote side. Returns the files copied.
+ * Copy a remote save directory (characters and shared stashes) into a local mirror.
+ * Read-only on the remote side.
  */
-export async function pullSaves(src: SshSource, dest: string): Promise<{ files: string[]; skipped: number }> {
-  const c = await connect(src);
-  try {
-    const s = await sftpOf(c);
-    const files: string[] = [];
-    let skipped = 0;
-    const fetch = async (rel: string, mtime: number) => {
-      const out = join(dest, rel);
-      mkdirSync(dirname(out), { recursive: true });
-      writeFileSync(out, await readFile(s, `${src.saveDir}/${rel}`));
-      utimesSync(out, mtime, mtime);
-      files.push(rel);
-    };
-    for (const e of await readdir(s, src.saveDir)) {
-      if (!e.attrs.isDirectory() && /\.(gst|gsh|bst|cst|dst)$/i.test(e.filename)) await fetch(e.filename, e.attrs.mtime);
-    }
-    for (const group of ['main', 'user']) {
-      let chars;
-      try {
-        chars = await readdir(s, `${src.saveDir}/${group}`);
-      } catch {
-        continue;
-      }
-      for (const ch of chars) {
-        if (!ch.attrs.isDirectory()) continue;
-        try {
-          const inner = await readdir(s, `${src.saveDir}/${group}/${ch.filename}`);
-          const gdc = inner.find((f) => f.filename.toLowerCase() === 'player.gdc');
-          if (gdc) await fetch(`${group}/${ch.filename}/${gdc.filename}`, gdc.attrs.mtime);
-          else skipped++;
-        } catch {
-          skipped++;
-        }
-      }
-    }
-    return { files, skipped };
-  } finally {
-    c.end();
-  }
+export async function pullSaves(src: SshSource, dest: string): Promise<{ files: number }> {
+  const t = target(src);
+  const remote = src.saveDir.replace(/\/+$/, '');
+  mkdirSync(dest, { recursive: true });
+  const opts = options(src, '-P');
+  // characters (main/ and, when present, user/ for modded characters)
+  await run('scp', [...opts, '-rpq', `${t}:${remote}/main`, dest]);
+  await run('scp', [...opts, '-rpq', `${t}:${remote}/user`, dest]).catch(() => undefined);
+  // shared stash files (softcore/hardcore, base game and expansions)
+  await run('scp', [...opts, '-pq', `${t}:${remote}/transfer.*`, dest]).catch(() => undefined);
+  return { files: countFiles(dest) };
+}
+
+/** Quick reachability check that also reports whether the save directory exists. */
+export async function checkRemote(src: SshSource): Promise<string> {
+  const remote = src.saveDir.replace(/'/g, `'\\''`);
+  const out = await run('ssh', [...options(src, '-p'), target(src), `ls '${remote}/main' | head -50`]);
+  return out.trim();
 }
