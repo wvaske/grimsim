@@ -295,3 +295,14 @@ mark.unbound { background: #4a2a22; color: var(--bad); }
 .powers label small { color: var(--dim); }
 .powers select { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; color: var(--text); min-width: 0; width: 100%; }
 .powers .unboundrow span { color: var(--bad); }
+.compare .scroll { overflow-x: auto; }
+.compare th { vertical-align: bottom; min-width: 150px; }
+.compare th.editing { background: var(--panel2); }
+.compare .colname { color: var(--text); font-weight: 600; font-size: 14px; }
+.compare .colmeta { font-size: 11px; }
+.compare .colactions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; font-size: 12px; }
+.compare .delta { display: block; font-size: 11px; }
+.compare .editor { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 14px; background: var(--bg); }
+.compare .editor nav { display: flex; gap: 4px; }
+.compare .headline { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; margin-bottom: 10px; position: sticky; top: 0; background: var(--bg); padding: 6px 0; z-index: 2; border-bottom: 1px solid var(--line); }
+.compare .headline i { font-style: normal; margin-left: 5px; font-size: 12px; }

@@ -89,6 +89,31 @@ export class BuildStore {
     return entry;
   }
 
+  /** `name`, or `name 2`, `name 3`… when a saved build already has it (at most 80 characters). */
+  freeName(name: string): string {
+    const taken = new Set(this.list().map((b) => b.name.toLowerCase()));
+    if (!taken.has(name.toLowerCase())) return name;
+    for (let i = 2; ; i++) {
+      const tail = ` ${i}`;
+      const candidate = name.slice(0, 80 - tail.length) + tail;
+      if (!taken.has(candidate.toLowerCase())) return candidate;
+    }
+  }
+  /** The builds shown side by side on the Compare tab, in order (character ids). */
+  columns(): string[] {
+    try {
+      const j = JSON.parse(readFileSync(join(this.dir, 'compare.json'), 'utf8')) as { columns?: unknown };
+      return Array.isArray(j.columns) ? j.columns.filter((c): c is string => typeof c === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+  setColumns(columns: string[]): void {
+    mkdirSync(this.dir, { recursive: true });
+    const file = join(this.dir, 'compare.json');
+    writeFileSync(file + '.tmp', JSON.stringify({ columns }));
+    renameSync(file + '.tmp', file);
+  }
   remove(id: string): boolean {
     if (!ID.test(id) || !existsSync(this.file(id))) return false;
     unlinkSync(this.file(id));
