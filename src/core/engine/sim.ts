@@ -168,6 +168,10 @@ export interface PetVariant {
   dpsEstimate: number;
   /** The same estimate split by damage type: before and after % bonuses, per second. */
   damage: PetDamageType[];
+  /** Attack speed in % (100 is the pet's base rate). */
+  attackSpeed: number;
+  /** Attacks this pet makes per second: its basic swings plus each ability on its recharge. */
+  attacksPerSecond: number;
   passives: { name: string; level: number; lines: string[] }[];
   /** What this pet's abilities put on enemies. */
   debuffs: DebuffSource[];
@@ -192,10 +196,16 @@ export interface PetSummaryRow {
   /** Effective % bonus: total over base. */
   bonusPct: number;
   types: PetDamageType[];
+  /** Attack speed of one pet in % (100 is its base rate). */
+  attackSpeed: number;
+  /** Attacks one pet makes per second. */
+  attacksPerSecond: number;
 }
 
 export interface PetSummary {
   rows: PetSummaryRow[];
+  /** Attacks per second of all summoned pets together. */
+  attacksPerSecond: number;
   /** All summoned pets together, per second. */
   base: number;
   total: number;
@@ -1175,8 +1185,12 @@ export function summarizePets(pets: PetView[]): PetSummary {
   const rows: PetSummaryRow[] = pets.map((p) => {
     const types = new Map<string, PetDamageType>();
     let hp = 0;
+    let attackSpeed = 0;
+    let attacksPerSecond = 0;
     for (const v of p.variants) {
       addTypes(types, v.damage, v.share);
+      attackSpeed += v.attackSpeed * v.share;
+      attacksPerSecond += v.attacksPerSecond * v.share;
       const vhp = v.stats.find((s) => s.key === 'characterLife')?.value ?? 0;
       hp += vhp * v.share;
       for (const r of v.resistances) {
@@ -1190,13 +1204,14 @@ export function summarizePets(pets: PetView[]): PetSummary {
     health += hp * p.count;
     const base = list.reduce((a, t) => a + t.base, 0);
     const total = list.reduce((a, t) => a + t.total, 0);
-    return { skill: p.skill, name: p.skillName, count: p.count, health: hp, base, total, bonusPct: bonusOf(base, total), types: list };
+    return { skill: p.skill, name: p.skillName, count: p.count, health: hp, base, total, bonusPct: bonusOf(base, total), types: list, attackSpeed, attacksPerSecond };
   });
   const types = sortedTypes(all);
   const base = types.reduce((a, t) => a + t.base, 0);
   const total = types.reduce((a, t) => a + t.total, 0);
   return {
     rows,
+    attacksPerSecond: rows.reduce((a, r) => a + r.attacksPerSecond * r.count, 0),
     base,
     total,
     bonusPct: bonusOf(base, total),
@@ -1397,6 +1412,7 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
     }
   };
   addDps(basic, rate, 1);
+  let attacksPerSecond = rate;
   const special = str(pr.specialAttackSkillName).toLowerCase();
   const defaultAttack = str(pr.attackSkillName).toLowerCase();
   const delay = num(pr.specialAttackDelay);
@@ -1429,7 +1445,10 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
     if (radius) notes.push(`${fmt(radius)}m radius`);
     if (cd) notes.push(`every ${fmt(cd)}s`);
     attacks.push({ name: a.name, record: a.path, level: a.level, weaponPct, cooldown: cd || undefined, notes, damage });
-    if (cd) addDps(damage, 1 / cd, Math.min(1, 3 / cd));
+    if (cd) {
+      addDps(damage, 1 / cd, Math.min(1, 3 / cd));
+      attacksPerSecond += 1 / cd;
+    }
     else if (isDefault) {
       if (weaponPct) addDps(basic, -rate, -1); // replaces the plain basic attack
       addDps(damage, rate, 1);
@@ -1437,7 +1456,7 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
   }
   const damage = sortedTypes(perType);
   const dps = damage.reduce((a, t) => a + t.total, 0);
-  return { record: pr._path!, name, share, level: lvl, stats, resistances, attacks, dpsEstimate: dps, damage, passives, debuffs };
+  return { record: pr._path!, name, share, level: lvl, stats, resistances, attacks, dpsEstimate: dps, damage, attackSpeed: attackSpeed.value, attacksPerSecond, passives, debuffs };
 }
 
 /** Timing / targeting fields of a skill record (kept when its stats come from a linked buff record). */
