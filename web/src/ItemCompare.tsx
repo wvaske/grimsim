@@ -115,7 +115,7 @@ export function ItemCompare({ next, current }: { next?: ItemView; current: ItemV
               <>
                 <div className="also" />
                 <div className="also">
-                  Also taken off: <Head it={current.find((c) => c.name === s.also)} empty="" />
+                  Also taken off: <Head it={current[s.alsoIndex ?? -1]} empty="" />
                 </div>
               </>
             )}

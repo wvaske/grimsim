@@ -52,6 +52,8 @@ export interface DiffSection {
   role: string;
   /** Set on the sections of a second worn item that goes too (the off-hand, for a two-handed weapon). */
   also?: string;
+  /** Which of the worn items that one is. */
+  alsoIndex?: number;
   nextName?: string;
   currentName?: string;
   rows: DiffRow[];
@@ -72,7 +74,7 @@ export function diffItems(next: Item | undefined, current: Item[]): DiffSection[
     const b = first?.parts.find((p) => p.role === role);
     return { role, nextName: a?.name, currentName: b?.name, rows: diffLines(a?.lines ?? [], b?.lines ?? []) };
   });
-  for (const it of rest) for (const p of it.parts) out.push({ role: p.role, also: it.name, currentName: p.name, rows: diffLines([], p.lines) });
+  rest.forEach((it, i) => it.parts.forEach((p) => out.push({ role: p.role, also: it.name, alsoIndex: i + 1, currentName: p.name, rows: diffLines([], p.lines) })));
   return out;
 }
 

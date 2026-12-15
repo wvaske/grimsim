@@ -512,7 +512,7 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
     api
       .simulate(next)
       .then((sim) => trialSeq.current === mine && setTrial({ entry: e, sim }))
-      .catch((err) => trialSeq.current === mine && setTrial({ entry: e, error: (err as Error).message }));
+      .catch((err) => trialSeq.current === mine && setTrial({ entry: e, error: (err as Error)?.message || String(err) || 'The simulation failed.' }));
   };
 
   if (picking) {
