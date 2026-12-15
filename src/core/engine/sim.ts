@@ -291,6 +291,28 @@ function recLines(rec: Rec, level: number, src: Source): string[] {
   return [...lines, ...bagLines(b)];
 }
 
+/**
+ * What a skill does at a level: its own lines and its bonuses to all pets. A pet modifier has no
+ * numbers of its own; it is described by the pet ability it unlocks (and that ability's buff).
+ */
+export function skillLines(db: GameDB, rec: Rec, level: number, src: Source): { lines: string[]; petLines: string[] } {
+  const buff = db.get(str(rec.buffSkillName));
+  const petSkill = db.get(str(rec.petSkillName));
+  // a skill and its buff record can both carry numbers (the skill its recharge and cost, the buff its stats): show both
+  const both = (skill: Rec, itsBuff: Rec | undefined) => (itsBuff ? [...new Set([...recLines(skill, level, src), ...recLines(itsBuff, level, src)])] : recLines(skill, level, src));
+  const petBuff = !buff && petSkill ? db.get(str(petSkill.buffSkillName)) : undefined;
+  const lines = !buff && petSkill ? both(petSkill, petBuff) : both(rec, buff);
+  const petLines: string[] = [];
+  const seen = new Set<string>();
+  for (const r of [rec, buff ?? petSkill, petBuff]) {
+    const name = r && str(r.petBonusName).toLowerCase();
+    const pb = name && !seen.has(name) ? db.get(name) : undefined;
+    if (name) seen.add(name);
+    if (pb) petLines.push(...recLines(pb, level, src));
+  }
+  return { lines, petLines };
+}
+
 function stat(key: string, label: string, unit: string, value: number, parts: Contribution[], note?: string): StatValue {
   return { key, label, unit, value, parts: parts.filter((p) => p.value), note };
 }
@@ -810,12 +832,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
   const sorted = [...skills.values()].sort((a, b) => order(a) - order(b));
   for (const s of sorted) {
     const src: Source = { ...s.source, detail: `level ${s.level}` };
-    const lines = recLines(s.statRec, s.level, src);
-    const petLines: string[] = [];
-    for (const r of [s.rec, s.linked]) {
-      const pb = r && db.get(str(r.petBonusName));
-      if (pb) petLines.push(...recLines(pb, s.level, src));
-    }
+    const { lines, petLines } = skillLines(db, s.rec, s.level, src);
     const bound = Object.entries(build.bindings).find(([, to]) => to === s.path)?.[0];
     const view: SkillView = {
       record: s.path,

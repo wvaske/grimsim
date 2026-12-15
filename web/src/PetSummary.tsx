@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import type { ItemView, PetDamageType, PetSummary, PetSummaryRow, SimResult } from '../../src/core/engine/sim.ts';
 import type { Slot } from '../../src/core/engine/types.ts';
-import { n, TYPE_LABEL, typeClass } from './App.tsx';
+import { ItemBody, n, TYPE_LABEL, typeClass } from './App.tsx';
 import { tex } from './api.ts';
 
 type SortKey = 'name' | 'count' | 'base' | 'bonusPct' | 'total' | 'all';
@@ -207,6 +207,8 @@ const SLOT_NAME: Record<string, string> = { ring1: 'ring', ring2: 'ring', mainha
 /** The equipped items laid out by slot, with their inventory art. */
 export function PaperDoll({ items }: { items: ItemView[] }) {
   const bySlot = new Map(items.map((i) => [i.slot, i]));
+  const [picked, setPicked] = useState<Slot>();
+  const shown = picked ? bySlot.get(picked) : undefined;
   return (
     <section className="panel doll">
       <h3>Equipped</h3>
@@ -215,13 +217,28 @@ export function PaperDoll({ items }: { items: ItemView[] }) {
           if (!slot) return <div key={i} />;
           const it = bySlot.get(slot);
           const label = SLOT_NAME[slot] ?? slot;
+          const cls = 'dollslot' + (it ? ' rarity-b-' + it.rarity.toLowerCase() : ' empty') + (it && slot === picked ? ' on' : '');
+          if (!it)
+            return (
+              <div key={slot} className={cls} title={`No ${label}`}>
+                <span>{label}</span>
+              </div>
+            );
           return (
-            <div key={slot} className={'dollslot' + (it ? ' rarity-b-' + it.rarity.toLowerCase() : ' empty')} title={it ? `${it.name}\n${it.rarity} ${label}, level ${it.level}` : `No ${label}`}>
-              {it?.bitmap ? <img src={tex(it.bitmap)} alt={it.name} loading="lazy" /> : <span>{it ? it.name : label}</span>}
-            </div>
+            <button key={slot} className={cls} title={`${it.name}\n${it.rarity} ${label}, level ${it.level}`} aria-expanded={slot === picked} onClick={() => setPicked(slot === picked ? undefined : slot)}>
+              {it.bitmap ? <img src={tex(it.bitmap)} alt={it.name} loading="lazy" /> : <span>{it.name}</span>}
+            </button>
           );
         })}
       </div>
+      {shown ? (
+        <div className="item dolldetail">
+          <div className="slot">{SLOT_NAME[shown.slot] ?? shown.slot}</div>
+          <ItemBody it={shown} />
+        </div>
+      ) : (
+        <div className="meta">Click an item to see its details.</div>
+      )}
     </section>
   );
 }

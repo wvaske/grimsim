@@ -2,7 +2,7 @@ import type { Rec } from './arz.ts';
 import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
 import { extractStats } from './engine/collect.ts';
-import { bagLines, MODIFIER_CLASS } from './engine/sim.ts';
+import { bagLines, MODIFIER_CLASS, skillLines } from './engine/sim.ts';
 
 /** Mastery level that unlocks each skill tier (tier 1 first). */
 const TIER_LEVEL = [1, 5, 10, 15, 20, 25, 32, 40, 50];
@@ -22,6 +22,9 @@ export interface SkillNode {
   cls: string;
   /** For a modifier or transmuter: the skill it changes, which needs a point first. */
   parent?: string;
+  /** What the skill does with one point in it, and what it gives all pets. */
+  preview: string[];
+  petPreview: string[];
 }
 
 export interface MasteryLayout {
@@ -98,6 +101,7 @@ export function masteryLayouts(db: GameDB): MasteryLayout[] {
         layout.maxLevel = num(rec.skillMaxLevel) || 50;
         continue;
       }
+      const preview = skillLines(db, rec, 1, { kind: 'skill', name: '' });
       layout.skills.push({
         record: path,
         name: chain.map((r) => db.tag(r.skillDisplayName)).find(Boolean) || path,
@@ -110,6 +114,8 @@ export function masteryLayouts(db: GameDB): MasteryLayout[] {
         ultimateLevel: num(first('skillUltimateLevel')),
         masteryLevel: TIER_LEVEL[Math.max(1, Math.min(9, num(first('skillTier')) || 1)) - 1],
         cls: str(linked?.Class) || str(rec.Class),
+        preview: preview.lines,
+        petPreview: preview.petLines,
       });
     }
     if (!layout.record) continue;
