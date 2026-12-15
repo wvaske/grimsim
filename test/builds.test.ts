@@ -21,6 +21,9 @@ test('buildProblem accepts a build and names what is wrong with a bad one', () =
   assert.match(buildProblem({ ...build(), equipment: { nose: { base: 'a' } } })!, /slot/);
   assert.match(buildProblem({ ...build(), equipment: { head: {} } })!, /base/);
   assert.match(buildProblem({ ...build(), equipment: { head: { base: 'a', prefix: 3 } } })!, /prefix/);
+  assert.match(buildProblem({ ...build(), equipment: { head: { base: 'a', seed: 'oops' } } })!, /seed/);
+  assert.match(buildProblem({ ...build(), equipment: { head: { base: 'a', seed: null } } })!, /seed/);
+  assert.equal(buildProblem({ ...build(), equipment: { head: { base: 'a' } } }), undefined);
 });
 
 test('a real save turns into a build that passes', { skip: !existsSync('data/save/main/_Roon/player.gdc') }, async () => {
