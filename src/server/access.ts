@@ -16,15 +16,24 @@ export interface Caller {
   origin?: string;
 }
 
-const strip = (a: string) => a.replace(/^::ffff:/i, '').replace(/^\[|\]$/g, '');
-const loopback = (a: string) => /^(127\.|::1$)/.test(strip(a));
+const strip = (a: string) => a.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/^::ffff:/, '');
+/** The four numbers of a complete IPv4 address, or undefined for anything else (names included). */
+function ipv4(a: string): number[] | undefined {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
+  const parts = m?.slice(1).map(Number);
+  return parts && parts.every((x) => x <= 255) ? parts : undefined;
+}
+const loopback = (a: string) => {
+  const s = strip(a);
+  return s === '::1' || ipv4(s)?.[0] === 127;
+};
 /** Loopback, RFC 1918, link-local and unique-local addresses. */
 export function privateAddress(a: string): boolean {
-  const s = strip(a).toLowerCase();
+  const s = strip(a);
   if (loopback(s)) return true;
-  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(s);
-  if (m) {
-    const [x, y] = [Number(m[1]), Number(m[2])];
+  const v4 = ipv4(s);
+  if (v4) {
+    const [x, y] = v4;
     return x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 169 && y === 254);
   }
   return /^f[cd][0-9a-f]{2}:/.test(s) || /^fe[89ab][0-9a-f]:/.test(s);
@@ -37,10 +46,10 @@ export function sourcesChangeProblem(c: Caller, cfg: AccessConfig): string | und
   const name = hostName(c.host);
   const local = loopback(c.from) && (name === 'localhost' || loopback(name));
   if (!local) {
-    if (!cfg.remoteSources) return 'Sources can only be changed from the machine grimsim runs on. To allow other machines on your network, set "remoteSources": true in grimsim.config.json and restart.';
+    if (cfg.remoteSources !== true) return 'Sources can only be changed from the machine grimsim runs on. To allow other machines on your network, set "remoteSources": true in grimsim.config.json and restart.';
     if (!privateAddress(c.from)) return 'Sources can only be changed from a private network address.';
     // The name check stops a web page elsewhere from reaching this through a name it points at this machine.
-    const trusted = (cfg.trustedHosts ?? []).map((h) => h.toLowerCase());
+    const trusted = (Array.isArray(cfg.trustedHosts) ? cfg.trustedHosts : []).filter((h): h is string => typeof h === 'string').map((h) => h.toLowerCase());
     if (!(name === 'localhost' || privateAddress(name) || trusted.includes(name))) return `Sources cannot be changed through the name "${name}". Use the machine's address, or add the name to "trustedHosts" in grimsim.config.json and restart.`;
   }
   // A browser says which page is asking: it has to be this app's own page.

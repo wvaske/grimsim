@@ -19,6 +19,13 @@ test('who may change the Sources', () => {
   assert.match(sourcesChangeProblem({ from: '192.168.1.20', host: 'evil.example:4777', origin: 'http://evil.example:4777' }, remote)!, /trustedHosts/);
   assert.ok(!ok({ from: '127.0.0.1', host: 'evil.example:4777' }));
   assert.ok(ok({ from: '192.168.1.20', host: 'Sim.Lan:4777', origin: 'http://sim.lan:4777' }, { remoteSources: true, trustedHosts: ['sim.lan'] }));
+  // a name that only looks like an address is a name
+  assert.ok(!ok({ from: '127.0.0.1', host: '127.attacker.example:4777', origin: 'http://127.attacker.example:4777' }));
+  assert.ok(!ok({ from: '192.168.1.20', host: '10.attacker.example:4777' }, remote));
+  // a hand-edited config with the wrong types allows nothing extra and does not throw
+  assert.ok(!ok({ from: '192.168.1.20', host: '192.168.1.5:4777' }, { remoteSources: 'false' as unknown as boolean }));
+  assert.ok(!ok({ from: '192.168.1.20', host: 'sim.lan:4777' }, { remoteSources: true, trustedHosts: 'sim.lan' as unknown as string[] }));
+  assert.ok(!ok({ from: '192.168.1.20', host: 'sim.lan:4777' }, { remoteSources: true, trustedHosts: [123] as unknown as string[] }));
   // a listed name does nothing without remoteSources
   assert.ok(!ok({ from: '192.168.1.20', host: 'sim.lan:4777' }, { trustedHosts: ['sim.lan'] }));
   // a page on another site asking a browser to post here is refused, local or remote
@@ -29,6 +36,6 @@ test('who may change the Sources', () => {
 });
 
 test('private addresses', () => {
-  for (const a of ['10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.0.1', '169.254.1.1', '127.0.0.1', '::1', 'fd12:3456::1', 'fe80::1', '::ffff:192.168.1.1', '[fd00::1]']) assert.ok(privateAddress(a), a);
-  for (const a of ['8.8.8.8', '172.32.0.1', '172.15.0.1', '192.169.0.1', '2001:db8::1', 'example.com', '10.example.com', '']) assert.ok(!privateAddress(a), a);
+  for (const a of ['10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.0.1', '169.254.1.1', '127.0.0.1', '::1', 'fd12:3456::1', 'fe80::1', '::ffff:192.168.1.1', '[fd00::1]', '[::ffff:192.168.1.1]', '[::1]']) assert.ok(privateAddress(a), a);
+  for (const a of ['8.8.8.8', '172.32.0.1', '172.15.0.1', '192.169.0.1', '2001:db8::1', 'example.com', '10.example.com', '127.attacker.example', '10.999.999.999', '192.168.1.999', '127.0.0.1.evil', '']) assert.ok(!privateAddress(a), a);
 });
