@@ -34,6 +34,20 @@ export interface CharEntry {
   hardcore: boolean;
   modified: number;
 }
+export interface LiveState {
+  id: string;
+  /** When the character file was last written (ms). */
+  modified: number;
+  stashModified: number;
+  /** When the other machine was last looked at (ms). */
+  checked: number;
+  error: string;
+  /** Times the character file was seen to be written while it was being watched. */
+  saves: number[];
+  /** How often newer files have been copied over from the other machine. */
+  copies: number;
+  remote: boolean;
+}
 export interface CharacterResponse {
   build: Build;
   sim: SimResult;
@@ -64,6 +78,7 @@ export const api = {
   setCompareColumns: (columns: string[]) => post('/api/compare', { columns }) as Promise<{ ok: boolean }>,
   deleteBuild: (id: string) => call<{ ok: boolean }>(`/api/builds?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
   candidates: (build: Build, source: string, keepAttachments: boolean) => post('/api/candidates', { build, source, keepAttachments }) as Promise<Candidates & { source: string; modified: number }>,
+  live: (id: string) => call<LiveState>(`/api/live?id=${encodeURIComponent(id)}`),
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
 };
 

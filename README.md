@@ -76,4 +76,8 @@ and `*/resources/Text_EN.arc` files under `data/game`, and saves under `data/sav
 
 Changes save themselves. Change anything on a saved build (equipment, skills, devotions, toggles) and it is written a moment later. Change anything on a game save and a saved build named "<character> (edited)" is made for you and shown from then on; game save files are never written. "Save as…" makes a copy under a new name. Saved builds are one JSON file each under `data/builds/` on the machine grimsim runs on, are listed first in the character picker and survive restarts.
 
+The Equipment editor lists the wearable items lying in a character's bags, private stash and shared stash, each tried on the build: what your damage, pet damage, health, abilities, armor and resistances would become. "Wear" puts one on.
+
+The Live tab watches a game save while you play. Every five seconds it looks at the save (on the SSH host, when the save comes from there, copying just the character and the shared stash when they change) and lists the items that have turned up since the page was opened, judged the same way. It can only see what the game has written to disk.
+
 The Compare tab puts any number of characters and saved builds side by side, measured against the first column. "Duplicate" copies a column into a new saved build and opens it for editing right there; the columns are remembered in `data/builds/compare.json`.

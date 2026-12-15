@@ -42,10 +42,10 @@ function Change({ after, before, percent }: { after: number; before: number; per
 }
 
 /** Items lying in the character's bags and stashes, each tried on the build: what would change if it were worn. */
-export function FoundItems({ build, chars, charId, onChange, only, title }: { build: Build; chars: CharEntry[]; charId?: string; onChange?: (fn: (b: Build) => void) => void; only?: (c: Candidate) => boolean; title?: string }) {
+export function FoundItems({ build, chars, charId, onChange, only, title, fixedSource, stamp, onLoaded }: { build: Build; chars: CharEntry[]; charId?: string; onChange?: (fn: (b: Build) => void) => void; only?: (c: Candidate) => boolean; title?: string; /** Look through this game save, with no choice of another. */ fixedSource?: string; /** Changes when the save has been written again. */ stamp?: number; onLoaded?: (r: Candidates) => void }) {
   const saves = chars.filter((c) => c.source !== 'saved');
   const [open, setOpen] = useState(!!only);
-  const [source, setSource] = useState<string | undefined>(() => sourceFor(charId, chars));
+  const [source, setSource] = useState<string | undefined>(() => fixedSource ?? sourceFor(charId, chars));
   const [keep, setKeep] = useState(false);
   const [res, setRes] = useState<Candidates & { source: string }>();
   const [busy, setBusy] = useState(false);
@@ -53,10 +53,10 @@ export function FoundItems({ build, chars, charId, onChange, only, title }: { bu
   const [sort, setSort] = useState<SortKey>('score');
   const [slot, setSlot] = useState('');
   const [where, setWhere] = useState('');
-  const [hideWorse, setHideWorse] = useState(true);
+  const [hideWorse, setHideWorse] = useState(!only);
   const [shown, setShown] = useState<string>();
 
-  useEffect(() => setSource(sourceFor(charId, chars)), [charId, chars.length]);
+  useEffect(() => setSource(fixedSource ?? sourceFor(charId, chars)), [charId, chars.length, fixedSource]);
   useEffect(() => {
     if (!open || !source) {
       setRes(undefined);
@@ -68,7 +68,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title }: { bu
     const t = setTimeout(() => {
       api
         .candidates(build, source, keep)
-        .then((r) => !stale && (setRes(r), setError('')))
+        .then((r) => !stale && (setRes(r), setError(''), onLoaded?.(r)))
         .catch((e) => !stale && (setRes(undefined), setError((e as Error).message)))
         .finally(() => !stale && setBusy(false));
     }, 300);
@@ -76,7 +76,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title }: { bu
       stale = true;
       clearTimeout(t);
     };
-  }, [open, source, keep, build]);
+  }, [open, source, keep, build, stamp]);
 
   const list = useMemo(() => {
     if (!res) return [];
@@ -106,18 +106,20 @@ export function FoundItems({ build, chars, charId, onChange, only, title }: { bu
       {open && (
         <>
           <div className="controls">
-            <label className="picker">
-              <span>From</span>
-              <select value={source ?? ''} onChange={(e) => setSource(e.target.value || undefined)}>
-                {!source && <option value="">choose a game save…</option>}
-                {saves.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                    {c.source === 'ssh' ? ' (remote)' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!fixedSource && (
+              <label className="picker">
+                <span>From</span>
+                <select value={source ?? ''} onChange={(e) => setSource(e.target.value || undefined)}>
+                  {!source && <option value="">choose a game save…</option>}
+                  {saves.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {c.source === 'ssh' ? ' (remote)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="picker">
               <span>Slot</span>
               <select value={slot} onChange={(e) => setSlot(e.target.value)}>
@@ -233,7 +235,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title }: { bu
               </table>
             </div>
           )}
-          {res && list.length === 0 && !busy && <div className="meta">Nothing to show with these filters.</div>}
+          {res && list.length === 0 && !busy && <div className="meta">{only ? 'Nothing new yet.' : 'Nothing to show with these filters.'}</div>}
         </>
       )}
     </section>

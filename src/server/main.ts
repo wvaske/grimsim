@@ -13,7 +13,7 @@ import { keyLabel } from '../core/engine/labels.ts';
 import { Assets } from '../core/assets.ts';
 import { devotionLayout, masteryLayouts, type DevotionLayout, type MasteryLayout } from '../core/layout.ts';
 import { loadConfig, saveConfig, type Config, type SshSource } from './config.ts';
-import { pullSaves } from './ssh.ts';
+import { pullFiles, pullSaves, remoteInfo } from './ssh.ts';
 import { sourcesChangeProblem } from './access.ts';
 import { BuildStore, buildProblem } from './builds.ts';
 
@@ -99,6 +99,67 @@ function listCharacters(): CharEntry[] {
   if (config.saveDir) scan(config.saveDir, 'local');
   if (existsSync(REMOTE_MIRROR)) scan(REMOTE_MIRROR, 'ssh');
   return out.sort((a, b) => b.level - a.level);
+}
+
+/** What watching a game save has seen so far. */
+interface Watch {
+  checked: number;
+  error: string;
+  /** Times the character file was seen to have been written while watching, oldest first. */
+  saves: number[];
+  /** The file's time at the last look. */
+  last?: number;
+  /** How often newer files were copied over from the other machine. */
+  copies: number;
+  running?: Promise<void>;
+}
+const watches = new Map<string, Watch>();
+const LIVE_EVERY = 5000;
+
+/**
+ * The state of a game save for the Live page. For a save on another machine this looks there
+ * (at most every few seconds, however many pages ask) and copies the character and the shared
+ * stash over when they have been written.
+ */
+async function live(id: string): Promise<{ id: string; modified: number; stashModified: number; checked: number; error: string; saves: number[]; copies: number; remote: boolean }> {
+  // only a character from the list: the id never reaches a path or a command otherwise
+  const entry = listCharacters().find((c) => c.id === id);
+  if (!entry) throw new HttpError(404, `unknown character ${id}`);
+  const file = entry.file;
+  const remote = entry.source === 'ssh';
+  const w = watches.get(id) ?? { checked: 0, error: '', saves: [], copies: 0 };
+  watches.set(id, w);
+  const stashName = entry.hardcore ? 'transfer.gsh' : 'transfer.gst';
+  const stashFile = join(dirname(dirname(dirname(file))), stashName);
+  if (remote && config.ssh && Date.now() - w.checked >= LIVE_EVERY) {
+    const ssh = config.ssh;
+    w.running ??= (async () => {
+      try {
+        const rel = id.slice(4) + '/player.gdc';
+        // the path goes to a shell on the other machine: plain names only, and nothing that climbs out of the save folder
+        if (!/^[\w .()\/-]+$/.test(rel) || rel.split('/').includes('..')) throw new Error('this character\'s folder name cannot be watched');
+        const [char, stash] = await remoteInfo(ssh, [rel, stashName]);
+        // times come in whole seconds, so the size is compared too
+        const stale = (r: { time: number; size: number } | undefined, local: string) => r !== undefined && (!existsSync(local) || Math.floor(statSync(local).mtimeMs / 1000) !== r.time || statSync(local).size !== r.size);
+        const want = [...(stale(char, file) ? [rel] : []), ...(stale(stash, stashFile) ? [stashName] : [])];
+        if (want.length) {
+          await pullFiles(ssh, want, REMOTE_MIRROR);
+          w.copies++;
+        }
+        w.error = '';
+      } catch (e) {
+        w.error = (e as Error).message;
+      }
+      w.checked = Date.now();
+    })().finally(() => (w.running = undefined));
+    await w.running;
+  } else if (w.running) await w.running;
+  else if (!remote) w.checked = Date.now();
+  const modified = statSync(file).mtimeMs;
+  // the time it already had at the first look is not a write that was seen
+  if (w.last !== undefined && w.last !== modified) w.saves = [...w.saves, modified].slice(-200);
+  w.last = modified;
+  return { id, modified, stashModified: existsSync(stashFile) ? statSync(stashFile).mtimeMs : 0, checked: w.checked, error: w.error, saves: w.saves, copies: w.copies, remote };
 }
 
 /** The shared stash that goes with a character file (softcore or hardcore), when there is one. */
@@ -242,6 +303,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     if (problem) throw new HttpError(400, problem);
     return simulate(needDb(), b as Build);
   }
+  if (p === '/api/live') return live(url.searchParams.get('id') ?? '');
   if (p === '/api/candidates' && req.method === 'POST') {
     const sent = (await body(req)) as { build?: unknown; source?: unknown; keepAttachments?: unknown } | null;
     const problem = buildProblem(sent?.build);

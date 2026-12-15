@@ -322,3 +322,5 @@ mark.unbound { background: #4a2a22; color: var(--bad); }
 .found .verdict.worse { color: var(--bad); border-color: var(--bad); }
 .found .warn { color: var(--bad); font-size: 12px; }
 .found .canddetail td { text-align: left; background: var(--bg); }
+.live .controls { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.live .status { display: flex; gap: 22px; flex-wrap: wrap; font-size: 13px; margin: 6px 0; }
