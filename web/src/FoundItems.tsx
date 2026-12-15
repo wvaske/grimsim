@@ -44,9 +44,9 @@ function Change({ after, before, percent }: { after: number; before: number; per
 }
 
 /** Items lying in the character's bags and stashes, each tried on the build: what would change if it were worn. */
-export function FoundItems({ build, chars, charId, onChange, only, title, fixedSource, stamp, onLoaded }: { build: Build; chars: CharEntry[]; charId?: string; onChange?: (fn: (b: Build) => void) => void; only?: (c: Candidate) => boolean; title?: string; /** Look through this game save, with no choice of another. */ fixedSource?: string; /** Changes when the save has been written again. */ stamp?: number; onLoaded?: (r: Candidates) => void }) {
+export function FoundItems({ build, chars, charId, onChange, only, title, fixedSource, stamp, onLoaded, forSlot, onWorn }: { build: Build; chars: CharEntry[]; charId?: string; onChange?: (fn: (b: Build) => void) => void; only?: (c: Candidate) => boolean; title?: string; /** Look through this game save, with no choice of another. */ fixedSource?: string; /** Changes when the save has been written again. */ stamp?: number; onLoaded?: (r: Candidates) => void; /** Only items that can go in this slot, each tried there; the list starts open and shows everything. */ forSlot?: Slot; /** Called after Wear. */ onWorn?: () => void }) {
   const saves = chars.filter((c) => c.source !== 'saved');
-  const [open, setOpen] = useState(!!only);
+  const [open, setOpen] = useState(!!only || !!forSlot);
   const [source, setSource] = useState<string | undefined>(() => fixedSource ?? sourceFor(charId, chars));
   const [keep, setKeep] = useState(false);
   const [res, setRes] = useState<Candidates & { source: string }>();
@@ -55,7 +55,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
   const [sort, setSort] = useState<SortKey>('score');
   const [slot, setSlot] = useState('');
   const [where, setWhere] = useState('');
-  const [hideWorse, setHideWorse] = useState(!only);
+  const [hideWorse, setHideWorse] = useState(!only && !forSlot);
   const [mySkills, setMySkills] = useState(false);
   const [shown, setShown] = useState<string>();
 
@@ -70,7 +70,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
     // wait for a pause in the changes: every answer tries each item on the build
     const t = setTimeout(() => {
       api
-        .candidates(build, source, keep)
+        .candidates(build, source, keep, forSlot)
         .then((r) => !stale && (setRes(r), setError(''), onLoaded?.(r)))
         .catch((e) => !stale && (setRes(undefined), setError((e as Error).message)))
         .finally(() => !stale && setBusy(false));
@@ -79,7 +79,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
       stale = true;
       clearTimeout(t);
     };
-  }, [open, source, keep, build, stamp]);
+  }, [open, source, keep, build, stamp, forSlot]);
 
   const list = useMemo(() => {
     if (!res) return [];
@@ -90,13 +90,15 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
 
   const slots = [...new Set((res?.items ?? []).map((c) => c.item.slot.replace(/\d$/, '')))].sort();
   const key = (c: Candidate) => c.id;
-  const wear = (c: Candidate) =>
+  const wear = (c: Candidate) => {
     onChange?.((b) => {
       for (const [s, ref] of Object.entries(c.equip) as [Slot, Candidate['equip'][Slot]][]) {
         if (ref) b.equipment[s] = ref;
         else delete b.equipment[s];
       }
     });
+    onWorn?.();
+  };
 
   return (
     <section className="panel found">
@@ -123,7 +125,8 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                 </select>
               </label>
             )}
-            <label className="picker">
+{!forSlot && (
+                        <label className="picker">
               <span>Slot</span>
               <select value={slot} onChange={(e) => setSlot(e.target.value)}>
                 <option value="">all</option>
@@ -132,6 +135,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                 ))}
               </select>
             </label>
+            )}
             <label className="picker">
               <span>Where</span>
               <select value={where} onChange={(e) => setWhere(e.target.value)}>
@@ -155,7 +159,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               <input type="checkbox" checked={hideWorse} onChange={(e) => setHideWorse(e.target.checked)} />
               <span>Hide items that only make things worse</span>
             </label>
-            <label className="picker" title="Items with a bonus to a single skill this build has points in. Bonuses to a whole mastery or to all skills do not count.">
+            <label className="picker" title="Items with a bonus that reaches a skill this build has points in: to the skill itself, to all skills of its mastery, or to all skills.">
               <input type="checkbox" checked={mySkills} onChange={(e) => setMySkills(e.target.checked)} />
               <span>Only bonuses to skills I have points in</span>
             </label>
@@ -249,7 +253,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               </table>
             </div>
           )}
-          {res && list.length === 0 && !busy && <div className="meta">{only ? 'Nothing new yet.' : 'Nothing to show with these filters.'}</div>}
+          {res && list.length === 0 && !busy && <div className="meta">{only ? 'Nothing new yet.' : forSlot ? 'Nothing in your bags or stashes goes in this slot with these filters.' : 'Nothing to show with these filters.'}</div>}
         </>
       )}
     </section>

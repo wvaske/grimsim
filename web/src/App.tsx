@@ -527,6 +527,12 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
           </button>
         </div>
         {picking.part !== 'base' && <div className="note">Affixes, components and augments are not filtered by which slots they can go on.</div>}
+        {picking.part === 'base' && (
+          <>
+            <FoundItems key={picking.slot} build={build} chars={chars} charId={charId} onChange={onChange} forSlot={picking.slot} onWorn={() => setPicking(undefined)} title={`Your own items for ${picking.slot}`} />
+            <h3 className="or">Or any item in the game</h3>
+          </>
+        )}
         <Items fixedTypes={picking.part === 'base' ? SLOT_TYPES[picking.slot] : [picking.part]} onPick={pick} pickLabel="Equip" onInspect={tryOn} inspectLabel="Compare" />
         {trial && (
           <div className="overlay" onClick={closeTrial}>
