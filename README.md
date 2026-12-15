@@ -35,8 +35,16 @@ and keys from `~/.ssh/config` work.
 By default the app only answers on the machine it runs on. To reach it from other
 computers on your network, set `"host": "0.0.0.0"` in `grimsim.config.json` (or start
 it with `HOST=0.0.0.0`) and open `http://<that machine>:4777`. There is no sign-in, so
-do this only on a network you trust. Sources (game and save locations, the SSH host)
-can still only be changed from the machine the app runs on.
+do this only on a network you trust.
+
+Sources (game and save locations, the SSH host) can by default only be changed from the
+machine the app runs on. If that machine has no screen, add `"remoteSources": true` to
+`grimsim.config.json` and restart: Sources can then be changed from any machine with a
+private network address. That works when you open the app by address
+(`http://192.168.1.5:4777`); to also allow a name, list it:
+`"trustedHosts": ["grimsim.lan"]`. Neither setting can be changed from the web page.
+Anyone on that network can then point the app at other folders or another SSH host, so
+the same warning applies.
 
 ## Accuracy
 
