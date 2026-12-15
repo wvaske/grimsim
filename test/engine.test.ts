@@ -93,6 +93,22 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   assert.ok(pets.total > 0 && pets.items.every((e) => e.petLines.length > 0 || /pets/.test(e.text) || e.lines.some((l) => /pets/i.test(l))));
   assert.ok(searchItems(ix, { text: 'prefix-that-does-not-exist' }).total === 0);
   assert.ok(searchItems(ix, { types: ['prefix'] }).total > 0);
+  // by skill bonus: every hit gives levels to the skill, the most levels first; a minimum and "any of" narrow and widen
+  const { skillOptions } = await import('../src/core/items.ts');
+  const opts = skillOptions(ix);
+  assert.ok(opts.some((o) => o.name === 'Raise Skeletons' && !o.wide) && opts.some((o) => o.name === 'All skills' && o.wide));
+  const rs = searchItems(ix, { skills: [{ name: 'Raise Skeletons' }], limit: 5000 });
+  assert.equal(rs.total, opts.find((o) => o.name === 'Raise Skeletons')!.count);
+  assert.ok(rs.items.every((e) => e.skillLevels['Raise Skeletons'] > 0));
+  for (let i = 1; i < rs.items.length; i++) assert.ok(rs.items[i - 1].skillLevels['Raise Skeletons'] >= rs.items[i].skillLevels['Raise Skeletons']);
+  const rs3 = searchItems(ix, { skills: [{ name: 'Raise Skeletons', min: 3 }], limit: 5000 });
+  assert.ok(rs3.total > 0 && rs3.total < rs.total && rs3.items.every((e) => e.skillLevels['Raise Skeletons'] >= 3));
+  const two = [{ name: 'Raise Skeletons' }, { name: 'Summon Blight Fiend' }];
+  const both = searchItems(ix, { skills: two, limit: 5000 }).total;
+  const either = searchItems(ix, { skills: two, anySkill: true, limit: 5000 }).total;
+  assert.ok(either > rs.total && both < rs.total);
+  assert.equal(searchItems(ix, { skills: [{ name: 'constructor' }] }).total, 0);
+  assert.ok(queryProblem({ skills: [{ name: 1 }] }) && queryProblem({ anySkill: 'yes' }) && !queryProblem({ skills: [{ name: 'x', min: 2 }], anySkill: true }));
 });
 
 test('pet summary adds up', { skip: !existsSync(`${GAME}/database/database.arz`) || !existsSync(roon) }, () => {

@@ -23,6 +23,8 @@ export interface ItemEntry {
   petStats: Record<string, number>;
   /** "+2 to Raise Skeletons" style lines. */
   skills: string[];
+  /** Levels given, by what they are given to: a skill's name, "All skills in <mastery>" or "All skills". */
+  skillLevels: Record<string, number>;
   grants?: string;
   /** Details of the granted skill. */
   skill?: GrantedSkill;
@@ -62,6 +64,8 @@ const CLASS_TYPE: Record<string, [ItemType, string]> = {
 };
 const SKIP_DIR = /^records\/items\/(enemygear|loottables|lootchests|loreobjects|questitems|transmutes|lootsets|crafting|misc|bonusitems|rewards)\//;
 
+export const ALL_SKILLS = 'All skills';
+
 function skillName(db: GameDB, path: string): string {
   const r = db.get(path);
   if (!r) return path.split('/').pop() ?? path;
@@ -90,6 +94,11 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
   const sb: SkillBonuses = { skills: [], masteries: [], all: [] };
   extractSkillBonuses(rec, src, sb);
   const skills = [...sb.skills.map((s) => `+${s.levels} to ${skillName(db, s.skill)}`), ...sb.masteries.map((s) => `+${s.levels} to all skills in ${skillName(db, s.mastery)}`), ...sb.all.map((s) => `+${s.levels} to all skills`)];
+  const skillLevels: Record<string, number> = {};
+  const give = (to: string, levels: number) => (skillLevels[to] = (skillLevels[to] ?? 0) + levels);
+  for (const b of sb.skills) give(skillName(db, b.skill), b.levels);
+  for (const b of sb.masteries) give(`${ALL_SKILLS} in ${skillName(db, b.mastery)}`, b.levels);
+  for (const b of sb.all) give(ALL_SKILLS, b.levels);
   const grants = rec.itemSkillName ? skillName(db, str(rec.itemSkillName)) : undefined;
   const set = db.tag(db.get(str(rec.itemSetName))?.setName) || undefined;
   if (!bag.stats.size && !pet.stats.size && !skills.length && !grants && !bag.conversions.length && !pet.conversions.length) return undefined;
@@ -105,6 +114,7 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
     stats: sums(bag),
     petStats: sums(pet),
     skills,
+    skillLevels,
     grants,
     skill: grantedSkill(db, rec, 1),
     lines: bagLines(bag),
@@ -143,6 +153,9 @@ export interface ItemQuery {
   maxLevel?: number;
   /** Stat requirements. `pet` looks at bonuses to pets instead of the player. */
   stats?: { key: string; min?: number; pet?: boolean }[];
+  /** Skill bonuses the item must give, by the names in `ItemEntry.skillLevels`; all of them, or any one with `anySkill`. */
+  skills?: { name: string; min?: number }[];
+  anySkill?: boolean;
   /** Sort by this stat (descending); defaults to level. */
   sort?: { key: string; pet?: boolean };
   limit?: number;
@@ -159,6 +172,8 @@ export function queryProblem(q: unknown): string | undefined {
   if (o.rarities !== undefined && !strings(o.rarities)) return 'rarities must be a list of strings';
   if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
   if (o.stats !== undefined && !(Array.isArray(o.stats) && o.stats.every((s) => s && typeof s === 'object' && typeof s.key === 'string' && number(s.min)))) return 'stats must be a list of { key, min?, pet? }';
+  if (o.skills !== undefined && !(Array.isArray(o.skills) && o.skills.every((s) => s && typeof s === 'object' && typeof s.name === 'string' && number(s.min)))) return 'skills must be a list of { name, min? }';
+  if (o.anySkill !== undefined && typeof o.anySkill !== 'boolean') return 'anySkill must be true or false';
   if (o.sort !== undefined && !(o.sort && typeof o.sort === 'object' && typeof (o.sort as { key?: unknown }).key === 'string')) return 'sort must be { key, pet? }';
   return undefined;
 }
@@ -175,10 +190,23 @@ export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; 
       const v = val(e, s.key, s.pet);
       if (!v || (s.min != null && v < s.min)) return false;
     }
+    if (q.skills?.length) {
+      const has = (s: { name: string; min?: number | null }) => (e.skillLevels[s.name] ?? 0) >= Math.max(s.min ?? 0, Number.MIN_VALUE);
+      if (!(q.anySkill ? q.skills.some(has) : q.skills.every(has))) return false;
+    }
     for (const w of words) if (!e.text.includes(w) && !e.lines.some((l) => l.toLowerCase().includes(w)) && !e.petLines.some((l) => l.toLowerCase().includes(w)) && !((w === 'pet' || w === 'pets') && e.petLines.length > 0)) return false;
     return true;
   });
   const sort = q.sort ?? q.stats?.[0];
-  hits.sort((a, b) => (sort ? val(b, sort.key, sort.pet) - val(a, sort.key, sort.pet) : 0) || b.level - a.level || a.name.localeCompare(b.name));
+  // with no stat to sort by, the most levels of the skills asked for come first
+  const levels = (e: ItemEntry) => (q.skills ?? []).reduce((a, s) => a + (e.skillLevels[s.name] ?? 0), 0);
+  hits.sort((a, b) => (sort ? val(b, sort.key, sort.pet) - val(a, sort.key, sort.pet) : levels(b) - levels(a)) || b.level - a.level || a.name.localeCompare(b.name));
   return { total: hits.length, items: hits.slice(0, q.limit ?? 200) };
+}
+
+/** Everything some item gives skill levels to, for the filter picker: single skills by name, then whole masteries and all skills. */
+export function skillOptions(index: ItemEntry[]): { name: string; count: number; wide: boolean }[] {
+  const count = new Map<string, number>();
+  for (const e of index) for (const k of Object.keys(e.skillLevels)) count.set(k, (count.get(k) ?? 0) + 1);
+  return [...count].map(([name, n]) => ({ name, count: n, wide: name.startsWith(ALL_SKILLS) })).sort((a, b) => Number(a.wide) - Number(b.wide) || a.name.localeCompare(b.name));
 }

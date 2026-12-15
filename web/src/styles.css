@@ -348,3 +348,6 @@ mark.unbound { background: #4a2a22; color: var(--bad); }
 .found .skillbonus { color: #9fd0e8; font-size: 12px; }
 .found .points { font-size: 12px; color: var(--dim); }
 .deltas.skillpoints b { font-weight: 600; }
+.statfilter input.unknown { border-color: var(--warn); }
+.line.skillbonus.wanted { font-weight: 600; color: #c8ecff; }
+.itemdb .anyskill { margin-top: 6px; font-size: 12px; }
