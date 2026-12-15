@@ -9,6 +9,7 @@ import { Compare } from './Compare.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
 
+import { Damage, DamageOverview } from './Damage.tsx';
 import { PaperDoll, PetDamageTable, PetOverview } from './PetSummary.tsx';
 export const TYPE_LABEL: Record<string, string> = {
   Physical: 'Physical',
@@ -36,7 +37,7 @@ export function n(x: number, digits = 0): string {
 }
 const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
 
-const TABS = ['Overview', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Compare', 'Item database'] as const;
+const TABS = ['Overview', 'Damage', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Compare', 'Item database'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -159,7 +160,7 @@ export function App() {
               {w}
             </div>
           ))}
-          {tab === 'Overview' && <Overview sim={sim} onPets={() => setTab('Pets')} />}
+          {tab === 'Overview' && <Overview sim={sim} onPets={() => setTab('Pets')} onDamage={() => setTab('Damage')} />}
           {tab === 'Equipment' && data && <Equipment sim={sim} build={data.build} onChange={change} />}
           {tab === 'Compare' && saved && <Compare sim={sim} saved={saved} edited={edited} chars={chars} currentId={id} />}
           {tab === 'Skills' && data && (
@@ -170,6 +171,7 @@ export function App() {
           )}
           {tab === 'Devotions' && data && <Devotions build={data.build} onChange={change} />}
           {tab === 'Pets' && <Pets sim={sim} />}
+          {tab === 'Damage' && <Damage sim={sim} />}
           {tab === 'All stats' && <AllStats sim={sim} />}
           {tab === 'Item database' && <Items />}
         </main>
@@ -231,10 +233,11 @@ function Panel({ title, children, aside }: { title: string; children: React.Reac
 
 // ---------- overview ----------
 
-function Overview({ sim, onPets }: { sim: SimResult; onPets: () => void }) {
+function Overview({ sim, onPets, onDamage }: { sim: SimResult; onPets: () => void; onDamage: () => void }) {
   return (
     <div className="grid">
       <PaperDoll items={sim.items} />
+      <DamageOverview sim={sim} onOpen={onDamage} />
       {sim.pets.length > 0 && <PetOverview sim={sim} onOpen={onPets} />}
       {sim.sheet.map((g) => (
         <Panel key={g.title} title={g.title}>
@@ -505,7 +508,7 @@ function SkillRow({ s, onToggle }: { s: SkillView; onToggle: (record: string, on
 
 // ---------- damage ----------
 
-function Attack({ a }: { a: AttackView }) {
+export function Attack({ a }: { a: AttackView }) {
   const d = a.damage;
   if (!d.lines.length) return null;
   return (

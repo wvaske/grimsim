@@ -270,3 +270,6 @@ table.mini td { padding: 2px 6px; }
 .dollslot span { color: var(--dim); font-size: 11px; text-align: center; text-transform: capitalize; }
 .dollslot.empty { border-style: dashed; }
 .rarity-b-legendary { border-color: #b98cf0; } .rarity-b-epic { border-color: #5aa7f0; } .rarity-b-rare { border-color: #7fd06a; } .rarity-b-magical { border-color: #e6d36a; }
+.dim { color: var(--dim); }
+td.dim { font-size: 12.5px; }
+tr.petdetail .attack { margin: 0; }

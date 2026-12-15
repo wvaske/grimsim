@@ -133,3 +133,24 @@ test('pet summary of made-up pets', async () => {
   assert.deepEqual(summarizePets([]).rows, []);
   assert.equal(summarizePets([]).bonusPct, 0);
 });
+
+test('weapon and skill damage rows match their attacks', { skip: !existsSync(`${GAME}/database/database.arz`) || !existsSync(roon) }, async () => {
+  const { attackRow } = await import('../src/core/engine/sim.ts');
+  const db = new GameDB(GAME);
+  const r = simulate(db, buildFromSave(parseCharacter(readFileSync(roon))));
+  assert.equal(r.attacks[0].key, 'weapon');
+  assert.equal(new Set(r.attacks.map((a) => a.key)).size, r.attacks.length);
+  // every skill with damage lines has a row, and the row repeats the attack's own totals
+  assert.equal(r.attacks.length - 1, r.skills.filter((s) => s.attack && s.attack.damage.lines.length).length);
+  for (const a of r.attacks) {
+    assert.ok(Math.abs(a.total - (a.attack.damage.totalMin + a.attack.damage.totalMax) / 2) < 1e-6, a.name);
+    assert.equal(a.dotTotal, a.attack.damage.dotPerSecond);
+    assert.ok(a.base >= 0 && a.dotBase >= 0, a.name);
+  }
+  // made-up attack: 10-20 fire doubled, 5/s burn tripled
+  const line = (type: string, min: number, max: number, m: number) => ({ type, baseMin: min, baseMax: max, min, max, pct: (m - 1) * 100, pctParts: [], finalMin: min * m, finalMax: max * m });
+  const row = attackRow('k', 'g', { name: 'x', weaponPct: 0, notes: [], damage: { lines: [line('Fire', 10, 20, 2), line('SlowFire', 5, 5, 3)], flows: [], totalMin: 20, totalMax: 40, dotPerSecond: 15 } });
+  assert.deepEqual([row.base, row.total, row.dotBase, row.dotTotal], [15, 30, 5, 15]);
+  assert.equal(row.bonusPct, (45 / 20 - 1) * 100);
+  assert.equal(attackRow('k', 'g', { name: 'x', weaponPct: 0, notes: [], damage: { lines: [], flows: [], totalMin: 0, totalMax: 0, dotPerSecond: 0 } }).bonusPct, 0);
+});

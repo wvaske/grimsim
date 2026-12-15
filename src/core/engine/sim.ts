@@ -58,6 +58,42 @@ export interface AttackView {
   damage: DamageResult;
 }
 
+/** One row of the damage summary: the weapon attack or a skill that deals damage. */
+export interface AttackRow {
+  key: string;
+  name: string;
+  /** Where it comes from: "Weapons", a mastery, "Granted by items" or "Devotion". */
+  group: string;
+  level?: number;
+  weaponPct: number;
+  cooldown?: number;
+  /** Average direct damage of one hit after conversion, before % bonuses. */
+  base: number;
+  /** Average direct damage of one hit after % bonuses. */
+  total: number;
+  /** Effective % bonus on the hit and its damage over time together. */
+  bonusPct: number;
+  /** Damage over time per second, before and after % bonuses. */
+  dotBase: number;
+  dotTotal: number;
+  attack: AttackView;
+}
+
+/** Summary numbers of an attack from its damage lines. */
+export function attackRow(key: string, group: string, attack: AttackView): AttackRow {
+  let base = 0;
+  let dotBase = 0;
+  for (const l of attack.damage.lines) {
+    const avg = (l.min + l.max) / 2;
+    if (l.type.startsWith('Slow')) dotBase += avg;
+    else base += avg;
+  }
+  const total = (attack.damage.totalMin + attack.damage.totalMax) / 2;
+  const dotTotal = attack.damage.dotPerSecond;
+  const before = base + dotBase;
+  return { key, name: attack.name, group, level: attack.level, weaponPct: attack.weaponPct, cooldown: attack.cooldown, base, total, bonusPct: before > 0 ? ((total + dotTotal) / before - 1) * 100 : 0, dotBase, dotTotal, attack };
+}
+
 export interface SkillView {
   record: string;
   name: string;
@@ -154,6 +190,8 @@ export interface SimResult {
   items: ItemView[];
   sets: { name: string; count: number; total: number; lines: string[] }[];
   skills: SkillView[];
+  /** The weapon attack and every skill that deals damage, one row each. */
+  attacks: AttackRow[];
   pets: PetView[];
   petBonuses: StatValue[];
   petConversions: { from: string; to: string; pct: number; source: Source }[];
@@ -760,6 +798,14 @@ export function simulate(db: GameDB, build: Build): SimResult {
   // ----- skills view + player skill damage -----
   const playerPool = flatPool(player);
   const skillViews: SkillView[] = [];
+  const attacks: AttackRow[] = [];
+  const weaponHit = runDamage(playerPool, [[], player.conversions], playerBonus);
+  if (weaponHit.lines.length) {
+    const held = items.filter((i) => i.slot === 'mainhand' || i.slot === 'offhand').map((i) => i.name);
+    const notes = ['100% weapon damage', 'flat damage from every equipped item and active skill counts as weapon damage'];
+    if (held.length) notes.unshift(held.join(' + '));
+    attacks.push(attackRow('weapon', 'Weapons', { name: 'Weapon attack', weaponPct: 100, notes, damage: weaponHit }));
+  }
   const order = (s: SkillState) => (s.kind === 'class' ? 0 : s.kind === 'item' ? 1 : 2);
   const sorted = [...skills.values()].sort((a, b) => order(a) - order(b));
   for (const s of sorted) {
@@ -816,6 +862,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
         const notes: string[] = [];
         if (weaponPct) notes.push(`${fmt(weaponPct)}% weapon damage`);
         view.attack = { name: s.name, record: s.path, level: s.level, weaponPct, cooldown: num(s.statRec.skillCooldownTime, s.level) || undefined, notes, damage };
+        if (damage.lines.length) attacks.push(attackRow(s.path, s.group, view.attack));
       }
     }
     skillViews.push(view);
@@ -889,6 +936,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     items,
     sets,
     skills: skillViews,
+    attacks,
     pets,
     petBonuses,
     petConversions: petBag.conversions.filter((c) => c.pct),
