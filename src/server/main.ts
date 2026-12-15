@@ -12,11 +12,15 @@ import { Assets } from '../core/assets.ts';
 import { devotionLayout, masteryLayouts, type DevotionLayout, type MasteryLayout } from '../core/layout.ts';
 import { loadConfig, saveConfig, type Config, type SshSource } from './config.ts';
 import { pullSaves } from './ssh.ts';
+import { BuildStore, buildProblem } from './builds.ts';
 
 let config = loadConfig();
 let db: GameDB | undefined;
 let dbError = '';
 const REMOTE_MIRROR = resolve('.cache/remote-save');
+/** Builds saved from the app. `data/` is not in git, like the saves and game files. */
+const builds = new BuildStore(resolve(process.env.GRIMSIM_BUILDS ?? 'data/builds'));
+const MAX_BODY = 2 * 1024 * 1024;
 
 let itemIndex: ItemEntry[] | undefined;
 let assets: Assets | undefined;
@@ -115,9 +119,18 @@ function needDb(): GameDB {
 
 async function body(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > MAX_BODY) throw new HttpError(413, 'request too large');
+    chunks.push(c as Buffer);
+  }
   const s = Buffer.concat(chunks).toString('utf8');
-  return s ? JSON.parse(s) : {};
+  try {
+    return s ? JSON.parse(s) : {};
+  } catch {
+    throw new HttpError(400, 'request body is not JSON');
+  }
 }
 
 async function api(req: IncomingMessage, url: URL): Promise<unknown> {
@@ -150,21 +163,51 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   }
   if (p === '/api/layout/masteries') return layout().masteries;
   if (p === '/api/layout/devotions') return layout().devotions;
-  if (p === '/api/characters') return listCharacters().map(({ file: _f, ...c }) => c);
+  if (p === '/api/characters') {
+    const saved = builds.list().map((e) => ({ id: `saved:${e.id}`, source: 'saved' as const, name: e.name, level: e.build.level, className: db?.tag(e.build.classTag) ?? '', hardcore: !!e.build.hardcore, modified: e.saved, from: e.from }));
+    return [...saved, ...listCharacters().map(({ file: _f, ...c }) => c)];
+  }
+  if (p === '/api/builds' && req.method === 'POST') {
+    const sent = (await body(req)) as { name?: unknown; build?: unknown; from?: unknown; id?: unknown };
+    const name = typeof sent.name === 'string' ? sent.name.trim() : '';
+    if (!name || name.length > 80) throw new HttpError(400, 'name must be 1 to 80 characters');
+    const problem = buildProblem(sent.build);
+    if (problem) throw new HttpError(400, problem);
+    if (sent.id !== undefined && (typeof sent.id !== 'string' || !builds.get(sent.id.replace(/^saved:/, '')))) throw new HttpError(404, 'unknown saved build');
+    const e = builds.put(name, sent.build as Build, typeof sent.from === 'string' ? sent.from.slice(0, 80) : undefined, typeof sent.id === 'string' ? sent.id.replace(/^saved:/, '') : undefined);
+    return { id: `saved:${e.id}`, name: e.name };
+  }
+  if (p === '/api/builds' && req.method === 'DELETE') {
+    if (!builds.remove((url.searchParams.get('id') ?? '').replace(/^saved:/, ''))) throw new HttpError(404, 'unknown saved build');
+    return { ok: true };
+  }
   if (p === '/api/character') {
     const d = needDb();
-    const save = parseCharacter(readFileSync(characterFile(url.searchParams.get('id') ?? '')));
-    const build = buildFromSave(save);
+    const cid = url.searchParams.get('id') ?? '';
+    let build: Build;
+    let saveWarnings: string[] = [];
+    if (cid.startsWith('saved:')) {
+      const e = builds.get(cid.slice(6));
+      if (!e) throw new HttpError(404, `unknown character ${cid}`);
+      build = e.build;
+    } else {
+      const save = parseCharacter(readFileSync(characterFile(cid)));
+      build = buildFromSave(save);
+      saveWarnings = save.warnings;
+    }
     const diff = url.searchParams.get('difficulty');
     if (diff !== null) {
       const d = Number(diff);
       if (![0, 1, 2].includes(d)) throw new HttpError(400, 'difficulty must be 0, 1 or 2');
       build.difficulty = d;
     }
-    return { build, sim: simulate(d, build), saveWarnings: save.warnings };
+    return { build, sim: simulate(d, build), saveWarnings };
   }
   if (p === '/api/simulate' && req.method === 'POST') {
-    return simulate(needDb(), (await body(req)) as Build);
+    const b = await body(req);
+    const problem = buildProblem(b);
+    if (problem) throw new HttpError(400, problem);
+    return simulate(needDb(), b as Build);
   }
   if (p === '/api/items/search' && req.method === 'POST') {
     const q = await body(req);

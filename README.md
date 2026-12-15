@@ -63,3 +63,7 @@ Node 23.6 or newer (TypeScript runs directly, there is no build step for the cor
 
 `data/` is ignored by git. Put a copy of the game's `database/`, `gdx*/database/`
 and `*/resources/Text_EN.arc` files under `data/game`, and saves under `data/save`.
+
+## Saved builds
+
+"Save as…" next to the character's name keeps the current build (an imported character with your changes) on the machine grimsim runs on, as one JSON file per build under `data/builds/`. Saved builds are listed first in the character picker and survive restarts. Game save files are never written.

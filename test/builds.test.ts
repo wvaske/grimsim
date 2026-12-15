@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BuildStore, buildProblem } from '../src/server/builds.ts';
+import type { Build } from '../src/core/engine/types.ts';
+
+const build = (): Build => ({ name: 'x', level: 10, physique: 50, cunning: 50, spirit: 50, baseHealth: 250, baseEnergy: 250, skills: { 'records/a.dbr': 3 }, devotionLevels: {}, bindings: {}, equipment: { head: { base: 'records/h.dbr', seed: 5 } }, difficulty: 2, toggles: {} });
+
+test('buildProblem accepts a build and names what is wrong with a bad one', () => {
+  assert.equal(buildProblem(build()), undefined);
+  assert.match(buildProblem(null)!, /object/);
+  assert.match(buildProblem([])!, /object/);
+  assert.match(buildProblem({ ...build(), level: '10' })!, /level/);
+  assert.match(buildProblem({ ...build(), level: NaN })!, /level/);
+  assert.match(buildProblem({ ...build(), difficulty: 3 })!, /difficulty/);
+  assert.match(buildProblem({ ...build(), skills: { a: 'x' } })!, /skills/);
+  assert.match(buildProblem({ ...build(), skills: [] })!, /skills/);
+  assert.match(buildProblem({ ...build(), toggles: { a: 1 } })!, /toggles/);
+  assert.match(buildProblem({ ...build(), equipment: { nose: { base: 'a' } } })!, /slot/);
+  assert.match(buildProblem({ ...build(), equipment: { head: {} } })!, /base/);
+  assert.match(buildProblem({ ...build(), equipment: { head: { base: 'a', prefix: 3 } } })!, /prefix/);
+});
+
+test('a real save turns into a build that passes', { skip: !existsSync('data/save/main/_Roon/player.gdc') }, async () => {
+  const { parseCharacter } = await import('../src/core/save/parse.ts');
+  const { buildFromSave } = await import('../src/core/engine/build.ts');
+  const b = buildFromSave(parseCharacter(readFileSync('data/save/main/_Roon/player.gdc')));
+  assert.equal(buildProblem(JSON.parse(JSON.stringify(b))), undefined);
+});
+
+test('saved builds survive a new store, can be overwritten and removed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'grimsim-builds-'));
+  try {
+    const store = new BuildStore(join(dir, 'builds'));
+    assert.deepEqual(store.list(), []);
+    const a = store.put('First', build(), 'Roon');
+    assert.match(a.id, /^[0-9a-f]{12}$/);
+    const again = new BuildStore(join(dir, 'builds'));
+    assert.equal(again.get(a.id)!.name, 'First');
+    assert.equal(again.get(a.id)!.build.name, 'First');
+    assert.equal(again.get(a.id)!.from, 'Roon');
+    const changed = build();
+    changed.level = 50;
+    const b = again.put('Renamed', changed, 'Roon', a.id);
+    assert.equal(b.id, a.id);
+    assert.equal(again.list().length, 1);
+    assert.equal(again.get(a.id)!.build.level, 50);
+    assert.throws(() => again.put('x', build(), undefined, 'ffffffffffff'), /unknown/);
+    // ids that are not ours never reach the file system
+    assert.equal(again.get('../../etc/passwd'), undefined);
+    assert.equal(again.remove('../x'), false);
+    // a damaged file is skipped, not fatal
+    writeFileSync(join(dir, 'builds', 'aaaaaaaaaaaa.json'), '{not json');
+    writeFileSync(join(dir, 'builds', 'bbbbbbbbbbbb.json'), JSON.stringify({ name: 'bad', build: { name: 'bad' } }));
+    assert.equal(again.list().length, 1);
+    assert.ok(again.remove(a.id));
+    assert.equal(again.get(a.id), undefined);
+    assert.ok(!readdirSync(join(dir, 'builds')).some((f) => f.endsWith('.tmp')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

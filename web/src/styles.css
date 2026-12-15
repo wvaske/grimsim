@@ -277,3 +277,6 @@ button.dollslot { cursor: pointer; font: inherit; color: inherit; }
 button.dollslot:hover, .dollslot.on { background: var(--panel2); box-shadow: 0 0 0 1px var(--accent); }
 .dolldetail { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
 .doll > .meta { margin-top: 8px; }
+.saveas { display: inline-flex; gap: 6px; align-items: center; }
+.saveas input { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; color: var(--text); width: 220px; }
+.saved-note { color: var(--good); font-size: 12px; }
