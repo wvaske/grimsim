@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { SshSource } from './config.ts';
 
 /**
@@ -60,22 +60,32 @@ export async function pullSaves(src: SshSource, dest: string): Promise<{ files: 
 
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** When each remote file was last written, in seconds; undefined for one that is not there. `files` are relative to the save directory. */
-export async function remoteTimes(src: SshSource, files: string[]): Promise<(number | undefined)[]> {
+/** When each remote file was last written (seconds) and its size; undefined for one that is not there. `files` are relative to the save directory. */
+export async function remoteInfo(src: SshSource, files: string[]): Promise<({ time: number; size: number } | undefined)[]> {
   const dir = src.saveDir.replace(/\/+$/, '');
   // GNU stat, then BSD stat; a missing file prints "-"
-  const cmd = files.map((f) => `(stat -c %Y -- ${quote(`${dir}/${f}`)} 2>/dev/null || stat -f %m -- ${quote(`${dir}/${f}`)} 2>/dev/null || echo -)`).join('; ');
+  const cmd = files.map((f) => `(stat -c '%Y %s' -- ${quote(`${dir}/${f}`)} 2>/dev/null || stat -f '%m %z' -- ${quote(`${dir}/${f}`)} 2>/dev/null || echo -)`).join('; ');
   const out = await run('ssh', [...options(src, '-p'), target(src), cmd]);
   const lines = out.trim().split('\n');
-  return files.map((_, i) => (/^\d+$/.test(lines[i] ?? '') ? Number(lines[i]) : undefined));
+  return files.map((_, i) => {
+    const m = /^(\d+) (\d+)$/.exec(lines[i] ?? '');
+    return m ? { time: Number(m[1]), size: Number(m[2]) } : undefined;
+  });
 }
 
-/** Copy single files (relative to the save directory) into the mirror, keeping their times. */
+/** Copy single files (relative to the save directory) into the mirror, keeping their times. Each arrives beside its place and is then moved in, so a reader never sees half a file. */
 export async function pullFiles(src: SshSource, files: string[], dest: string): Promise<void> {
   const dir = src.saveDir.replace(/\/+$/, '');
   for (const f of files) {
-    mkdirSync(join(dest, f, '..'), { recursive: true });
-    await run('scp', [...options(src, '-P'), '-pq', `${target(src)}:${dir}/${f}`, join(dest, f)]);
+    const to = join(dest, f);
+    mkdirSync(dirname(to), { recursive: true });
+    const tmp = `${to}.incoming`;
+    try {
+      await run('scp', [...options(src, '-P'), '-pq', `${target(src)}:${dir}/${f}`, tmp]);
+      renameSync(tmp, to);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
   }
 }
 

@@ -20,7 +20,8 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
   /** What new items are tried on: the save as it is worn ('') or a saved build. */
   const [against, setAgainst] = useState('');
   const [state, setState] = useState<LiveState>();
-  const [build, setBuild] = useState<Build>();
+  /** The build new items are tried on, with the choice it was read for. */
+  const [loaded, setLoaded] = useState<{ id: string; build: Build }>();
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   /** Items that were already there when watching started; everything else is new. */
@@ -34,6 +35,7 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
     setState(undefined);
     setBaseline(undefined);
     setAgainst('');
+    latest.current = [];
     if (!source) return;
     let stop = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -56,20 +58,23 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
   }, [source]);
 
   // the build to try items on: read again whenever the save is written, since what is worn may have changed
-  const modified = state?.modified;
+  // changes whenever the save or the shared stash has been written again
+  const stamp = state ? state.modified + state.stashModified + state.copies : undefined;
   useEffect(() => {
     const id = against || source;
-    if (!id || modified === undefined) return;
+    if (!id || stamp === undefined) return;
     let stale = false;
     api
       .character(id)
-      .then((d) => !stale && setBuild(d.build))
+      .then((d) => !stale && setLoaded({ id, build: d.build }))
       .catch((e) => !stale && setError((e as Error).message));
     return () => {
       stale = true;
     };
-  }, [against, source, modified]);
+  }, [against, source, stamp]);
 
+  // never the build of what was chosen before: it stays out until the new choice has been read
+  const build = loaded && loaded.id === (against || source) ? loaded.build : undefined;
   const gaps = (state?.saves ?? []).slice(1).map((t, i) => (t - state!.saves[i]) / 1000);
   return (
     <>
@@ -124,13 +129,13 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
           {!state?.remote && source && ' This is a copy on this machine: it only changes when something copies a newer save over it.'}
         </div>
       </section>
-      {build && source && state && (
+      {build && source && state && state.id === source && (
         <FoundItems
           key={source + against}
           build={build}
           chars={chars}
           fixedSource={source}
-          stamp={state.modified + state.stashModified}
+          stamp={stamp}
           title={baseline ? `New since ${time(baseline.at)}` : 'New items'}
           only={(c) => !!baseline && !baseline.ids.has(c.id)}
           onLoaded={(r) => {

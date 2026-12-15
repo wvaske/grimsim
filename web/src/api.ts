@@ -44,6 +44,8 @@ export interface LiveState {
   error: string;
   /** Times the character file was seen to be written while it was being watched. */
   saves: number[];
+  /** How often newer files have been copied over from the other machine. */
+  copies: number;
   remote: boolean;
 }
 export interface CharacterResponse {
