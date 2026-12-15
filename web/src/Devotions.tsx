@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Constellation, DevotionLayout, StarNode } from '../../src/core/layout.ts';
 import type { Build } from '../../src/core/engine/types.ts';
+import type { SimResult } from '../../src/core/engine/sim.ts';
 import { api, tex } from './api.ts';
 import { points, setPoints } from './SkillTree.tsx';
 
@@ -14,7 +15,7 @@ interface View {
   k: number;
 }
 
-export function Devotions({ build, onChange }: { build: Build; onChange: (fn: (b: Build) => void) => void }) {
+export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResult; onChange: (fn: (b: Build) => void) => void }) {
   const [layout, setLayout] = useState<DevotionLayout>();
   const [error, setError] = useState('');
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 0.3 });
@@ -66,6 +67,14 @@ export function Devotions({ build, onChange }: { build: Build; onChange: (fn: (b
     return () => el.removeEventListener('wheel', onWheel);
   }, [layout]);
 
+  const powers = sim.skills.filter((s) => s.power);
+  const bindable = sim.skills.filter((s) => s.bindable);
+  /** Bind a power to a skill ('' unbinds). A skill holds one power, so whatever was on it comes off. */
+  const bind = (power: string, skill: string) =>
+    onChange((b) => {
+      for (const [k, v] of Object.entries(b.bindings)) if (k.toLowerCase() === power.toLowerCase() || (skill && v.toLowerCase() === skill.toLowerCase())) delete b.bindings[k];
+      if (skill) b.bindings[power] = skill;
+    });
   const taken = (s: StarNode) => points(build, s.record) > 0;
   const state = useMemo(() => {
     const have: Record<string, number> = {};
@@ -237,6 +246,28 @@ export function Devotions({ build, onChange }: { build: Build; onChange: (fn: (b
             {c.name} needs {missing}
           </button>
         ))}
+        {powers.length > 0 && (
+          <div className="powers">
+            <h4>Celestial powers</h4>
+            {powers.map((p) => (
+              <label key={p.record} className={p.power?.boundTo ? '' : 'unboundrow'}>
+                <span>
+                  {p.name} <small>level {p.level}</small>
+                </span>
+                <select aria-label={`Skill ${p.name} is bound to`} value={p.power?.boundTo ?? ''} onChange={(e) => bind(p.record, e.target.value)}>
+                  <option value="">not bound (never fires)</option>
+                  {bindable.map((s) => (
+                    <option key={s.record} value={s.record}>
+                      {s.name}
+                      {s.group === 'Granted by items' ? ' (item)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            <div className="meta">A power only fires through the skill it is bound to. A skill holds one power.</div>
+          </div>
+        )}
         <input className="search" placeholder="Find a constellation, power or bonus…" value={find} onChange={(e) => setFind(e.target.value)} />
         {q && (
           <div className="found">

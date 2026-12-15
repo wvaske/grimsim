@@ -145,6 +145,10 @@ export interface SkillView {
   /** Can be switched on/off in the build's toggles. */
   toggleable: boolean;
   boundProc?: string;
+  /** For a celestial power: the record and name of the skill it is bound to. Unset means it is not bound and never fires. */
+  power?: { boundTo?: string; boundToName?: string };
+  /** A celestial power can be bound to this skill. */
+  bindable: boolean;
   parent?: string;
   lines: string[];
   petLines: string[];
@@ -421,6 +425,8 @@ interface SkillState {
   toggleable: boolean;
   source: Source;
   kind: 'class' | 'devotion' | 'item';
+  /** A celestial power that is not bound to a skill the character has: it never fires. */
+  unbound?: boolean;
   /** Fires by itself on a trigger (devotion powers, item skills with an auto-cast controller), not when the player uses it. */
   proc?: boolean;
 }
@@ -695,6 +701,24 @@ export function simulate(db: GameDB, build: Build): SimResult {
   }
 
   // which skills apply their stats to the character
+  // a celestial power only fires through the skill it is bound to
+  const isPower = (s: SkillState) => s.kind === 'devotion' && !/Passive/.test(s.cls) && !MODIFIER_CLASS.test(s.cls);
+  /** A power can sit on an active skill: not a passive, a modifier, a mastery or another devotion skill. */
+  const bindable = (s: SkillState) => s.kind !== 'devotion' && !MODIFIER_CLASS.test(s.cls) && s.cls !== 'Skill_Mastery' && !/Passive/.test(s.cls);
+  // record paths compare without case
+  const bindings = new Map(Object.entries(build.bindings).map(([k, v]) => [k.toLowerCase(), v.toLowerCase()]));
+  const skillByLower = new Map([...skills.values()].map((s) => [s.path.toLowerCase(), s]));
+  const boundTarget = (s: SkillState): SkillState | undefined => {
+    const t = skillByLower.get(bindings.get(s.path.toLowerCase()) ?? '');
+    return t && bindable(t) ? t : undefined;
+  };
+  for (const s of skills.values()) {
+    if (!isPower(s)) continue;
+    if (!boundTarget(s)) {
+      s.unbound = true;
+      warnings.push(`${s.name} is not bound to a skill, so it never fires and is not counted. Bind it on the Devotions tab.`);
+    }
+  }
   /** Stats of the character's active buffs that also land on allies. */
   const allyBag = new Bag();
   const explicit = (s: SkillState) => build.toggles[s.path];
@@ -708,7 +732,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     const duration = num(s.rec.skillActiveDuration, s.level) || num(s.statRec.skillActiveDuration, s.level);
     const recharge = num(s.rec.skillCooldownTime, s.level) || num(s.statRec.skillCooldownTime, s.level);
     const keptUp = s.toggleable && !s.proc && s.kind !== 'devotion' && /^Skill_Buff/.test(s.cls) && duration > 0 && duration >= recharge;
-    s.applied = !isDebuff(s) && (explicit(s) ?? (def || keptUp));
+    s.applied = !s.unbound && !isDebuff(s) && (explicit(s) ?? (def || keptUp));
   }
   // only one exclusive skill can be active
   const excl = [...skills.values()].filter((s) => s.applied && (num(s.rec.exclusiveSkill) || num(s.linked?.exclusiveSkill)));
@@ -950,7 +974,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
   for (const s of sorted) {
     const src: Source = { ...s.source, detail: `level ${s.level}` };
     const { lines, petLines } = skillLines(db, s.rec, s.level, src);
-    const bound = Object.entries(build.bindings).find(([, to]) => to === s.path)?.[0];
+    const bound = [...bindings].find(([, to]) => to === s.path.toLowerCase())?.[0];
     const view: SkillView = {
       record: s.path,
       name: s.name,
@@ -962,13 +986,15 @@ export function simulate(db: GameDB, build: Build): SimResult {
       levelParts: s.levelParts,
       applied: s.applied,
       toggleable: s.toggleable,
-      boundProc: bound ? skills.get(bound)?.name : undefined,
+      boundProc: bound ? skillByLower.get(bound)?.name : undefined,
+      power: isPower(s) ? (s.unbound ? {} : { boundTo: boundTarget(s)!.path, boundToName: boundTarget(s)!.name }) : undefined,
+      bindable: bindable(s),
       parent: s.parent?.name,
       lines,
       petLines,
     };
     // debuffs: a modifier lands where its base skill lands; pet abilities are listed with the pet
-    if (s.cls !== 'SkillSecondary_PetModifier' && !isSpawn(s.statRec)) {
+    if (s.cls !== 'SkillSecondary_PetModifier' && !isSpawn(s.statRec) && !s.unbound) {
       const hits = (x: SkillState) => isDebuff(x) || targetsEnemy(x.rec) || targetsEnemy(x.linked);
       const onEnemy = hits(s) || (!!s.parent && hits(s.parent));
       const effects = [...new Set([s.rec, s.statRec])].flatMap((r) => debuffEffects(r, s.level, onEnemy));
@@ -976,7 +1002,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     }
     // a buff's flat damage is added to the attacks of whoever has the buff; the buff itself hits nothing
     const isBuff = /^Skill_Buff/.test(s.cls) && !isDebuff(s);
-    const isAttack = !MODIFIER_CLASS.test(s.cls) && !ALWAYS_ON.test(s.cls) && !isSpawn(s.statRec) && !isBuff;
+    const isAttack = !MODIFIER_CLASS.test(s.cls) && !ALWAYS_ON.test(s.cls) && !isSpawn(s.statRec) && !isBuff && !s.unbound;
     if (isAttack) {
       const own = new Bag();
       extractStats(s.statRec, s.level, src, own);
@@ -1023,7 +1049,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
   petOwnerBag.merge(allyBag);
   for (const [k, l] of allyBag.stats) if (!/^offensive\w*Modifier$/.test(k)) for (const c of l) playerDamageBag.add(k, c.value, c.source);
   for (const s of sorted) {
-    if (!isSpawn(s.statRec)) continue;
+    if (!isSpawn(s.statRec) || s.unbound) continue;
     const r = s.statRec;
     const countParts: Contribution[] = [{ value: num(r.petLimit, s.level) || 1, source: { ...s.source, detail: `level ${s.level}` } }];
     for (const c of s.children) {

@@ -44,6 +44,8 @@ export function buildFromSave(save: CharacterSave): Build {
     if (s.level > 0 && k.includes('/devotion/') && s.devotionLevel > 0) build.devotionLevels[k] = s.devotionLevel;
     if (s.level > 0 && s.autocastSkill) build.bindings[s.autocastSkill.toLowerCase()] = k;
   }
+  // a celestial power can also sit on a skill an item grants
+  for (const s of save.itemSkills ?? []) if (s.autocastSkill && s.name) build.bindings[s.autocastSkill.toLowerCase()] = s.name.toLowerCase();
   const inv = save.inventory;
   if (inv) {
     EQUIP_SLOTS.forEach((slot, i) => {
