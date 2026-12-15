@@ -72,7 +72,7 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
   /** Bind a power to a skill ('' unbinds). A skill holds one power, so whatever was on it comes off. */
   const bind = (power: string, skill: string) =>
     onChange((b) => {
-      for (const [k, v] of Object.entries(b.bindings)) if (k.toLowerCase() === power || (skill && v.toLowerCase() === skill)) delete b.bindings[k];
+      for (const [k, v] of Object.entries(b.bindings)) if (k.toLowerCase() === power.toLowerCase() || (skill && v.toLowerCase() === skill.toLowerCase())) delete b.bindings[k];
       if (skill) b.bindings[power] = skill;
     });
   const taken = (s: StarNode) => points(build, s.record) > 0;

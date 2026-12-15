@@ -702,11 +702,19 @@ export function simulate(db: GameDB, build: Build): SimResult {
 
   // which skills apply their stats to the character
   // a celestial power only fires through the skill it is bound to
-  const isPower = (s: SkillState) => s.kind === 'devotion' && s.cls !== 'Skill_Passive';
+  const isPower = (s: SkillState) => s.kind === 'devotion' && !/Passive/.test(s.cls) && !MODIFIER_CLASS.test(s.cls);
+  /** A power can sit on an active skill: not a passive, a modifier, a mastery or another devotion skill. */
+  const bindable = (s: SkillState) => s.kind !== 'devotion' && !MODIFIER_CLASS.test(s.cls) && s.cls !== 'Skill_Mastery' && !/Passive/.test(s.cls);
+  // record paths compare without case
+  const bindings = new Map(Object.entries(build.bindings).map(([k, v]) => [k.toLowerCase(), v.toLowerCase()]));
+  const skillByLower = new Map([...skills.values()].map((s) => [s.path.toLowerCase(), s]));
+  const boundTarget = (s: SkillState): SkillState | undefined => {
+    const t = skillByLower.get(bindings.get(s.path.toLowerCase()) ?? '');
+    return t && bindable(t) ? t : undefined;
+  };
   for (const s of skills.values()) {
     if (!isPower(s)) continue;
-    const target = build.bindings[s.path];
-    if (!target || !skills.has(target.toLowerCase())) {
+    if (!boundTarget(s)) {
       s.unbound = true;
       warnings.push(`${s.name} is not bound to a skill, so it never fires and is not counted. Bind it on the Devotions tab.`);
     }
@@ -966,7 +974,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
   for (const s of sorted) {
     const src: Source = { ...s.source, detail: `level ${s.level}` };
     const { lines, petLines } = skillLines(db, s.rec, s.level, src);
-    const bound = Object.entries(build.bindings).find(([, to]) => to === s.path)?.[0];
+    const bound = [...bindings].find(([, to]) => to === s.path.toLowerCase())?.[0];
     const view: SkillView = {
       record: s.path,
       name: s.name,
@@ -978,9 +986,9 @@ export function simulate(db: GameDB, build: Build): SimResult {
       levelParts: s.levelParts,
       applied: s.applied,
       toggleable: s.toggleable,
-      boundProc: bound ? skills.get(bound)?.name : undefined,
-      power: isPower(s) ? (s.unbound ? {} : { boundTo: build.bindings[s.path].toLowerCase(), boundToName: skills.get(build.bindings[s.path].toLowerCase())?.name }) : undefined,
-      bindable: s.kind !== 'devotion' && !MODIFIER_CLASS.test(s.cls) && s.cls !== 'Skill_Mastery' && !/Passive/.test(s.cls),
+      boundProc: bound ? skillByLower.get(bound)?.name : undefined,
+      power: isPower(s) ? (s.unbound ? {} : { boundTo: boundTarget(s)!.path, boundToName: boundTarget(s)!.name }) : undefined,
+      bindable: bindable(s),
       parent: s.parent?.name,
       lines,
       petLines,

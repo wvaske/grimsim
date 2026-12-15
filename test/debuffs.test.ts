@@ -162,6 +162,15 @@ test('celestial powers count only when bound to a skill', { skip: !existsSync(`$
   const wrong = structuredClone(build);
   wrong.bindings[raise.record] = 'records/skills/playerclass01/nothere.dbr';
   assert.ok(!simulate(db, wrong).pets.some((p) => p.skill === raise.record));
+  // bound to a mastery (not something a power can sit on) is also not bound; upper-case paths still match
+  const onMastery = structuredClone(build);
+  onMastery.bindings[raise.record] = r.skills.find((s) => s.cls === 'Skill_Mastery')!.record;
+  assert.ok(!simulate(db, onMastery).pets.some((p) => p.skill === raise.record));
+  const shouting = structuredClone(build);
+  const target = shouting.bindings[raise.record];
+  delete shouting.bindings[raise.record];
+  shouting.bindings[raise.record.toUpperCase()] = target.toUpperCase();
+  assert.ok(simulate(db, shouting).pets.some((p) => p.skill === raise.record));
   // an unbound attack power leaves the damage list
   const fangs = powers.find((p) => p.name === 'Twin Fangs')!;
   const noFangs = structuredClone(build);
