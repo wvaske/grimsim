@@ -1240,7 +1240,7 @@ function hasCharacterStats(rec: Rec, db: GameDB): boolean {
   return b.stats.size > 0 || !!db.get(str(rec.petBonusName));
 }
 
-function skillDisplayName(db: GameDB, path: string): string {
+export function skillDisplayName(db: GameDB, path: string): string {
   const r = db.get(path);
   if (!r) return path.split('/').pop() ?? path;
   const linked = db.get(str(r.buffSkillName)) ?? db.get(str(r.petSkillName));

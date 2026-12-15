@@ -2,7 +2,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { Candidate, Candidates, Metrics } from '../../src/core/candidates.ts';
 import type { Build, Slot } from '../../src/core/engine/types.ts';
 import { api, type CharEntry } from './api.ts';
-import { ItemBody, n, TYPE_LABEL } from './App.tsx';
+import { n, TYPE_LABEL } from './App.tsx';
+import { ItemCompare } from './ItemCompare.tsx';
 
 /** The game save whose bags and stash go with a build: the save itself, or the one a saved build was made from. */
 export function sourceFor(charId: string | undefined, chars: CharEntry[]): string | undefined {
@@ -54,6 +55,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
   const [slot, setSlot] = useState('');
   const [where, setWhere] = useState('');
   const [hideWorse, setHideWorse] = useState(!only);
+  const [mySkills, setMySkills] = useState(false);
   const [shown, setShown] = useState<string>();
 
   useEffect(() => setSource(fixedSource ?? sourceFor(charId, chars)), [charId, chars.length, fixedSource]);
@@ -81,9 +83,9 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
   const list = useMemo(() => {
     if (!res) return [];
     return res.items
-      .filter((c) => (!only || only(c)) && (!slot || c.item.slot.replace(/\d$/, '') === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse'))
+      .filter((c) => (!only || only(c)) && (!slot || c.item.slot.replace(/\d$/, '') === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse') && (!mySkills || c.skillBonuses.length > 0))
       .sort((a, b) => sortValue(b, res.now, sort) - sortValue(a, res.now, sort));
-  }, [res, sort, slot, where, hideWorse, only]);
+  }, [res, sort, slot, where, hideWorse, mySkills, only]);
 
   const slots = [...new Set((res?.items ?? []).map((c) => c.item.slot.replace(/\d$/, '')))].sort();
   const key = (c: Candidate) => c.id;
@@ -152,6 +154,10 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               <input type="checkbox" checked={hideWorse} onChange={(e) => setHideWorse(e.target.checked)} />
               <span>Hide items that only make things worse</span>
             </label>
+            <label className="picker" title="Items with a bonus to a single skill this build has points in. Bonuses to a whole mastery or to all skills do not count.">
+              <input type="checkbox" checked={mySkills} onChange={(e) => setMySkills(e.target.checked)} />
+              <span>Only bonuses to skills I have points in</span>
+            </label>
             <label className="picker" title="Otherwise each item is tried as it lies, with whatever component and augment it has">
               <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
               <span>Move my component and augment onto it</span>
@@ -197,6 +203,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                               {c.places.join(', ')}
                               {c.replaces.length > 0 && ` · replaces ${c.replaces.join(' and ')}`}
                             </div>
+                            {c.skillBonuses.length > 0 && <div className="skillbonus">{c.skillBonuses.join(' · ')}</div>}
                           </td>
                           <td>{c.item.slot.replace(/\d$/, '')}</td>
                           <Change after={c.after.own} before={res.now.own} percent />
@@ -224,7 +231,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                         {shown === k && (
                           <tr className="canddetail">
                             <td colSpan={10}>
-                              <ItemBody it={c.item} />
+                              <ItemCompare next={c.item} current={c.replaced} />
                             </td>
                           </tr>
                         )}

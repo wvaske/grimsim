@@ -54,6 +54,13 @@ test('items in bags and stash are tried on the build', { skip: !existsSync(`${GA
     const again = await candidates(db, holding, found);
     assert.ok(!again.items.some((c) => /^WeaponArmor_/.test(c.item.itemClass)));
   }
+  // what is replaced is given as worn now; skill bonuses are only those to skills with points
+  for (const c of r.items) assert.deepEqual(c.replaced.map((i) => i.name), c.replaces);
+  const bonus = r.items.filter((c) => c.skillBonuses.length > 0);
+  for (const c of bonus) for (const l of c.skillBonuses) assert.ok(c.item.parts.some((p) => p.lines.some((x) => x.endsWith(l.replace(/^\+\d+ to /, '')))), `${c.item.name}: ${l}`);
+  const none = structuredClone(build);
+  none.skills = {};
+  assert.ok((await candidates(db, none, found)).items.every((c) => c.skillBonuses.length === 0));
   // the same item lying in two places is listed once; moving attachments keeps the old component
   assert.equal(new Set(r.items.map((c) => JSON.stringify(c.equip))).size, r.items.length);
   const kept = await candidates(db, build, found, { keepAttachments: true });

@@ -1,39 +1,12 @@
 import type { GameDB } from './gamedb.ts';
 import type { CharacterSave, SaveItem, StashSave } from './save/types.ts';
 import { itemRefFromSave } from './engine/build.ts';
-import { simulate, type ItemView, type SimResult } from './engine/sim.ts';
+import { extractSkillBonuses, type SkillBonuses } from './engine/collect.ts';
+import { simulate, skillDisplayName, type ItemView } from './engine/sim.ts';
+import { judge, metricsOf, type Metrics, type Verdict } from './metrics.ts';
 import type { Build, ItemRef, Slot } from './engine/types.ts';
 
-/** The numbers an item swap is judged by. */
-export interface Metrics {
-  /** Damage per second of the character's best attack with a known rate (procs left out). */
-  own: number;
-  /** All summoned pets together, per second. */
-  pets: number;
-  health: number;
-  oa: number;
-  da: number;
-  armor: number;
-  /** Effective resistance by type, after the cap and the difficulty penalty. */
-  resist: Record<string, number>;
-}
-
-export const RESIST_ORDER = ['Fire', 'Cold', 'Lightning', 'Poison', 'Pierce', 'Bleeding', 'Life', 'Aether', 'Chaos', 'Physical'] as const;
-
-export function metricsOf(sim: SimResult): Metrics {
-  const sheet = new Map(sim.sheet.flatMap((s) => s.stats).map((s) => [s.key, s.value]));
-  const resist: Record<string, number> = {};
-  for (const r of sim.resistances) if ((RESIST_ORDER as readonly string[]).includes(r.type)) resist[r.type] = r.effective;
-  return {
-    own: Math.max(0, ...sim.attacks.filter((a) => !a.ceiling && a.dps !== undefined).map((a) => a.dps!)),
-    pets: sim.petSummary.total,
-    health: sheet.get('health') ?? 0,
-    oa: sheet.get('oa') ?? 0,
-    da: sheet.get('da') ?? 0,
-    armor: sheet.get('armor') ?? 0,
-    resist,
-  };
-}
+export { metricsOf, judge, RESIST_ORDER, type Metrics } from './metrics.ts';
 
 /** An item lying in a bag or a stash. */
 export interface FoundItem {
@@ -97,13 +70,17 @@ export interface Candidate {
   equip: Partial<Record<Slot, ItemRef | null>>;
   /** Names of what it would replace. */
   replaces: string[];
+  /** What it would replace, as worn now. */
+  replaced: ItemView[];
+  /** Its bonuses to skills the build has points in, e.g. "+2 to Raise Skeletons". Bonuses to a whole mastery or to all skills are not listed. */
+  skillBonuses: string[];
   /** Level needed is above the character's. */
   tooHigh: boolean;
   /** The build's numbers with it worn. */
   after: Metrics;
   /** Overall change: % of all damage (own and pets together), % of health, and a quarter point per point of resistance. */
   score: number;
-  verdict: 'better' | 'worse' | 'mixed' | 'same';
+  verdict: Verdict;
 }
 
 export interface Candidates {
@@ -114,17 +91,21 @@ export interface Candidates {
   wearable: number;
 }
 
-const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
 const placeName = (f: FoundItem) => (f.where === 'bag' ? `Bag ${f.tab}` : f.where === 'stash' ? `Your stash, tab ${f.tab}` : `Shared stash, tab ${f.tab}`);
 
-/** How wearing something changes the numbers: up in any, down in any. */
-export function judge(now: Metrics, after: Metrics): { score: number; verdict: Candidate['verdict'] } {
-  const changes = [pct(after.own, now.own), pct(after.pets, now.pets), pct(after.health, now.health), pct(after.oa, now.oa), pct(after.da, now.da), pct(after.armor, now.armor)];
-  for (const t of RESIST_ORDER) changes.push((after.resist[t] ?? 0) - (now.resist[t] ?? 0));
-  const up = changes.some((c) => c > 0.05);
-  const down = changes.some((c) => c < -0.05);
-  const resistChange = RESIST_ORDER.reduce((a, t) => a + (after.resist[t] ?? 0) - (now.resist[t] ?? 0), 0);
-  return { score: pct(after.own + after.pets, now.own + now.pets) + changes[2] + resistChange / 4, verdict: up && down ? 'mixed' : up ? 'better' : down ? 'worse' : 'same' };
+const PARTS = ['base', 'prefix', 'suffix', 'modifier', 'component', 'relicBonus', 'augment'] as const;
+
+/** The bonuses an item as worn gives to single skills that the build has points in. */
+export function skillBonusesFor(db: GameDB, build: Build, ref: ItemRef): string[] {
+  const invested = new Set(Object.entries(build.skills).filter(([, points]) => points > 0).map(([path]) => path.toLowerCase()));
+  const sb: SkillBonuses = { skills: [], masteries: [], all: [] };
+  for (const k of PARTS) {
+    const rec = db.get(ref[k] ?? '');
+    if (rec) extractSkillBonuses(rec, { kind: 'item', name: '' }, sb);
+  }
+  const levels = new Map<string, number>();
+  for (const s of sb.skills) if (invested.has(s.skill)) levels.set(s.skill, (levels.get(s.skill) ?? 0) + s.levels);
+  return [...levels].map(([skill, n]) => `+${n} to ${skillDisplayName(db, skill)}`);
 }
 
 /**
@@ -141,7 +122,7 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
     if (!e.places.includes(placeName(f))) e.places.push(placeName(f));
     byRef.set(refKey(f.ref), e);
   }
-  const nameOf = new Map(base.items.map((i) => [i.slot, i.name]));
+  const wornIn = new Map(base.items.map((i) => [i.slot, i]));
   const items: Candidate[] = [];
   let wearable = 0;
   let sims = 0;
@@ -157,7 +138,7 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
       const worn: ItemRef = opts.keepAttachments && old ? { ...ref, component: old.component, relicBonus: old.relicBonus, augment: old.augment } : ref;
       const next: Build = { ...build, equipment: { ...build.equipment } };
       const equip: Candidate['equip'] = {};
-      const replaces: string[] = [];
+      const replaced: ItemView[] = [];
       for (const s of Object.keys(way) as Slot[]) {
         if (way[s] === 'item') {
           next.equipment[s] = worn;
@@ -166,7 +147,7 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
           delete next.equipment[s];
           equip[s] = null;
         } else continue;
-        if (nameOf.get(s)) replaces.push(nameOf.get(s)!);
+        if (wornIn.get(s)) replaced.push(wornIn.get(s)!);
       }
       const sim = simulate(db, next);
       // let the server answer other requests during a long list
@@ -174,7 +155,7 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
       const item = sim.items.find((i) => i.slot === slot);
       if (!item) continue;
       const after = metricsOf(sim);
-      const c: Candidate = { id: refKey(ref), places, item, equip, replaces, tooHigh: item.level > build.level, after, ...judge(now, after) };
+      const c: Candidate = { id: refKey(ref), places, item, equip, replaces: replaced.map((i) => i.name), replaced, skillBonuses: skillBonusesFor(db, build, worn), tooHigh: item.level > build.level, after, ...judge(now, after) };
       if (!best || c.score > best.score) best = c;
     }
     if (best) items.push(best);
