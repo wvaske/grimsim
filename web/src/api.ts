@@ -69,6 +69,7 @@ export const api = {
   simulate: (build: Build) => post('/api/simulate', build) as Promise<SimResult>,
   masteries: () => call<MasteryLayout[]>('/api/layout/masteries'),
   devotions: () => call<DevotionLayout>('/api/layout/devotions'),
+  itemSkills: () => call<{ name: string; count: number; wide: boolean }[]>('/api/items/skills'),
   itemStats: () => call<StatOption[]>('/api/items/stats'),
   searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[] }>,
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,

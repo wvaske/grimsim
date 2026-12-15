@@ -16,9 +16,11 @@ project: you point it at a Grim Dawn install (or a copy of its `database/` and
   skills and celestial powers), with each damage conversion listed as
   "x Physical -> y Vitality, converted by <item>"
 - Saves from another machine over SSH (copied read-only into `.cache/remote-save`)
+- Item database: search every item, affix, component and augment by text, slot, rarity,
+  level, any stat (yours or your pets') and by the skills, masteries or "all skills" it
+  gives levels to (all of the chosen ones, or any one), most levels first
 
-Not built yet: hypothetical builds and side-by-side comparison, item database search,
-item roll quality, stash management and save editing.
+Not built yet: item roll quality, stash management and save editing.
 
 ## Run
 

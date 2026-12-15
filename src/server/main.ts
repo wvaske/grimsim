@@ -8,7 +8,7 @@ import { candidates, foundItems } from '../core/candidates.ts';
 import { buildFromSave } from '../core/engine/build.ts';
 import { simulate } from '../core/engine/sim.ts';
 import type { Build } from '../core/engine/types.ts';
-import { buildItemIndex, queryProblem, searchItems, type ItemEntry, type ItemQuery } from '../core/items.ts';
+import { buildItemIndex, queryProblem, searchItems, skillOptions, type ItemEntry, type ItemQuery } from '../core/items.ts';
 import { keyLabel } from '../core/engine/labels.ts';
 import { Assets } from '../core/assets.ts';
 import { devotionLayout, masteryLayouts, type DevotionLayout, type MasteryLayout } from '../core/layout.ts';
@@ -321,6 +321,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     if (problem) throw new HttpError(400, problem);
     return searchItems(items(), q as ItemQuery);
   }
+  if (p === '/api/items/skills') return skillOptions(items());
   if (p === '/api/items/stats') {
     // every stat that appears on some item, for the filter picker
     const count = new Map<string, number>();

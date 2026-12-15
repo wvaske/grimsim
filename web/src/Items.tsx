@@ -42,14 +42,20 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
   const [minLevel, setMinLevel] = useState('');
   const [maxLevel, setMaxLevel] = useState('');
   const [filters, setFilters] = useState<StatFilter[]>([]);
+  const [skillOpts, setSkillOpts] = useState<{ name: string; count: number; wide: boolean }[]>([]);
+  const [skills, setSkills] = useState<{ name: string; min: string }[]>([]);
+  const [anySkill, setAnySkill] = useState(false);
   const [result, setResult] = useState<{ total: number; items: ItemEntry[] }>();
   const [error, setError] = useState('');
 
   useEffect(() => {
     api.itemStats().then(setOptions).catch((e) => setError((e as Error).message));
+    api.itemSkills().then(setSkillOpts).catch((e) => setError((e as Error).message));
   }, []);
   const optionId = (o: StatOption) => (o.pet ? 'pet:' : '') + o.key;
   const byId = useMemo(() => new Map(options.map((o) => [optionId(o), o])), [options]);
+  // typed names are matched to the list whatever their case
+  const skillByName = useMemo(() => new Map(skillOpts.map((o) => [o.name.toLowerCase(), o.name])), [skillOpts]);
 
   const query = useMemo<ItemQuery>(
     () => ({
@@ -59,9 +65,11 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
       minLevel: minLevel ? Number(minLevel) : undefined,
       maxLevel: maxLevel ? Number(maxLevel) : undefined,
       stats: filters.filter((f) => byId.has(f.id)).map((f) => ({ key: byId.get(f.id)!.key, pet: byId.get(f.id)!.pet, min: f.min && Number.isFinite(Number(f.min)) ? Number(f.min) : undefined })),
+      skills: skills.filter((f) => skillByName.has(f.name.trim().toLowerCase())).map((f) => ({ name: skillByName.get(f.name.trim().toLowerCase())!, min: f.min ? Number(f.min) : undefined })),
+      anySkill,
       limit: 150,
     }),
-    [text, types, fixedTypes, rarities, minLevel, maxLevel, filters, byId],
+    [text, types, fixedTypes, rarities, minLevel, maxLevel, filters, byId, skills, anySkill, skillByName],
   );
   useEffect(() => {
     let stale = false;
@@ -78,6 +86,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
   }, [query]);
 
   const shown = query.stats ?? [];
+  const wanted = (query.skills ?? []).map((f) => f.name);
   return (
     <div className="itemdb">
       <aside className="panel">
@@ -126,6 +135,35 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
         <button className="ghost" onClick={() => setFilters([...filters, { id: '', min: '' }])}>
           + stat
         </button>
+        <h4>Must give levels to skill</h4>
+        <datalist id="skill-options">
+          {skillOpts.map((o) => (
+            <option key={o.name} value={o.name}>
+              {o.count} items
+            </option>
+          ))}
+        </datalist>
+        {skills.map((f, i) => {
+          const known = skillByName.has(f.name.trim().toLowerCase());
+          return (
+            <div className="statfilter" key={i}>
+              <input list="skill-options" className={f.name && !known ? 'unknown' : ''} placeholder="type a skill or mastery…" aria-label="Skill" title={f.name && !known ? 'No item gives levels to a skill of this name; pick one from the list' : undefined} value={f.name} onChange={(e) => setSkills(skills.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+              <input inputMode="numeric" placeholder="min" aria-label="Fewest levels" value={f.min} onChange={(e) => setSkills(skills.map((x, j) => (j === i ? { ...x, min: e.target.value.replace(/\D/g, '') } : x)))} />
+              <button className="ghost" aria-label="Remove skill filter" onClick={() => setSkills(skills.filter((_, j) => j !== i))}>
+                ×
+              </button>
+            </div>
+          );
+        })}
+        <button className="ghost" onClick={() => setSkills([...skills, { name: '', min: '' }])}>
+          + skill
+        </button>
+        {skills.length > 1 && (
+          <label className="picker anyskill">
+            <input type="checkbox" checked={anySkill} onChange={(e) => setAnySkill(e.target.checked)} />
+            <span>Any one of these is enough</span>
+          </label>
+        )}
       </aside>
       <div>
         {error && <div className="banner bad">{error}</div>}
@@ -158,7 +196,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
                 </div>
               ))}
               {e.skills.map((l, i) => (
-                <div key={'s' + i} className="line skillbonus">
+                <div key={'s' + i} className={'line skillbonus' + (wanted.some((w) => l.toLowerCase().endsWith(' to ' + w.toLowerCase())) ? ' wanted' : '')}>
                   {l}
                 </div>
               ))}
