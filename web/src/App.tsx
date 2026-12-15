@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
 import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
@@ -54,6 +54,9 @@ export function App() {
   /** The name being typed for "Save as", or undefined when the box is closed. */
   const [saveAs, setSaveAs] = useState<string>();
   const [note, setNote] = useState('');
+  /** The character the data on screen belongs to; differs from `id` while another one is loading. */
+  const [loadedId, setLoadedId] = useState<string>();
+  const dataRef = useRef<CharacterResponse | undefined>(undefined);
 
   const refresh = async () => {
     try {
@@ -79,6 +82,7 @@ export function App() {
       .then((d) => {
         if (stale) return;
         setSaveAs(undefined);
+        setLoadedId(id);
         setData(d);
         setSaved(d.sim);
         setEdited(false);
@@ -103,20 +107,25 @@ export function App() {
       .catch((e) => setError((e as Error).message));
   };
 
-  const isSaved = !!id?.startsWith('saved:');
+  dataRef.current = data;
+  /** False while a newly picked character is still loading: the build on screen is not that character's. */
+  const loaded = loadedId === id;
+  const isSaved = loaded && !!id?.startsWith('saved:');
   /** Keep the current build on the server: a new saved build, or over the one with `overwrite`. */
   const saveBuild = async (name: string, overwrite?: string) => {
-    if (!data) return;
+    if (!data || !loaded) return;
     try {
       const current = chars.find((c) => c.id === id);
       const r = await api.saveBuild(name.trim(), data.build, isSaved ? current?.from : current?.name, overwrite);
       setSaveAs(undefined);
       setChars(await api.characters());
       if (r.id === id) {
-        // saved over itself: what is on screen is now the saved state
-        setData({ ...data, build: { ...data.build, name: r.name }, sim: { ...data.sim, name: r.name } });
-        setSaved(data.sim);
-        setEdited(false);
+        // saved over itself: what is on screen is now the saved state, unless it was changed again meanwhile
+        if (dataRef.current === data) {
+          setData({ ...data, build: { ...data.build, name: r.name }, sim: { ...data.sim, name: r.name } });
+          setSaved(data.sim);
+          setEdited(false);
+        }
       } else setId(r.id);
       setNote(`Saved "${r.name}"`);
     } catch (e) {
@@ -210,7 +219,7 @@ export function App() {
               </button>
             )}
             {saveAs === undefined ? (
-              <button className="ghost" onClick={() => setSaveAs(isSaved ? `${sim.name} copy` : edited ? `${sim.name} (edited)` : sim.name)}>
+              <button className="ghost" disabled={!loaded} onClick={() => setSaveAs((isSaved ? `${sim.name} copy` : edited ? `${sim.name} (edited)` : sim.name).slice(0, 80))}>
                 Save as…
               </button>
             ) : (

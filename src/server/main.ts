@@ -120,11 +120,12 @@ function needDb(): GameDB {
 async function body(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
+  // read an oversized body to its end without keeping it: leaving the loop early would close the connection before the answer
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > MAX_BODY) throw new HttpError(413, 'request too large');
-    chunks.push(c as Buffer);
+    if (size <= MAX_BODY) chunks.push(c as Buffer);
   }
+  if (size > MAX_BODY) throw new HttpError(413, 'request too large');
   const s = Buffer.concat(chunks).toString('utf8');
   try {
     return s ? JSON.parse(s) : {};
@@ -168,7 +169,9 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     return [...saved, ...listCharacters().map(({ file: _f, ...c }) => c)];
   }
   if (p === '/api/builds' && req.method === 'POST') {
-    const sent = (await body(req)) as { name?: unknown; build?: unknown; from?: unknown; id?: unknown };
+    const raw = await body(req);
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new HttpError(400, 'expected { name, build }');
+    const sent = raw as { name?: unknown; build?: unknown; from?: unknown; id?: unknown };
     const name = typeof sent.name === 'string' ? sent.name.trim() : '';
     if (!name || name.length > 80) throw new HttpError(400, 'name must be 1 to 80 characters');
     const problem = buildProblem(sent.build);

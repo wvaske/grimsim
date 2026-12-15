@@ -35,7 +35,9 @@ export function buildProblem(b: unknown): string | undefined {
   for (const [slot, item] of Object.entries(b.equipment)) {
     if (!(SLOTS as readonly string[]).includes(slot)) return `unknown equipment slot ${slot}`;
     if (!isRecord(item) || typeof item.base !== 'string') return `equipment.${slot} must be an item with a base record`;
-    for (const [k, v] of Object.entries(item)) if (k !== 'seed' && typeof v !== 'string') return `equipment.${slot}.${k} must be a string`;
+    for (const [k, v] of Object.entries(item)) {
+      if (k === 'seed' ? v !== undefined && !isNum(v) : typeof v !== 'string') return `equipment.${slot}.${k} must be a ${k === 'seed' ? 'number' : 'string'}`;
+    }
   }
   return undefined;
 }
