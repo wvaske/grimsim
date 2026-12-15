@@ -2,7 +2,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { Candidate, Candidates, Metrics } from '../../src/core/candidates.ts';
 import type { Build, Slot } from '../../src/core/engine/types.ts';
 import { api, type CharEntry } from './api.ts';
-import { ItemBody, n, TYPE_LABEL } from './App.tsx';
+import { n, TYPE_LABEL } from './App.tsx';
+import { ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 
 /** The game save whose bags and stash go with a build: the save itself, or the one a saved build was made from. */
 export function sourceFor(charId: string | undefined, chars: CharEntry[]): string | undefined {
@@ -22,12 +23,13 @@ const SORTS = {
   pets: 'Pet damage',
   health: 'Health',
   resist: 'Resistances',
+  skills: 'Skill points',
 } as const;
 type SortKey = keyof typeof SORTS;
 const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
 const resistSum = (m: Metrics) => RESISTS.reduce((a, t) => a + (m.resist[t] ?? 0), 0);
 const sortValue = (c: Candidate, now: Metrics, k: SortKey) =>
-  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : resistSum(c.after) - resistSum(now);
+  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : k === 'skills' ? c.skillPoints.gained - c.skillPoints.lost : resistSum(c.after) - resistSum(now);
 
 function Change({ after, before, percent }: { after: number; before: number; percent?: boolean }) {
   const d = after - before;
@@ -54,6 +56,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
   const [slot, setSlot] = useState('');
   const [where, setWhere] = useState('');
   const [hideWorse, setHideWorse] = useState(!only);
+  const [mySkills, setMySkills] = useState(false);
   const [shown, setShown] = useState<string>();
 
   useEffect(() => setSource(fixedSource ?? sourceFor(charId, chars)), [charId, chars.length, fixedSource]);
@@ -81,9 +84,9 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
   const list = useMemo(() => {
     if (!res) return [];
     return res.items
-      .filter((c) => (!only || only(c)) && (!slot || c.item.slot.replace(/\d$/, '') === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse'))
+      .filter((c) => (!only || only(c)) && (!slot || c.item.slot.replace(/\d$/, '') === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse') && (!mySkills || c.skillBonuses.length > 0))
       .sort((a, b) => sortValue(b, res.now, sort) - sortValue(a, res.now, sort));
-  }, [res, sort, slot, where, hideWorse, only]);
+  }, [res, sort, slot, where, hideWorse, mySkills, only]);
 
   const slots = [...new Set((res?.items ?? []).map((c) => c.item.slot.replace(/\d$/, '')))].sort();
   const key = (c: Candidate) => c.id;
@@ -152,6 +155,10 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               <input type="checkbox" checked={hideWorse} onChange={(e) => setHideWorse(e.target.checked)} />
               <span>Hide items that only make things worse</span>
             </label>
+            <label className="picker" title="Items with a bonus to a single skill this build has points in. Bonuses to a whole mastery or to all skills do not count.">
+              <input type="checkbox" checked={mySkills} onChange={(e) => setMySkills(e.target.checked)} />
+              <span>Only bonuses to skills I have points in</span>
+            </label>
             <label className="picker" title="Otherwise each item is tried as it lies, with whatever component and augment it has">
               <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
               <span>Move my component and augment onto it</span>
@@ -197,6 +204,12 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                               {c.places.join(', ')}
                               {c.replaces.length > 0 && ` · replaces ${c.replaces.join(' and ')}`}
                             </div>
+                            {c.skillBonuses.length > 0 && <div className="skillbonus">{c.skillBonuses.join(' · ')}</div>}
+                            {c.skillPoints.changes.length > 0 && (
+                              <div className="points" title={c.skillPoints.changes.map((x) => `${x.name} ${x.from} → ${x.to}`).join('\n')}>
+                                Skill points: <span className="up">+{c.skillPoints.gained}</span> <span className="down">−{c.skillPoints.lost}</span>
+                              </div>
+                            )}
                           </td>
                           <td>{c.item.slot.replace(/\d$/, '')}</td>
                           <Change after={c.after.own} before={res.now.own} percent />
@@ -224,7 +237,8 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                         {shown === k && (
                           <tr className="canddetail">
                             <td colSpan={10}>
-                              <ItemBody it={c.item} />
+                              <SkillPointsLine points={c.skillPoints} />
+                              <ItemCompare next={c.item} current={c.replaced} />
                             </td>
                           </tr>
                         )}

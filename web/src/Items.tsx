@@ -29,9 +29,12 @@ export interface ItemsProps {
   /** Show a button on each result that hands the item back. */
   onPick?: (e: ItemEntry) => void;
   pickLabel?: string;
+  /** Show a second button on each result, for a closer look before picking. */
+  onInspect?: (e: ItemEntry) => void;
+  inspectLabel?: string;
 }
 
-export function Items({ fixedTypes, onPick, pickLabel }: ItemsProps = {}) {
+export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }: ItemsProps = {}) {
   const [options, setOptions] = useState<StatOption[]>([]);
   const [text, setText] = useState('');
   const [types, setTypes] = useState<string[]>([]);
@@ -167,10 +170,19 @@ export function Items({ fixedTypes, onPick, pickLabel }: ItemsProps = {}) {
                 </div>
               ))}
               <div className="rec">{e.record}</div>
-              {onPick && (
-                <button className="pick" onClick={() => onPick(e)}>
-                  {pickLabel ?? 'Use this'}
-                </button>
+              {(onPick || onInspect) && (
+                <div className="actions">
+                  {onInspect && (
+                    <button className="pick" onClick={() => onInspect(e)}>
+                      {inspectLabel ?? 'Look'}
+                    </button>
+                  )}
+                  {onPick && (
+                    <button className="pick" onClick={() => onPick(e)}>
+                      {pickLabel ?? 'Use this'}
+                    </button>
+                  )}
+                </div>
               )}
             </section>
           ))}

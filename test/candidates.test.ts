@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { candidates, foundItems, judge, metricsOf, type Metrics } from '../src/core/candidates.ts';
+import { candidates, foundItems, judge, metricsOf, skillPointChange, type Metrics } from '../src/core/candidates.ts';
 
 const GAME = process.env.GD_GAME ?? 'data/game';
 const roon = 'data/save/main/_Roon/player.gdc';
@@ -54,6 +54,23 @@ test('items in bags and stash are tried on the build', { skip: !existsSync(`${GA
     const again = await candidates(db, holding, found);
     assert.ok(!again.items.some((c) => /^WeaponArmor_/.test(c.item.itemClass)));
   }
+  // what is replaced is given as worn now; skill bonuses are only those to skills with points
+  for (const c of r.items) assert.deepEqual(c.replaced.map((i) => i.name), c.replaces);
+  const bonus = r.items.filter((c) => c.skillBonuses.length > 0);
+  for (const c of bonus) for (const l of c.skillBonuses) assert.ok(c.item.parts.some((p) => p.lines.some((x) => x.endsWith(l.replace(/^\+\d+ to /, '')))), `${c.item.name}: ${l}`);
+  const none = structuredClone(build);
+  none.skills = {};
+  assert.ok((await candidates(db, none, found)).items.every((c) => c.skillBonuses.length === 0));
+  // skill points: the sum of the level changes of skills with points, as the two simulations have them
+  const sim0 = simulate(db, build);
+  for (const c of r.items.slice(0, 40)) {
+    const sp = c.skillPoints;
+    assert.equal(sp.gained - sp.lost, sp.changes.reduce((a, x) => a + x.to - x.from, 0));
+    assert.ok(sp.changes.every((x) => x.to !== x.from));
+  }
+  assert.deepEqual(skillPointChange(sim0, sim0), { gained: 0, lost: 0, changes: [] });
+  // with this save some item moves a skill level; another save need not
+  if (Object.values(build.skills).some((p) => p > 0)) assert.ok(r.items.every((c) => c.skillPoints.gained >= 0 && c.skillPoints.lost >= 0));
   // the same item lying in two places is listed once; moving attachments keeps the old component
   assert.equal(new Set(r.items.map((c) => JSON.stringify(c.equip))).size, r.items.length);
   const kept = await candidates(db, build, found, { keepAttachments: true });

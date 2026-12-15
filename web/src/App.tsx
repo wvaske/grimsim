@@ -8,6 +8,9 @@ import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
 import { AutoSaver } from './autosave.ts';
 import { FoundItems } from './FoundItems.tsx';
+import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
+import { applyPick, type PartKey } from './itemdiff.ts';
+import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { Live } from './Live.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
@@ -464,7 +467,6 @@ const SLOT_TYPES: Record<Slot, string[]> = {
   mainhand: ['weapon'],
   offhand: ['weapon', 'offhand', 'shield'],
 };
-type PartKey = 'base' | 'prefix' | 'suffix' | 'component' | 'augment';
 const PART_KEYS: PartKey[] = ['base', 'prefix', 'suffix', 'component', 'augment'];
 const ROLE_KEY: Record<string, keyof ItemRef> = {
   prefix: 'prefix',
@@ -480,17 +482,37 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
   const [picking, setPicking] = useState<{ slot: Slot; part: PartKey }>();
   const bySlot = new Map(sim.items.map((it) => [it.slot, it]));
 
+  // an item from the list tried on the build, to look at beside the worn one before taking it
+  const [trial, setTrial] = useState<{ entry: ItemEntry; sim?: SimResult; error?: string }>();
+  const trialSeq = useRef(0);
+  const closeTrial = () => {
+    trialSeq.current++;
+    setTrial(undefined);
+  };
+  useEffect(closeTrial, [picking?.slot, picking?.part, build]);
+  useEffect(() => {
+    if (!trial) return;
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && closeTrial();
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [!!trial]);
+
   const pick = (e: ItemEntry) => {
     if (!picking) return;
     const { slot, part } = picking;
-    onChange((b) => {
-      const cur = b.equipment[slot];
-      if (part === 'base') {
-        // a different item keeps what was attached to the slot, but not the old item's own affixes
-        b.equipment[slot] = { base: e.record, component: cur?.component, relicBonus: cur?.relicBonus, augment: cur?.augment };
-      } else if (cur) cur[part] = e.record;
-    });
+    onChange((b) => applyPick(b, slot, part, e.record));
     setPicking(undefined);
+  };
+  const tryOn = (e: ItemEntry) => {
+    if (!picking) return;
+    const mine = ++trialSeq.current;
+    const next = structuredClone(build);
+    applyPick(next, picking.slot, picking.part, e.record);
+    setTrial({ entry: e });
+    api
+      .simulate(next)
+      .then((sim) => trialSeq.current === mine && setTrial({ entry: e, sim }))
+      .catch((err) => trialSeq.current === mine && setTrial({ entry: e, error: (err as Error)?.message || String(err) || 'The simulation failed.' }));
   };
 
   if (picking) {
@@ -505,7 +527,33 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
           </button>
         </div>
         {picking.part !== 'base' && <div className="note">Affixes, components and augments are not filtered by which slots they can go on.</div>}
-        <Items fixedTypes={picking.part === 'base' ? SLOT_TYPES[picking.slot] : [picking.part]} onPick={pick} pickLabel="Equip" />
+        <Items fixedTypes={picking.part === 'base' ? SLOT_TYPES[picking.slot] : [picking.part]} onPick={pick} pickLabel="Equip" onInspect={tryOn} inspectLabel="Compare" />
+        {trial && (
+          <div className="overlay" onClick={closeTrial}>
+            <section className="panel trial" role="dialog" aria-label={`${trial.entry.name} beside what is worn`} onClick={(e) => e.stopPropagation()}>
+              <div className="title">
+                <h3>
+                  {trial.entry.name} in {picking.slot}
+                </h3>
+                <span>
+                  <button onClick={() => pick(trial.entry)}>Equip</button>{' '}
+                  <button className="ghost" onClick={closeTrial}>
+                    Close
+                  </button>
+                </span>
+              </div>
+              {trial.error && <div className="banner bad">{trial.error}</div>}
+              {!trial.sim && !trial.error && <div className="meta">Trying it on…</div>}
+              {trial.sim && (
+                <>
+                  <Deltas now={metricsOf(sim)} after={metricsOf(trial.sim)} />
+                  <SkillPointsLine points={skillPointChange(sim, trial.sim)} />
+                  <ItemCompare next={trial.sim.items.find((i) => i.slot === picking.slot)} current={sim.items.filter((i) => i.slot === picking.slot)} />
+                </>
+              )}
+            </section>
+          </div>
+        )}
       </>
     );
   }
