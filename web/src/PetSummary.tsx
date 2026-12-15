@@ -4,17 +4,20 @@ import type { Slot } from '../../src/core/engine/types.ts';
 import { ItemBody, n, TYPE_LABEL, typeClass } from './App.tsx';
 import { tex } from './api.ts';
 
-type SortKey = 'name' | 'count' | 'base' | 'bonusPct' | 'total' | 'all';
+type SortKey = 'name' | 'count' | 'attackSpeed' | 'attacksPerSecond' | 'allAttacks' | 'base' | 'bonusPct' | 'total' | 'all';
 const COLUMNS: { key: SortKey; label: string; title: string }[] = [
   { key: 'name', label: 'Pet', title: 'The skill that summons it' },
   { key: 'count', label: 'Summoned', title: 'How many are out at once' },
+  { key: 'attackSpeed', label: 'Attack speed', title: 'Attack speed of one pet; higher is faster, 100% is its base rate' },
+  { key: 'attacksPerSecond', label: 'Attacks / s', title: 'Attacks one pet makes per second: basic swings plus each ability on its recharge' },
+  { key: 'allAttacks', label: 'All attacks / s', title: 'Attacks per second of every pet from this skill together. More attacks means more chances for a bound celestial power to fire' },
   { key: 'base', label: 'Base damage', title: 'Damage per second of one pet after conversion, before % bonuses' },
   { key: 'bonusPct', label: 'Bonus', title: 'Total damage over base damage' },
   { key: 'total', label: 'Total damage', title: 'Damage per second of one pet after % bonuses' },
   { key: 'all', label: 'All summoned', title: 'Total damage per second times the number summoned' },
 ];
 const signed = (v: number) => `${v < 0 && n(Math.abs(v)) !== '0' ? '−' : '+'}${n(Math.abs(v))}%`;
-const sortValue = (r: PetSummaryRow, k: SortKey): number | string => (k === 'all' ? r.total * r.count : r[k]);
+const sortValue = (r: PetSummaryRow, k: SortKey): number | string => (k === 'all' ? r.total * r.count : k === 'allAttacks' ? r.attacksPerSecond * r.count : r[k]);
 
 function TypeBreakdown({ types, total }: { types: PetDamageType[]; total: number }) {
   return (
@@ -101,6 +104,11 @@ export function PetDamageTable({ summary }: { summary: PetSummary }) {
                     </button>
                   </td>
                   <td>{r.count}</td>
+                  <td>{n(r.attackSpeed)}%</td>
+                  <td>{n(r.attacksPerSecond, 2)}</td>
+                  <td title={`${n(r.attacksPerSecond * r.count * 60)} attacks per minute`}>
+                    <b>{n(r.attacksPerSecond * r.count, 2)}</b>
+                  </td>
                   <td>{n(r.base)}</td>
                   <td>{signed(r.bonusPct)}</td>
                   <td>{n(r.total)}</td>
@@ -123,6 +131,11 @@ export function PetDamageTable({ summary }: { summary: PetSummary }) {
           <tr>
             <td>All pets</td>
             <td>{summary.rows.reduce((a, r) => a + r.count, 0)}</td>
+            <td />
+            <td />
+            <td title={`${n(summary.attacksPerSecond * 60)} attacks per minute`}>
+              <b>{n(summary.attacksPerSecond, 2)}</b>
+            </td>
             <td />
             <td title={`${n(summary.base)} base damage per second for all summoned`}>{signed(summary.bonusPct)}</td>
             <td />

@@ -108,6 +108,8 @@ test('pet summary adds up', { skip: !existsSync(`${GAME}/database/database.arz`)
     assert.ok(close(row.total, row.types.reduce((a, t) => a + t.total, 0)), row.name);
     assert.ok(close(row.base, row.types.reduce((a, t) => a + t.base, 0)), row.name);
     assert.ok(row.total >= row.base && row.base >= 0, row.name);
+    assert.ok(close(row.attacksPerSecond, pet.variants.reduce((a, v) => a + v.attacksPerSecond * v.share, 0)), row.name);
+    assert.ok(row.attackSpeed >= 100 && row.attacksPerSecond > 0, row.name);
   }
   assert.ok(close(s.total, s.rows.reduce((a, x) => a + x.total * x.count, 0)));
   assert.ok(s.total > 0 && s.health > 0);
@@ -120,7 +122,7 @@ test('pet summary adds up', { skip: !existsSync(`${GAME}/database/database.arz`)
 
 test('pet summary of made-up pets', async () => {
   const { summarizePets } = await import('../src/core/engine/sim.ts');
-  const variant = (share: number, hp: number, fire: number, dmg: number) => ({ record: '', name: '', share, level: 1, stats: [{ key: 'characterLife', label: 'Health', unit: '', value: hp, parts: [] }], resistances: [{ type: 'Fire', label: 'Fire Resistance', value: fire, parts: [] }], attacks: [], dpsEstimate: dmg * 2, damage: [{ type: 'Fire', base: dmg, total: dmg * 2 }], passives: [], debuffs: [] });
+  const variant = (share: number, hp: number, fire: number, dmg: number) => ({ record: '', name: '', share, level: 1, stats: [{ key: 'characterLife', label: 'Health', unit: '', value: hp, parts: [] }], resistances: [{ type: 'Fire', label: 'Fire Resistance', value: fire, parts: [] }], attacks: [], dpsEstimate: dmg * 2, damage: [{ type: 'Fire', base: dmg, total: dmg * 2 }], attackSpeed: 100 + dmg, attacksPerSecond: dmg / 100, passives: [], debuffs: [] });
   const pet = (skill: string, count: number, variants: ReturnType<typeof variant>[]) => ({ skill, skillName: skill, source: { kind: 'skill' as const, name: skill }, level: 1, count, countParts: [], scalesWithPlayer: false, variants });
   const s = summarizePets([pet('a', 2, [variant(1, 1000, 80, 10)]), pet('b', 1, [variant(0.5, 6000, 20, 100), variant(0.5, 6000, 20, 300)])]);
   assert.equal(s.rows[0].total, 20);
@@ -128,6 +130,11 @@ test('pet summary of made-up pets', async () => {
   assert.equal(s.rows[1].bonusPct, 100);
   assert.equal(s.total, 2 * 20 + 400);
   assert.equal(s.health, 8000);
+  // attack figures: share-weighted per pet, times the number summoned for everyone
+  assert.equal(s.rows[0].attackSpeed, 110);
+  assert.equal(s.rows[1].attackSpeed, 300);
+  assert.equal(s.rows[1].attacksPerSecond, 2);
+  assert.equal(s.attacksPerSecond, 2 * 0.1 + 2);
   // 2000 health at 80% and 6000 health at 20%
   assert.equal(s.resistances[0].value, (2000 * 80 + 6000 * 20) / 8000);
   assert.deepEqual(summarizePets([]).rows, []);
