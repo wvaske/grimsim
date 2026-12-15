@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'rea
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import type { Build } from '../../src/core/engine/types.ts';
 import { api, type CharEntry, type CharacterResponse } from './api.ts';
-import { AutoSaver } from './autosave.ts';
+import { AutoSaver, withSuffix } from './autosave.ts';
 import { Equipment, Skills } from './App.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
@@ -72,7 +72,7 @@ const col = (id: string): Col => ({ key: `c${nextKey++}`, id });
  * Any number of characters and saved builds side by side. The first column is the one the others
  * are measured against. A column can be duplicated and edited in place; changes save themselves.
  */
-export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars: CharEntry[]; currentId?: string; onCharsChanged: () => void; flushRef: MutableRefObject<(() => Promise<void>) | undefined> }) {
+export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars: CharEntry[]; currentId?: string; onCharsChanged: () => void; flushRef: MutableRefObject<(() => Promise<boolean>) | undefined> }) {
   const [cols, setColsState] = useState<Col[]>();
   const [data, setData] = useState<Record<string, CharacterResponse>>({});
   const [editing, setEditing] = useState<string>();
@@ -109,9 +109,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
         setColsState(next);
       })
       .catch((e) => !stale && setError((e as Error).message));
-    flushRef.current = async () => {
-      await Promise.all([...savers.current.values()].map((s) => s.flush()));
-    };
+    flushRef.current = async () => (await Promise.all([...savers.current.values()].map((s) => s.flush()))).every(Boolean);
     return () => {
       stale = true;
       // anything still waiting is written; the tab is going away
@@ -188,7 +186,9 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
     seq.current.delete(key);
     setData(({ [key]: _gone, ...rest }) => rest);
   };
-  const add = (id: string) => cols && setCols([...cols, col(id)]);
+  /** The server remembers at most this many columns. */
+  const full = (cols?.length ?? 0) >= 24;
+  const add = (id: string) => cols && !full && setCols([...cols, col(id)]);
   const remove = (key: string) => {
     if (!cols) return;
     if (editing === key) setEditing(undefined);
@@ -198,17 +198,21 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
   const makeFirst = (key: string) => cols && setCols([cols.find((c) => c.key === key)!, ...cols.filter((c) => c.key !== key)]);
   const duplicate = async (c: Col) => {
     const d = data[c.key];
-    const build = builds.current.get(c.key);
-    if (!d || !build || !cols) return;
+    if (!d || !builds.current.get(c.key) || !cols || full) return;
     try {
-      // the copy is taken from what is on the server, so write this column first
-      await savers.current.get(c.key)?.flush();
-      const now = colsRef.current.find((x) => x.key === c.key) ?? c;
+      // write this column first, so its own id and name are settled
+      if ((await savers.current.get(c.key)?.flush()) === false) return;
+      // the build as it is now, which can be ahead of the numbers on screen
+      const build = builds.current.get(c.key);
+      const now = colsRef.current.find((x) => x.key === c.key);
+      if (!build || !now) return;
       const e = entry(now.id);
-      const r = await api.saveBuild(`${d.build.name} copy`.slice(0, 80), build, e?.source === 'saved' ? e.from : (e?.name ?? d.build.name), undefined, true);
+      const r = await api.saveBuild(withSuffix(d.build.name, ' copy'), build, e?.source === 'saved' ? e.from : (e?.name ?? d.build.name), undefined, true);
+      const named = { ...build, name: r.name };
+      const sim = await api.simulate(named);
       const copy = col(r.id);
-      builds.current.set(copy.key, { ...build, name: r.name });
-      setData((cur) => ({ ...cur, [copy.key]: { ...d, build: { ...build, name: r.name }, sim: { ...d.sim, name: r.name } } }));
+      builds.current.set(copy.key, named);
+      setData((cur) => ({ ...cur, [copy.key]: { ...d, build: named, sim } }));
       const at = colsRef.current.findIndex((x) => x.key === c.key);
       setCols([...colsRef.current.slice(0, at + 1), copy, ...colsRef.current.slice(at + 1)]);
       setEditing(copy.key);
@@ -262,7 +266,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
       <div className="controls">
         <label className="picker">
           <span>Add a column</span>
-          <select value="" onChange={(e) => e.target.value && add(e.target.value)}>
+          <select value="" disabled={full} onChange={(e) => e.target.value && add(e.target.value)}>
             <option value="">choose a character or saved build…</option>
             {free.some((c) => c.source === 'saved') && (
               <optgroup label="Saved builds">
@@ -352,7 +356,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
                         <button className="link" disabled={!d} onClick={() => setEditing(editing === c.key ? undefined : c.key)}>
                           {editing === c.key ? 'Done' : 'Edit'}
                         </button>
-                        <button className="link" disabled={!d} onClick={() => void duplicate(c)}>
+                        <button className="link" disabled={!d || full} onClick={() => void duplicate(c)}>
                           Duplicate
                         </button>
                         {i > 0 && (
