@@ -68,7 +68,7 @@ export function App() {
   const charsRef = useRef<CharEntry[]>([]);
   charsRef.current = chars;
   /** Set by the Compare tab: writes its pending changes. */
-  const compareFlush = useRef<(() => Promise<void>) | undefined>(undefined);
+  const compareFlush = useRef<(() => Promise<boolean>) | undefined>(undefined);
 
   const refresh = async () => {
     try {
@@ -112,7 +112,7 @@ export function App() {
               setId(t.id);
               setLoadedId(t.id);
               setData((cur) => cur && { ...cur, build: { ...cur.build, name: t.name }, sim: { ...cur.sim, name: t.name } });
-              void api.characters().then(setChars);
+              api.characters().then(setChars).catch((e) => setError((e as Error).message));
             },
             onSaved: (t) => saver.current === mine && setNote(`Saved as "${t.name}" at ${new Date().toLocaleTimeString()}`),
             onError: (e) => setError(`Could not save: ${e.message}`),
@@ -148,22 +148,26 @@ export function App() {
       .catch((e) => setError((e as Error).message));
   };
 
-  /** Everything changed so far is on the server when this resolves. */
+  /** True when everything changed so far is on the server; false when a write failed (the error is on screen). */
   const flushAll = async () => {
-    await saver.current?.flush();
-    await compareFlush.current?.();
+    const mine = (await saver.current?.flush()) ?? true;
+    const theirs = (await compareFlush.current?.()) ?? true;
+    return mine && theirs;
   };
   const pickCharacter = async (next: string) => {
-    await flushAll();
+    // leaving would drop a change that could not be written
+    if (!(await flushAll())) return;
     setNote('');
+    // a build the autosave made during that flush is on screen already, but only until the next one loads
+    if (adopted.current !== next) adopted.current = undefined;
     setId(next);
   };
   const setTab = async (t: Tab) => {
     if (t === tab) return;
-    await flushAll();
+    if (!(await flushAll())) return;
     // builds can be changed on the Compare tab, the one on screen included
     if (tab === 'Compare') {
-      setChars(await api.characters());
+      api.characters().then(setChars).catch((e) => setError((e as Error).message));
       setReload((r) => r + 1);
     }
     setTabNow(t);
@@ -175,7 +179,7 @@ export function App() {
   const saveBuild = async (name: string) => {
     if (!data || !loaded || !buildRef.current) return;
     try {
-      await flushAll();
+      if (!(await flushAll())) return;
       const current = chars.find((c) => c.id === id);
       const r = await api.saveBuild(name.trim(), buildRef.current, isSaved ? current?.from : current?.name);
       setSaveAs(undefined);
@@ -301,7 +305,7 @@ export function App() {
           )}
           {tab === 'Overview' && <Overview sim={sim} onPets={() => void setTab('Pets')} onDamage={() => void setTab('Damage')} />}
           {tab === 'Equipment' && data && <Equipment sim={sim} build={data.build} onChange={change} chars={chars} charId={id} />}
-          {tab === 'Compare' && <Compare chars={chars} currentId={id} onCharsChanged={() => void api.characters().then(setChars)} flushRef={compareFlush} />}
+          {tab === 'Compare' && <Compare chars={chars} currentId={id} onCharsChanged={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} flushRef={compareFlush} />}
           {tab === 'Skills' && data && (
             <>
               <SkillTree build={data.build} sim={sim} onChange={change} />

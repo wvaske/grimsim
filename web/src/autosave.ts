@@ -16,6 +16,8 @@ export interface SaverEvents {
   onError: (e: Error) => void;
 }
 
+/** A name with a suffix, cut so both fit in the 80 characters a build name may have. */
+export const withSuffix = (name: string, suffix: string) => name.slice(0, 80 - suffix.length) + suffix;
 const isSaved = (id: string) => id.startsWith('saved:');
 
 /**
@@ -28,7 +30,7 @@ export class AutoSaver {
   private events: SaverEvents;
   private latest?: Build;
   private timer?: ReturnType<typeof setTimeout>;
-  private running?: Promise<void>;
+  private running?: Promise<boolean>;
   constructor(target: SaveTarget, events: SaverEvents) {
     this.target = target;
     this.events = events;
@@ -38,8 +40,8 @@ export class AutoSaver {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), delay);
   }
-  /** Write anything waiting now; resolves when nothing is left to write. */
-  flush(): Promise<void> {
+  /** Write anything waiting now. False when a write failed: that change is still waiting and the next flush tries it again. */
+  flush(): Promise<boolean> {
     clearTimeout(this.timer);
     this.running ??= this.drain().finally(() => (this.running = undefined));
     return this.running;
@@ -49,7 +51,7 @@ export class AutoSaver {
     clearTimeout(this.timer);
     this.latest = undefined;
   }
-  private async drain(): Promise<void> {
+  private async drain(): Promise<boolean> {
     while (this.latest) {
       const build = this.latest;
       this.latest = undefined;
@@ -58,14 +60,18 @@ export class AutoSaver {
           await api.saveBuild(this.target.name, build, this.target.from, this.target.id);
         } else {
           const was = this.target.id;
-          const r = await api.saveBuild(`${this.target.name} (edited)`.slice(0, 80), build, this.target.name, undefined, true);
+          const r = await api.saveBuild(withSuffix(this.target.name, ' (edited)'), build, this.target.name, undefined, true);
           this.target = { id: r.id, name: r.name, from: this.target.name };
           this.events.onFork(this.target, was);
         }
         this.events.onSaved(this.target);
       } catch (e) {
+        // keep the change (unless a newer one has come in) and stop: trying again at once would spin
+        this.latest ??= build;
         this.events.onError(e as Error);
+        return false;
       }
     }
+    return true;
   }
 }
