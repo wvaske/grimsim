@@ -1,0 +1,227 @@
+import { Fragment, useMemo, useState } from 'react';
+import type { ItemView, PetDamageType, PetSummary, PetSummaryRow, SimResult } from '../../src/core/engine/sim.ts';
+import type { Slot } from '../../src/core/engine/types.ts';
+import { n, TYPE_LABEL, typeClass } from './App.tsx';
+import { tex } from './api.ts';
+
+type SortKey = 'name' | 'count' | 'base' | 'bonusPct' | 'total' | 'all';
+const COLUMNS: { key: SortKey; label: string; title: string }[] = [
+  { key: 'name', label: 'Pet', title: 'The skill that summons it' },
+  { key: 'count', label: 'Summoned', title: 'How many are out at once' },
+  { key: 'base', label: 'Base damage', title: 'Damage per second of one pet after conversion, before % bonuses' },
+  { key: 'bonusPct', label: 'Bonus', title: 'Total damage over base damage' },
+  { key: 'total', label: 'Total damage', title: 'Damage per second of one pet after % bonuses' },
+  { key: 'all', label: 'All summoned', title: 'Total damage per second times the number summoned' },
+];
+const signed = (v: number) => `${v < 0 ? '−' : '+'}${n(Math.abs(v))}%`;
+const sortValue = (r: PetSummaryRow, k: SortKey): number | string => (k === 'all' ? r.total * r.count : r[k]);
+
+function TypeBreakdown({ types, total }: { types: PetDamageType[]; total: number }) {
+  return (
+    <table className="typebreak">
+      <thead>
+        <tr>
+          <th>Damage type</th>
+          <th>Base</th>
+          <th>Bonus</th>
+          <th>Total</th>
+          <th>Share</th>
+        </tr>
+      </thead>
+      <tbody>
+        {types.map((t) => (
+          <tr key={t.type}>
+            <td className={typeClass(t.type)}>
+              {TYPE_LABEL[t.type] ?? t.type}
+              {t.type.startsWith('Slow') && <small> over time</small>}
+            </td>
+            <td>{n(t.base, 1)}</td>
+            <td>{t.base > 0 ? signed((t.total / t.base - 1) * 100) : ''}</td>
+            <td>{n(t.total, 1)}</td>
+            <td>
+              <span className="sharebar">
+                <i style={{ width: `${total > 0 ? Math.max(0, (t.total / total) * 100) : 0}%` }} />
+              </span>
+              {total > 0 ? n((t.total / total) * 100) : 0}%
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** One row per summon skill; click a column to sort, a row to see its damage types. */
+export function PetDamageTable({ summary }: { summary: PetSummary }) {
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'all', desc: true });
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const rows = useMemo(() => {
+    const out = [...summary.rows];
+    out.sort((a, b) => {
+      const x = sortValue(a, sort.key);
+      const y = sortValue(b, sort.key);
+      const c = typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number);
+      return sort.desc ? -c : c;
+    });
+    return out;
+  }, [summary, sort]);
+  const toggle = (skill: string) =>
+    setOpen((s) => {
+      const next = new Set(s);
+      if (!next.delete(skill)) next.add(skill);
+      return next;
+    });
+  return (
+    <section className="panel petsummary">
+      <h3>
+        Pet damage <small>damage per second, a rough estimate from each pet's attacks and their recharge</small>
+      </h3>
+      <table className="sortable">
+        <thead>
+          <tr>
+            {COLUMNS.map((c) => (
+              <th key={c.key} title={c.title} aria-sort={sort.key === c.key ? (sort.desc ? 'descending' : 'ascending') : undefined}>
+                <button onClick={() => setSort((s) => ({ key: c.key, desc: s.key === c.key ? !s.desc : c.key !== 'name' }))}>
+                  {c.label}
+                  <span className="arrow">{sort.key === c.key ? (sort.desc ? ' ▼' : ' ▲') : ''}</span>
+                </button>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const isOpen = open.has(r.skill);
+            return (
+              <Fragment key={r.skill}>
+                <tr className={'petrow' + (isOpen ? ' open' : '')} onClick={() => toggle(r.skill)}>
+                  <td>
+                    <button className="link plain" aria-expanded={isOpen} onClick={(e) => (e.stopPropagation(), toggle(r.skill))}>
+                      <span className="caret">{isOpen ? '▾' : '▸'}</span> {r.name}
+                    </button>
+                  </td>
+                  <td>{r.count}</td>
+                  <td>{n(r.base)}</td>
+                  <td>{signed(r.bonusPct)}</td>
+                  <td>{n(r.total)}</td>
+                  <td>
+                    <b>{n(r.total * r.count)}</b>
+                  </td>
+                </tr>
+                {isOpen && (
+                  <tr className="petdetail">
+                    <td colSpan={COLUMNS.length}>
+                      {r.types.length ? <TypeBreakdown types={r.types} total={r.total} /> : <div className="meta">This pet has no attack the simulator can read.</div>}
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td>All pets</td>
+            <td>{summary.rows.reduce((a, r) => a + r.count, 0)}</td>
+            <td />
+            <td title={`${n(summary.base)} base damage per second for all summoned`}>{signed(summary.bonusPct)}</td>
+            <td />
+            <td>
+              <b>{n(summary.total)}</b>
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </section>
+  );
+}
+
+const resClass = (v: number) => (v >= 80 ? 'res-ok' : v >= 40 ? 'res-mid' : 'res-low');
+
+/** Overview panel: all pets together. */
+export function PetOverview({ sim, onOpen }: { sim: SimResult; onOpen: () => void }) {
+  const s = sim.petSummary;
+  const [showTypes, setShowTypes] = useState(false);
+  return (
+    <section className="panel petoverview">
+      <h3>
+        Pets
+        <button className="link" onClick={onOpen}>
+          details
+        </button>
+      </h3>
+      <div className="bignum">
+        <b>{n(s.total)}</b> damage per second <small>all {s.rows.reduce((a, r) => a + r.count, 0)} summoned, rough estimate</small>
+      </div>
+      <div className="meta">
+        {n(s.base)} base, {signed(s.bonusPct)} from bonuses ·{' '}
+        <button className="link" onClick={() => setShowTypes((x) => !x)}>
+          {showTypes ? 'hide damage types' : 'by damage type'}
+        </button>
+      </div>
+      {showTypes && <TypeBreakdown types={s.types} total={s.total} />}
+      <table className="mini">
+        <tbody>
+          {[...s.rows]
+            .sort((a, b) => b.total * b.count - a.total * a.count)
+            .map((r) => (
+              <tr key={r.skill}>
+                <td>
+                  {r.count} × {r.name}
+                </td>
+                <td>{n(r.total * r.count)}/s</td>
+              </tr>
+            ))}
+        </tbody>
+      </table>
+      {s.resistances.length > 0 && (
+        <>
+          <h4 title="Each pet's resistance counts in proportion to its health times the number summoned">
+            Average resistances <small>weighted by health · {n(s.health)} health in total</small>
+          </h4>
+          <div className="reslist">
+            {s.resistances
+              .filter((r) => r.value)
+              .map((r) => (
+                <span key={r.type}>
+                  <em className={typeClass(r.type)}>{r.label.replace(' Resistance', '')}</em> <b className={resClass(r.value)}>{n(r.value)}%</b>
+                </span>
+              ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Where each slot sits, as in the game's character window. */
+const DOLL: (Slot | '')[][] = [
+  ['shoulders', 'head', 'amulet'],
+  ['hands', 'chest', 'relic'],
+  ['ring1', 'waist', 'ring2'],
+  ['mainhand', 'legs', 'offhand'],
+  ['medal', 'feet', ''],
+];
+const SLOT_NAME: Record<string, string> = { ring1: 'ring', ring2: 'ring', mainhand: 'main hand', offhand: 'off hand' };
+
+/** The equipped items laid out by slot, with their inventory art. */
+export function PaperDoll({ items }: { items: ItemView[] }) {
+  const bySlot = new Map(items.map((i) => [i.slot, i]));
+  return (
+    <section className="panel doll">
+      <h3>Equipped</h3>
+      <div className="dollgrid">
+        {DOLL.flat().map((slot, i) => {
+          if (!slot) return <div key={i} />;
+          const it = bySlot.get(slot);
+          const label = SLOT_NAME[slot] ?? slot;
+          return (
+            <div key={slot} className={'dollslot' + (it ? ' rarity-b-' + it.rarity.toLowerCase() : ' empty')} title={it ? `${it.name}\n${it.rarity} ${label}, level ${it.level}` : `No ${label}`}>
+              {it?.bitmap ? <img src={tex(it.bitmap)} alt={it.name} loading="lazy" /> : <span>{it ? it.name : label}</span>}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

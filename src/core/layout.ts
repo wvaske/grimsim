@@ -89,7 +89,10 @@ export function masteryLayouts(db: GameDB): MasteryLayout[] {
       const path = str(ui?.skillName).toLowerCase();
       const rec = db.get(path);
       if (!ui || !rec) continue;
+      // a pet modifier points at a pet skill, which may in turn point at its buff: the first record that has a field wins
       const linked = linkedSkill(db, rec);
+      const chain = [rec, linked, linkedSkill(db, linked)].filter((r): r is Rec => !!r);
+      const first = (key: string) => chain.find((r) => r[key] !== undefined && r[key] !== '' && r[key] !== 0)?.[key];
       if (/_classtraining_/.test(path)) {
         layout.record = path;
         layout.maxLevel = num(rec.skillMaxLevel) || 50;
@@ -97,15 +100,15 @@ export function masteryLayouts(db: GameDB): MasteryLayout[] {
       }
       layout.skills.push({
         record: path,
-        name: db.tag(rec.skillDisplayName) || db.tag(linked?.skillDisplayName) || path,
-        description: cleanText(db.tag(rec.skillBaseDescription) || db.tag(linked?.skillBaseDescription)),
-        icon: str(rec.skillUpBitmapName) || str(linked?.skillUpBitmapName),
+        name: chain.map((r) => db.tag(r.skillDisplayName)).find(Boolean) || path,
+        description: cleanText(chain.map((r) => db.tag(r.skillBaseDescription)).find(Boolean) ?? ''),
+        icon: str(first('skillUpBitmapName')),
         x: num(ui.bitmapPositionX),
         y: num(ui.bitmapPositionY),
         circular: !!num(ui.isCircular),
-        maxLevel: num(rec.skillMaxLevel) || num(linked?.skillMaxLevel) || 1,
-        ultimateLevel: num(rec.skillUltimateLevel) || num(linked?.skillUltimateLevel),
-        masteryLevel: TIER_LEVEL[Math.max(1, Math.min(9, num(rec.skillTier) || num(linked?.skillTier) || 1)) - 1],
+        maxLevel: num(first('skillMaxLevel')) || 1,
+        ultimateLevel: num(first('skillUltimateLevel')),
+        masteryLevel: TIER_LEVEL[Math.max(1, Math.min(9, num(first('skillTier')) || 1)) - 1],
         cls: str(linked?.Class) || str(rec.Class),
       });
     }
@@ -180,5 +183,55 @@ export function devotionLayout(db: GameDB): DevotionLayout {
     if (con.stars.length) out.constellations.push(con);
   }
   out.affinities = [...affinities];
+  return out;
+}
+
+/** Half the size of a skill button, to find its centre. */
+const HALF = 20;
+
+export interface SkillLink {
+  to: SkillNode;
+  base: SkillNode;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/**
+ * The lines between a skill and the skills that need it, between button centres. Modifiers in the
+ * base skill's row are joined one to the next, as the game draws them; one that sits above or
+ * below the row (a transmuter) drops straight onto the row's line, or goes to the nearest skill
+ * in the row when the line does not reach that far.
+ */
+export function skillLinks(skills: SkillNode[]): SkillLink[] {
+  const byRecord = new Map(skills.map((s) => [s.record, s]));
+  const groups = new Map<SkillNode, SkillNode[]>();
+  for (const s of skills) {
+    const base = s.parent ? byRecord.get(s.parent) : undefined;
+    if (!base || base === s) continue;
+    const g = groups.get(base);
+    if (g) g.push(s);
+    else groups.set(base, [s]);
+  }
+  const out: SkillLink[] = [];
+  const c = (v: number) => v + HALF;
+  for (const [base, kids] of groups) {
+    const row = [base, ...kids.filter((k) => Math.abs(k.y - base.y) <= HALF)].sort((a, b) => a.x - b.x);
+    for (let i = 1; i < row.length; i++) {
+      // the base may sit in the middle of its row: each line belongs to the skill farther from it
+      const to = row.indexOf(base) < i ? row[i] : row[i - 1];
+      const from = to === row[i] ? row[i - 1] : row[i];
+      out.push({ to, base, x1: c(from.x), y1: c(from.y), x2: c(to.x), y2: c(to.y) });
+    }
+    for (const k of kids) {
+      if (row.includes(k)) continue;
+      if (k.x >= row[0].x && k.x <= row[row.length - 1].x) out.push({ to: k, base, x1: c(k.x), y1: c(base.y), x2: c(k.x), y2: c(k.y) });
+      else {
+        const near = row.reduce((a, b) => (Math.abs(b.x - k.x) < Math.abs(a.x - k.x) ? b : a));
+        out.push({ to: k, base, x1: c(near.x), y1: c(near.y), x2: c(k.x), y2: c(k.y) });
+      }
+    }
+  }
   return out;
 }

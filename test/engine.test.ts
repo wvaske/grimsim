@@ -94,3 +94,42 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   assert.ok(searchItems(ix, { text: 'prefix-that-does-not-exist' }).total === 0);
   assert.ok(searchItems(ix, { types: ['prefix'] }).total > 0);
 });
+
+test('pet summary adds up', { skip: !existsSync(`${GAME}/database/database.arz`) || !existsSync(roon) }, () => {
+  const db = new GameDB(GAME);
+  const r = simulate(db, buildFromSave(parseCharacter(readFileSync(roon))));
+  const s = r.petSummary;
+  assert.equal(s.rows.length, r.pets.length);
+  const close = (a: number, b: number) => Math.abs(a - b) < 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
+  for (const row of s.rows) {
+    // a row is the share-weighted average of its variants, and its types make up its total
+    const pet = r.pets.find((p) => p.skill === row.skill)!;
+    assert.ok(close(row.total, pet.variants.reduce((a, v) => a + v.dpsEstimate * v.share, 0)), row.name);
+    assert.ok(close(row.total, row.types.reduce((a, t) => a + t.total, 0)), row.name);
+    assert.ok(close(row.base, row.types.reduce((a, t) => a + t.base, 0)), row.name);
+    assert.ok(row.total >= row.base && row.base >= 0, row.name);
+  }
+  assert.ok(close(s.total, s.rows.reduce((a, x) => a + x.total * x.count, 0)));
+  assert.ok(s.total > 0 && s.health > 0);
+  // weighted resistances stay inside the range of the pets' own values
+  for (const res of s.resistances) {
+    const vals = r.pets.flatMap((p) => p.variants.map((v) => v.resistances.find((x) => x.type === res.type)?.value ?? 0));
+    assert.ok(res.value >= Math.min(...vals) - 1e-6 && res.value <= Math.max(...vals) + 1e-6, res.type);
+  }
+});
+
+test('pet summary of made-up pets', async () => {
+  const { summarizePets } = await import('../src/core/engine/sim.ts');
+  const variant = (share: number, hp: number, fire: number, dmg: number) => ({ record: '', name: '', share, level: 1, stats: [{ key: 'characterLife', label: 'Health', unit: '', value: hp, parts: [] }], resistances: [{ type: 'Fire', label: 'Fire Resistance', value: fire, parts: [] }], attacks: [], dpsEstimate: dmg * 2, damage: [{ type: 'Fire', base: dmg, total: dmg * 2 }], passives: [] });
+  const pet = (skill: string, count: number, variants: ReturnType<typeof variant>[]) => ({ skill, skillName: skill, source: { kind: 'skill' as const, name: skill }, level: 1, count, countParts: [], scalesWithPlayer: false, variants });
+  const s = summarizePets([pet('a', 2, [variant(1, 1000, 80, 10)]), pet('b', 1, [variant(0.5, 6000, 20, 100), variant(0.5, 6000, 20, 300)])]);
+  assert.equal(s.rows[0].total, 20);
+  assert.equal(s.rows[1].base, 200);
+  assert.equal(s.rows[1].bonusPct, 100);
+  assert.equal(s.total, 2 * 20 + 400);
+  assert.equal(s.health, 8000);
+  // 2000 health at 80% and 6000 health at 20%
+  assert.equal(s.resistances[0].value, (2000 * 80 + 6000 * 20) / 8000);
+  assert.deepEqual(summarizePets([]).rows, []);
+  assert.equal(summarizePets([]).bonusPct, 0);
+});

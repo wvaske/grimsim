@@ -99,3 +99,18 @@ test('game art and layouts', { skip: !existsSync(`${GAME}/resources/UI.arc`) && 
   assert.ok(anvil.stars[4].power);
   assets.close();
 });
+
+test('skill links follow the row and hang transmuters off it', async () => {
+  const { skillLinks } = await import('../src/core/layout.ts');
+  const node = (record: string, x: number, y: number, parent?: string) => ({ record, name: record, description: '', icon: '', x, y, circular: false, maxLevel: 1, ultimateLevel: 1, masteryLevel: 1, cls: '', parent });
+  const links = skillLinks([node('base', 100, 100), node('far', 400, 100, 'base'), node('mid', 200, 100, 'base'), node('trans', 300, 140, 'base'), node('beyond', 500, 60, 'base'), node('alone', 100, 300), node('orphan', 200, 300, 'missing')]);
+  const of = (r: string) => links.find((l) => l.to.record === r)!;
+  assert.equal(links.length, 4);
+  // base -> mid -> far along the row
+  assert.deepEqual([of('mid').x1, of('mid').x2], [120, 220]);
+  assert.deepEqual([of('far').x1, of('far').x2], [220, 420]);
+  // the transmuter drops straight onto the row's line
+  assert.deepEqual([of('trans').x1, of('trans').y1, of('trans').x2, of('trans').y2], [320, 120, 320, 160]);
+  // past the end of the row it goes to the nearest skill in it
+  assert.deepEqual([of('beyond').x1, of('beyond').y1], [420, 120]);
+});

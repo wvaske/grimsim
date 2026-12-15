@@ -231,3 +231,42 @@ button.x { padding: 0 6px; margin-left: 6px; }
 .starinfo { display: grid; grid-template-columns: 22px 1fr; gap: 6px; padding: 4px; border-radius: 6px; opacity: 0.7; }
 .starinfo.on { opacity: 1; } .starinfo.on b { color: #ffd257; }
 .starinfo.cur { background: var(--panel2); opacity: 1; }
+
+/* skill dependency lines */
+.skilllinks { position: absolute; left: 0; top: 0; pointer-events: none; }
+.skilllinks line { stroke: #5a5040; stroke-width: 4; stroke-linecap: round; }
+.skilllinks line.ready { stroke: #8a7a55; }
+.skilllinks line.on { stroke: var(--accent); filter: drop-shadow(0 0 3px #d9a44180); }
+
+/* pet damage summary */
+.petsummary { margin-bottom: 12px; }
+table.sortable, table.typebreak, table.mini { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+table.sortable th, table.typebreak th { text-align: right; color: var(--dim); font-weight: 400; border-bottom: 1px solid var(--line); padding: 0; }
+table.sortable th:first-child, table.sortable td:first-child, table.typebreak th:first-child, table.typebreak td:first-child, table.mini td:first-child { text-align: left; }
+table.sortable th button { background: none; border: 0; color: inherit; cursor: pointer; padding: 5px 8px; width: 100%; text-align: inherit; font: inherit; }
+table.sortable th button:hover, table.sortable th[aria-sort] button { color: var(--accent); }
+table.sortable td, table.typebreak td, table.mini td { text-align: right; padding: 5px 8px; }
+table.typebreak th { padding: 3px 8px; }
+tr.petrow { cursor: pointer; border-top: 1px solid var(--line); }
+tr.petrow:hover, tr.petrow.open { background: var(--panel2); }
+tr.petdetail > td { background: #1a1712; padding: 6px 8px 10px 28px; }
+table.sortable tfoot td { border-top: 2px solid var(--line); color: var(--dim); }
+table.sortable tfoot b, tr.petrow b { color: var(--accent); }
+button.link.plain { text-decoration: none; color: var(--text); font: inherit; }
+.caret { color: var(--dim); display: inline-block; width: 1em; }
+.typebreak small { color: var(--dim); }
+.sharebar { display: inline-block; width: 70px; height: 6px; background: var(--panel2); border-radius: 3px; margin-right: 6px; vertical-align: middle; overflow: hidden; }
+.sharebar i { display: block; height: 100%; background: var(--accent); }
+.petoverview .bignum { font-size: 13px; color: var(--dim); margin-bottom: 2px; }
+.petoverview .bignum b { font-size: 22px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.petoverview .bignum small { display: block; font-size: 11.5px; }
+table.mini { font-size: 12.5px; margin: 4px 0; }
+table.mini td { padding: 2px 6px; }
+
+/* equipped items by slot */
+.dollgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.dollslot { height: 92px; display: flex; align-items: center; justify-content: center; background: #14110d; border: 1px solid var(--line); border-radius: 6px; padding: 4px; overflow: hidden; }
+.dollslot img { max-width: 100%; max-height: 100%; }
+.dollslot span { color: var(--dim); font-size: 11px; text-align: center; text-transform: capitalize; }
+.dollslot.empty { border-style: dashed; }
+.rarity-b-legendary { border-color: #b98cf0; } .rarity-b-epic { border-color: #5aa7f0; } .rarity-b-rare { border-color: #7fd06a; } .rarity-b-magical { border-color: #e6d36a; }

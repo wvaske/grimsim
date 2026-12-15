@@ -89,7 +89,43 @@ export interface PetVariant {
   attacks: AttackView[];
   /** Rough sustained damage per second: basic attacks plus special attacks on their delay. */
   dpsEstimate: number;
+  /** The same estimate split by damage type: before and after % bonuses, per second. */
+  damage: PetDamageType[];
   passives: { name: string; level: number; lines: string[] }[];
+}
+
+export interface PetDamageType {
+  type: string;
+  /** Damage per second after conversion, before % bonuses. */
+  base: number;
+  /** Damage per second after % bonuses. */
+  total: number;
+}
+
+/** One summon skill in the pet summary: damage per second of a single pet, averaged over its variants. */
+export interface PetSummaryRow {
+  skill: string;
+  name: string;
+  count: number;
+  health: number;
+  base: number;
+  total: number;
+  /** Effective % bonus: total over base. */
+  bonusPct: number;
+  types: PetDamageType[];
+}
+
+export interface PetSummary {
+  rows: PetSummaryRow[];
+  /** All summoned pets together, per second. */
+  base: number;
+  total: number;
+  bonusPct: number;
+  types: PetDamageType[];
+  /** Health of all summoned pets together. */
+  health: number;
+  /** Resistances averaged over all summoned pets, weighted by their health. */
+  resistances: { type: string; label: string; value: number }[];
 }
 
 export interface PetView {
@@ -121,6 +157,7 @@ export interface SimResult {
   pets: PetView[];
   petBonuses: StatValue[];
   petConversions: { from: string; to: string; pct: number; source: Source }[];
+  petSummary: PetSummary;
   warnings: string[];
 }
 
@@ -855,11 +892,64 @@ export function simulate(db: GameDB, build: Build): SimResult {
     pets,
     petBonuses,
     petConversions: petBag.conversions.filter((c) => c.pct),
+    petSummary: summarizePets(pets),
     warnings,
   };
 }
 
 // ---------- shared pieces ----------
+
+const bonusOf = (base: number, total: number) => (base > 0 ? (total / base - 1) * 100 : 0);
+
+function addTypes(into: Map<string, PetDamageType>, types: PetDamageType[], weight: number): void {
+  for (const t of types) {
+    const e = into.get(t.type) ?? { type: t.type, base: 0, total: 0 };
+    e.base += t.base * weight;
+    e.total += t.total * weight;
+    into.set(t.type, e);
+  }
+}
+
+const sortedTypes = (m: Map<string, PetDamageType>) => [...m.values()].filter((t) => t.base || t.total).sort((a, b) => b.total - a.total);
+
+/** Pet damage per summon skill and for all pets together, plus a health-weighted resistance profile. */
+export function summarizePets(pets: PetView[]): PetSummary {
+  const all = new Map<string, PetDamageType>();
+  const res = new Map<string, { type: string; label: string; sum: number }>();
+  let health = 0;
+  const rows: PetSummaryRow[] = pets.map((p) => {
+    const types = new Map<string, PetDamageType>();
+    let hp = 0;
+    for (const v of p.variants) {
+      addTypes(types, v.damage, v.share);
+      const vhp = v.stats.find((s) => s.key === 'characterLife')?.value ?? 0;
+      hp += vhp * v.share;
+      for (const r of v.resistances) {
+        const e = res.get(r.type) ?? { type: r.type, label: r.label, sum: 0 };
+        e.sum += r.value * vhp * v.share * p.count;
+        res.set(r.type, e);
+      }
+    }
+    const list = sortedTypes(types);
+    addTypes(all, list, p.count);
+    health += hp * p.count;
+    const base = list.reduce((a, t) => a + t.base, 0);
+    const total = list.reduce((a, t) => a + t.total, 0);
+    return { skill: p.skill, name: p.skillName, count: p.count, health: hp, base, total, bonusPct: bonusOf(base, total), types: list };
+  });
+  const types = sortedTypes(all);
+  const base = types.reduce((a, t) => a + t.base, 0);
+  const total = types.reduce((a, t) => a + t.total, 0);
+  return {
+    rows,
+    base,
+    total,
+    bonusPct: bonusOf(base, total),
+    types,
+    health,
+    resistances: health > 0 ? [...res.values()].map((r) => ({ type: r.type, label: r.label, value: r.sum / health })) : [],
+  };
+}
 
 function join(a: string | undefined, b: string): string {
   return a ? `${a}, ${b}` : b;
@@ -1036,7 +1126,18 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
   const basic = runDamage(pool, [[], bag.conversions], petBonus);
   if (basic.lines.length) attacks.push({ name: 'Basic attack', weaponPct: 100, notes: ['100% of the pet\'s base damage'], damage: basic });
   const rate = (num(pr.characterAttackSpeed) || 1) * (attackSpeed.value / 100);
-  let dps = ((basic.totalMin + basic.totalMax) / 2) * rate + basic.dotPerSecond;
+  // sustained damage per second by type: direct hits at `hits` per second, duration damage scaled by `dots`
+  const perType = new Map<string, PetDamageType>();
+  const addDps = (d: DamageResult, hits: number, dots: number) => {
+    for (const l of d.lines) {
+      const w = l.type.startsWith('Slow') ? dots : hits;
+      const e = perType.get(l.type) ?? { type: l.type, base: 0, total: 0 };
+      e.base += ((l.min + l.max) / 2) * w;
+      e.total += ((l.finalMin + l.finalMax) / 2) * w;
+      perType.set(l.type, e);
+    }
+  };
+  addDps(basic, rate, 1);
   const special = str(pr.specialAttackSkillName).toLowerCase();
   const defaultAttack = str(pr.attackSkillName).toLowerCase();
   const delay = num(pr.specialAttackDelay);
@@ -1069,13 +1170,15 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
     if (radius) notes.push(`${fmt(radius)}m radius`);
     if (cd) notes.push(`every ${fmt(cd)}s`);
     attacks.push({ name: a.name, record: a.path, level: a.level, weaponPct, cooldown: cd || undefined, notes, damage });
-    if (cd) dps += (damage.totalMin + damage.totalMax) / 2 / cd + damage.dotPerSecond * Math.min(1, 3 / cd);
+    if (cd) addDps(damage, 1 / cd, Math.min(1, 3 / cd));
     else if (isDefault) {
-      if (weaponPct) dps -= ((basic.totalMin + basic.totalMax) / 2) * rate + basic.dotPerSecond; // replaces the plain basic attack
-      dps += ((damage.totalMin + damage.totalMax) / 2) * rate + damage.dotPerSecond;
+      if (weaponPct) addDps(basic, -rate, -1); // replaces the plain basic attack
+      addDps(damage, rate, 1);
     }
   }
-  return { record: pr._path!, name, share, level: lvl, stats, resistances, attacks, dpsEstimate: dps, passives };
+  const damage = sortedTypes(perType);
+  const dps = damage.reduce((a, t) => a + t.total, 0);
+  return { record: pr._path!, name, share, level: lvl, stats, resistances, attacks, dpsEstimate: dps, damage, passives };
 }
 
 /** Timing / targeting fields of a skill record (kept when its stats come from a linked buff record). */

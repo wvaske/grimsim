@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { MasteryLayout, SkillNode } from '../../src/core/layout.ts';
+import { skillLinks, type MasteryLayout, type SkillNode } from '../../src/core/layout.ts';
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import type { Build } from '../../src/core/engine/types.ts';
 import { api, tex } from './api.ts';
@@ -17,7 +17,6 @@ export function setPoints(build: Build, record: string, value: number): void {
 
 const PANEL_W = 983;
 const PANEL_H = 605;
-
 export function SkillTree({ build, sim, onChange }: { build: Build; sim: SimResult; onChange: (fn: (b: Build) => void) => void }) {
   const [layouts, setLayouts] = useState<MasteryLayout[]>([]);
   const [error, setError] = useState('');
@@ -40,6 +39,8 @@ export function SkillTree({ build, sim, onChange }: { build: Build; sim: SimResu
     }
     return n;
   }, [layouts, build]);
+
+  const links = useMemo(() => (m ? skillLinks(m.skills) : []), [m]);
 
   if (error) return <div className="banner bad">{error}</div>;
   if (!layouts.length) return null;
@@ -126,6 +127,13 @@ export function SkillTree({ build, sim, onChange }: { build: Build; sim: SimResu
                 +
               </button>
             </div>
+            <svg className="skilllinks" width={PANEL_W} height={PANEL_H} aria-hidden="true">
+              {links.map((l) => {
+                const on = points(build, l.base.record) > 0 && points(build, l.to.record) > 0;
+                const ready = !on && points(build, l.base.record) > 0;
+                return <line key={l.to.record} className={on ? 'on' : ready ? 'ready' : ''} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />;
+              })}
+            </svg>
             {m.skills.map((s) => {
               const base = points(build, s.record);
               const total = simByRecord.get(s.record)?.level ?? base;
