@@ -12,6 +12,7 @@ import { Assets } from '../core/assets.ts';
 import { devotionLayout, masteryLayouts, type DevotionLayout, type MasteryLayout } from '../core/layout.ts';
 import { loadConfig, saveConfig, type Config, type SshSource } from './config.ts';
 import { pullSaves } from './ssh.ts';
+import { sourcesChangeProblem } from './access.ts';
 import { BuildStore, buildProblem } from './builds.ts';
 
 let config = loadConfig();
@@ -140,11 +141,9 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     return { ready: !!db, error: dbError, config: { ...config, ssh: config.ssh ? { ...config.ssh } : undefined }, databases: db?.sources ?? [] };
   }
   if (p === '/api/config' && req.method === 'POST') {
-    // Sources decide which files this machine reads and which host it copies saves from: only this machine may change them.
-    const from = req.socket.remoteAddress ?? '';
-    // The Host check stops a web page on another site from reaching this through a name that resolves to loopback.
-    const hostName = (req.headers.host ?? '').replace(/:\d+$/, '');
-    if (!/^(127\.|::1$|::ffff:127\.)/.test(from) || !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostName)) throw new HttpError(403, 'Sources can only be changed from the machine grimsim runs on.');
+    // Sources decide which files this machine reads and which host it copies saves from: see access.ts for who may change them.
+    const problem = sourcesChangeProblem({ from: req.socket.remoteAddress ?? '', host: req.headers.host ?? '', origin: req.headers.origin }, config);
+    if (problem) throw new HttpError(403, problem);
     const sent = (await body(req)) as Partial<Config>;
     const next: Partial<Config> = {};
     if (sent.gameDir !== undefined) next.gameDir = sent.gameDir;
@@ -154,6 +153,12 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
       const h = sent.ssh as unknown;
       // null clears the SSH source
       if (h !== null && (typeof h !== 'object' || typeof (h as SshSource).host !== 'string' || typeof (h as SshSource).user !== 'string' || typeof (h as SshSource).saveDir !== 'string')) throw new HttpError(400, 'ssh must be { host, user, saveDir } or null');
+      if (h !== null) {
+        const s = h as SshSource;
+        if (s.port !== undefined && !(Number.isInteger(s.port) && s.port > 0 && s.port < 65536)) throw new HttpError(400, 'ssh.port must be a port number');
+        if (s.keyFile !== undefined && (typeof s.keyFile !== 'string' || s.keyFile.startsWith('-'))) throw new HttpError(400, 'ssh.keyFile must be a file path');
+        if (!/^\w[\w.-]*$/.test(s.host) || (s.user && !/^\w[\w.@-]*$/.test(s.user))) throw new HttpError(400, 'ssh host or user has characters that are not allowed');
+      }
       next.ssh = (h as SshSource | null) ?? undefined;
     }
     const gameChanged = next.gameDir !== undefined && next.gameDir !== config.gameDir;

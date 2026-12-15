@@ -19,7 +19,8 @@ function run(cmd: string, args: string[]): Promise<string> {
 }
 
 function target(src: SshSource): string {
-  if (!/^[\w.-]+$/.test(src.host) || (src.user && !/^[\w.@-]+$/.test(src.user))) throw new Error('invalid SSH host or user');
+  // nothing that ssh could read as an option
+  if (!/^\w[\w.-]*$/.test(src.host) || (src.user && !/^\w[\w.@-]*$/.test(src.user))) throw new Error('invalid SSH host or user');
   return src.user ? `${src.user}@${src.host}` : src.host;
 }
 

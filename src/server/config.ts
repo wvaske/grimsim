@@ -20,6 +20,10 @@ export interface Config {
   port: number;
   /** Address to listen on. 127.0.0.1 (the default) is this machine only; 0.0.0.0 opens it to the network. */
   host: string;
+  /** Allow Sources to be changed from other machines on a private network. Off by default; can only be set in the config file. */
+  remoteSources?: boolean;
+  /** Extra names the app is reached by that may be used to change Sources (addresses and localhost always may). */
+  trustedHosts?: string[];
 }
 
 const FILE = resolve(process.env.GRIMSIM_CONFIG ?? 'grimsim.config.json');
