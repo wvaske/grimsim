@@ -13,7 +13,7 @@ const COLUMNS: { key: SortKey; label: string; title: string }[] = [
   { key: 'total', label: 'Total damage', title: 'Damage per second of one pet after % bonuses' },
   { key: 'all', label: 'All summoned', title: 'Total damage per second times the number summoned' },
 ];
-const signed = (v: number) => `${v < 0 ? '−' : '+'}${n(Math.abs(v))}%`;
+const signed = (v: number) => `${v < 0 && n(Math.abs(v)) !== '0' ? '−' : '+'}${n(Math.abs(v))}%`;
 const sortValue = (r: PetSummaryRow, k: SortKey): number | string => (k === 'all' ? r.total * r.count : r[k]);
 
 function TypeBreakdown({ types, total }: { types: PetDamageType[]; total: number }) {

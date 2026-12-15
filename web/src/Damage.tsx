@@ -13,7 +13,7 @@ const COLUMNS: { key: SortKey; label: string; title: string }[] = [
   { key: 'dotTotal', label: 'Over time', title: 'Damage over time per second after % bonuses' },
   { key: 'cooldown', label: 'Recharge', title: 'Seconds between uses, before cooldown reduction' },
 ];
-const signed = (v: number) => `${v < 0 ? '−' : '+'}${n(Math.abs(v))}%`;
+const signed = (v: number) => `${v < 0 && n(Math.abs(v)) !== '0' ? '−' : '+'}${n(Math.abs(v))}%`;
 const TEXT: SortKey[] = ['name', 'group'];
 
 /** One row per attack; click a column to sort, a row to see its damage types and conversions. */
