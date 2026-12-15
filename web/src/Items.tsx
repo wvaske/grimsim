@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { GrantedSkillView } from './Debuffs.tsx';
 import type { ItemEntry, ItemQuery } from '../../src/core/items.ts';
 import { api, tex, type StatOption } from './api.ts';
 
@@ -159,6 +160,7 @@ export function Items({ fixedTypes, onPick, pickLabel }: ItemsProps = {}) {
                 </div>
               ))}
               {e.grants && <div className="line skillbonus">Grants skill: {e.grants}</div>}
+              {e.skill && <GrantedSkillView skill={e.skill} />}
               {e.petLines.map((l, i) => (
                 <div key={'p' + i} className="line pet">
                   Pets: {l}

@@ -1,9 +1,10 @@
 import type { Rec } from '../arz.ts';
-import { at, num, str, type GameDB } from '../gamedb.ts';
+import { at, cleanText, num, str, type GameDB } from '../gamedb.ts';
 import { Bag } from './bag.ts';
 import { evalEquation, extractSkillBonuses, extractStats, fmt, type SkillBonuses } from './collect.ts';
 import { runDamage, type DamageResult, type Vec } from './damage.ts';
 import { keyLabel } from './labels.ts';
+import { debuffEffects, summarizeDebuffs, targetsEnemy, type DebuffSource, type DebuffSummary } from './debuffs.ts';
 import type { Build, Contribution, Conversion, ItemRef, Slot, Source } from './types.ts';
 import { DAMAGE_TYPES, DOT_TYPES, ELEMENTAL, SLOTS, TYPE_LABEL } from './types.ts';
 
@@ -34,6 +35,8 @@ export interface ItemPartView {
   record: string;
   name: string;
   lines: string[];
+  /** The skill this part grants, if any. */
+  skill?: GrantedSkill;
 }
 
 export interface ItemView {
@@ -76,11 +79,37 @@ export interface AttackRow {
   /** Damage over time per second, before and after % bonuses. */
   dotBase: number;
   dotTotal: number;
+  /** Uses per second and what that figure is based on; undefined when there is no sensible rate. */
+  rate?: number;
+  rateNote?: string;
+  /** The rate and damage per second are upper bounds: the attack is a proc that fires by chance. */
+  ceiling?: boolean;
+  /** Sustained damage per second at that rate, hits plus damage over time. */
+  dps?: number;
   attack: AttackView;
 }
 
+export interface UseRate {
+  perSecond: number;
+  note: string;
+  /** The rate is an upper bound (a proc that also has to trigger). */
+  ceiling?: boolean;
+}
+
+/** A skill an item grants, with what it does at the granted level. */
+export interface GrantedSkill {
+  record: string;
+  name: string;
+  level: number;
+  /** When it fires, for skills the item casts by itself. */
+  trigger?: string;
+  description: string;
+  lines: string[];
+  petLines: string[];
+}
+
 /** Summary numbers of an attack from its damage lines. */
-export function attackRow(key: string, group: string, attack: AttackView): AttackRow {
+export function attackRow(key: string, group: string, attack: AttackView, use?: UseRate): AttackRow {
   let base = 0;
   let dotBase = 0;
   for (const l of attack.damage.lines) {
@@ -91,7 +120,15 @@ export function attackRow(key: string, group: string, attack: AttackView): Attac
   const total = (attack.damage.totalMin + attack.damage.totalMax) / 2;
   const dotTotal = attack.damage.dotPerSecond;
   const before = base + dotBase;
-  return { key, name: attack.name, group, level: attack.level, weaponPct: attack.weaponPct, cooldown: attack.cooldown, base, total, bonusPct: before > 0 ? ((total + dotTotal) / before - 1) * 100 : 0, dotBase, dotTotal, attack };
+  const row: AttackRow = { key, name: attack.name, group, level: attack.level, weaponPct: attack.weaponPct, cooldown: attack.cooldown, base, total, bonusPct: before > 0 ? ((total + dotTotal) / before - 1) * 100 : 0, dotBase, dotTotal, attack };
+  if (use && use.perSecond > 0) {
+    row.rate = use.perSecond;
+    row.rateNote = use.note;
+    if (use.ceiling) row.ceiling = true;
+    // damage over time is refreshed, not stacked: it only runs all the time when the attack comes at least every 3 seconds
+    row.dps = total * use.perSecond + dotTotal * Math.min(1, 3 * use.perSecond);
+  }
+  return row;
 }
 
 export interface SkillView {
@@ -128,6 +165,8 @@ export interface PetVariant {
   /** The same estimate split by damage type: before and after % bonuses, per second. */
   damage: PetDamageType[];
   passives: { name: string; level: number; lines: string[] }[];
+  /** What this pet's abilities put on enemies. */
+  debuffs: DebuffSource[];
 }
 
 export interface PetDamageType {
@@ -188,7 +227,7 @@ export interface SimResult {
   allStats: StatValue[];
   conversions: { from: string; to: string; pct: number; source: Source }[];
   items: ItemView[];
-  sets: { name: string; count: number; total: number; lines: string[] }[];
+  sets: { name: string; count: number; total: number; lines: string[]; skill?: GrantedSkill }[];
   skills: SkillView[];
   /** The weapon attack and every skill that deals damage, one row each. */
   attacks: AttackRow[];
@@ -196,6 +235,8 @@ export interface SimResult {
   petBonuses: StatValue[];
   petConversions: { from: string; to: string; pct: number; source: Source }[];
   petSummary: PetSummary;
+  /** Everything the character and the pets can put on an enemy, and the resistance reduction it adds up to. */
+  debuffs: DebuffSummary;
   warnings: string[];
 }
 
@@ -291,6 +332,46 @@ function recLines(rec: Rec, level: number, src: Source): string[] {
   return [...lines, ...bagLines(b)];
 }
 
+/** The skill a record (item part or set) grants at an index, and its level. */
+function grantOf(rec: Rec, level: number): { path: string; level: number } | undefined {
+  const sk = str(rec.itemSkillName, level);
+  if (!sk) return undefined;
+  if (Array.isArray(rec.itemSkillLevel) && !(num(rec.itemSkillLevel, level) > 0)) return undefined;
+  const lv = num(rec.itemSkillLevel, level) || evalEquation(rec.itemSkillLevelEq, { itemLevel: num(rec.itemLevel) }) || 1;
+  return { path: sk.toLowerCase(), level: Math.max(1, Math.round(lv)) };
+}
+
+const TRIGGER: Record<string, string> = {
+  AttackEnemy: 'on attack',
+  AttackEnemyCrit: 'on a critical attack',
+  HitByEnemy: 'when hit',
+  HitByMelee: 'when hit by a melee attack',
+  Block: 'on block',
+  OnKill: 'on enemy death',
+  LowHealth: 'at low health',
+};
+
+/** Details of the skill an item part or set grants: what it does at the granted level and when it fires. */
+export function grantedSkill(db: GameDB, rec: Rec, level: number): GrantedSkill | undefined {
+  const g = grantOf(rec, level);
+  const sr = g && db.get(g.path);
+  if (!g || !sr) return undefined;
+  const linked = db.get(str(sr.buffSkillName)) ?? db.get(str(sr.petSkillName));
+  const ctl = db.get(str(rec.itemSkillAutoController, level));
+  const chance = num(ctl?.chanceToRun);
+  const when = ctl ? TRIGGER[str(ctl.triggerType)] ?? str(ctl.triggerType) : '';
+  const { lines, petLines } = skillLines(db, sr, g.level, { kind: 'skill', name: '' });
+  return {
+    record: g.path,
+    name: skillDisplayName(db, g.path),
+    level: g.level,
+    trigger: ctl ? `${chance ? `${fmt(chance)}% chance ` : ''}${when}`.trim() : undefined,
+    description: cleanText(db.tag(sr.skillBaseDescription) || db.tag(linked?.skillBaseDescription)),
+    lines,
+    petLines,
+  };
+}
+
 /**
  * What a skill does at a level: its own lines and its bonuses to all pets. A pet modifier has no
  * numbers of its own; it is described by the pet ability it unlocks (and that ability's buff).
@@ -338,6 +419,8 @@ interface SkillState {
   toggleable: boolean;
   source: Source;
   kind: 'class' | 'devotion' | 'item';
+  /** Fires by itself on a trigger (devotion powers, item skills with an auto-cast controller), not when the player uses it. */
+  proc?: boolean;
 }
 
 export function simulate(db: GameDB, build: Build): SimResult {
@@ -355,7 +438,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
   const items: ItemView[] = [];
   const armorBySlot = new Map<string, Contribution[]>();
   const setCounts = new Map<string, Set<string>>();
-  const itemSkills: { path: string; level: number; source: Source }[] = [];
+  const itemSkills: { path: string; level: number; auto: boolean; source: Source }[] = [];
   const itemModifiers: { target: string; modifier: string; source: Source }[] = [];
 
   const addPetBonus = (rec: Rec, level: number, source: Source, into = petBag) => {
@@ -364,11 +447,8 @@ export function simulate(db: GameDB, build: Build): SimResult {
   };
 
   const scanGrants = (rec: Rec, level: number, source: Source) => {
-    const sk = str(rec.itemSkillName, level);
-    if (sk) {
-      const lv = num(rec.itemSkillLevel, level) || evalEquation(rec.itemSkillLevelEq, { itemLevel: num(rec.itemLevel) }) || 1;
-      if (!Array.isArray(rec.itemSkillLevel) || num(rec.itemSkillLevel, level) > 0) itemSkills.push({ path: sk.toLowerCase(), level: Math.max(1, Math.round(lv)), source });
-    }
+    const g = grantOf(rec, level);
+    if (g) itemSkills.push({ ...g, auto: !!str(rec.itemSkillAutoController, level), source });
     for (let i = 1; i <= 6; i++) {
       const target = str(rec['modifiedSkillName' + i], level);
       const modifier = str(rec['modifierSkillName' + i], level);
@@ -450,8 +530,9 @@ export function simulate(db: GameDB, build: Build): SimResult {
       for (const s of sb.all) lines.push(`+${s.levels} to all skills`);
       const pb = db.get(str(rec.petBonusName));
       if (pb) for (const l of recLines(pb, 1, source)) lines.push(`Pets: ${l}`);
-      if (rec.itemSkillName) lines.push(`Grants skill: ${skillDisplayName(db, str(rec.itemSkillName))}`);
-      view.parts.push({ role, record: path, name: names[role] ?? role, lines });
+      const skill = grantedSkill(db, rec, 1);
+      if (skill) lines.push(`Grants skill: ${skill.name} (level ${skill.level})`);
+      view.parts.push({ role, record: path, name: names[role] ?? role, lines, skill });
     }
     const setName = str(base.itemSetName);
     if (setName) {
@@ -490,7 +571,9 @@ export function simulate(db: GameDB, build: Build): SimResult {
     scanGrants(rec, count, source);
     const lines = recLines(rec, count, source);
     for (const s of sb.skills) lines.push(`+${s.levels} to ${skillDisplayName(db, s.skill)}`);
-    sets.push({ name, count, total: Array.isArray(rec.setMembers) ? rec.setMembers.length : 0, lines });
+    const skill = grantedSkill(db, rec, count);
+    if (skill) lines.push(`Grants skill: ${skill.name} (level ${skill.level})`);
+    sets.push({ name, count, total: Array.isArray(rec.setMembers) ? rec.setMembers.length : 0, lines, skill });
   }
 
   // ----- skills: discover, link modifiers to their base skill, compute levels -----
@@ -530,7 +613,8 @@ export function simulate(db: GameDB, build: Build): SimResult {
   for (const [path, pts] of Object.entries(build.skills)) {
     if (pts <= 0 || path.includes('/default/') || path.includes('potionmodifiers')) continue;
     const kind = path.includes('/devotion/') ? 'devotion' : 'class';
-    mkSkill(path, pts, kind);
+    const made = mkSkill(path, pts, kind);
+    if (made && kind === 'devotion') made.proc = true;
   }
   // class tree order gives each modifier its base skill
   const trees = new Set<string>();
@@ -588,6 +672,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     const s = mkSkill(g.path, g.level, 'item', { kind: 'skill', name: '', detail: `granted by ${g.source.name}` });
     if (s) {
       s.source.name = s.name;
+      s.proc = g.auto;
       s.level = g.level;
       s.cap = g.level;
       s.levelParts = [{ value: g.level, source: g.source }];
@@ -821,12 +906,31 @@ export function simulate(db: GameDB, build: Build): SimResult {
   const playerPool = flatPool(player);
   const skillViews: SkillView[] = [];
   const attacks: AttackRow[] = [];
+  const debuffSources: DebuffSource[] = [];
+  // how often things can be used: weapon swings, casts, and recharge times after cooldown reduction
+  const sheetValue = (key: string) => sheet.flatMap((g) => g.stats).find((x) => x.key === key)?.value ?? 100;
+  // a weapon's base attack speed is an offset on the character's rate: 0 for none, down to about -0.24 for very slow weapons
+  const weaponSpeed = num(db.get(build.equipment.mainhand?.base)?.characterBaseAttackSpeed);
+  const swings = Math.max(0.1, (num(pc.characterAttackSpeed) || 1) + weaponSpeed) * (sheetValue('characterAttackSpeedModifier') / 100);
+  const casts = (num(pc.characterSpellCastSpeed) || 1) * (sheetValue('characterSpellCastSpeedModifier') / 100);
+  const cdr = Math.min(90, player.sum('skillCooldownReduction'));
+  const useRate = (weaponPct: number, cooldown?: number, procOnly = false): UseRate | undefined => {
+    if (cooldown) {
+      const cd = cooldown * (1 - cdr / 100);
+      // a proc still has to trigger: its recharge only says how often it can fire at most
+      return { perSecond: 1 / cd, ceiling: procOnly, note: `${procOnly ? 'at most ' : ''}every ${fmt(cd)}s${cdr ? ` (${fmt(cooldown)}s recharge, ${fmt(cdr)}% cooldown reduction)` : ''}${procOnly ? '; it fires by chance, so the real figure is lower' : ''}` };
+    }
+    // a devotion or item proc with no recharge fires by chance: no honest rate for it
+    if (procOnly) return undefined;
+    if (weaponPct) return { perSecond: swings, note: `${fmt(swings)} attacks per second at ${fmt(sheetValue('characterAttackSpeedModifier'))}% attack speed` };
+    return { perSecond: casts, note: `${fmt(casts)} casts per second at ${fmt(sheetValue('characterSpellCastSpeedModifier'))}% casting speed` };
+  };
   const weaponHit = runDamage(playerPool, [[], player.conversions], playerBonus);
   if (weaponHit.lines.length) {
     const held = items.filter((i) => i.slot === 'mainhand' || i.slot === 'offhand').map((i) => i.name);
     const notes = ['100% weapon damage', 'flat damage from every equipped item and active skill counts as weapon damage'];
     if (held.length) notes.unshift(held.join(' + '));
-    attacks.push(attackRow('weapon', 'Weapons', { name: 'Weapon attack', weaponPct: 100, notes, damage: weaponHit }));
+    attacks.push(attackRow('weapon', 'Weapons', { name: 'Weapon attack', weaponPct: 100, notes, damage: weaponHit }, useRate(100)));
   }
   const order = (s: SkillState) => (s.kind === 'class' ? 0 : s.kind === 'item' ? 1 : 2);
   const sorted = [...skills.values()].sort((a, b) => order(a) - order(b));
@@ -850,6 +954,13 @@ export function simulate(db: GameDB, build: Build): SimResult {
       lines,
       petLines,
     };
+    // debuffs: a modifier lands where its base skill lands; pet abilities are listed with the pet
+    if (s.cls !== 'SkillSecondary_PetModifier' && !isSpawn(s.statRec)) {
+      const hits = (x: SkillState) => isDebuff(x) || targetsEnemy(x.rec) || targetsEnemy(x.linked);
+      const onEnemy = hits(s) || (!!s.parent && hits(s.parent));
+      const effects = [...new Set([s.rec, s.statRec])].flatMap((r) => debuffEffects(r, s.level, onEnemy));
+      if (effects.length) debuffSources.push({ owner: 'You', name: s.parent ? `${s.parent.name}: ${s.name}` : s.name, via: s.source.detail && s.kind === 'item' ? `${s.group}, ${s.source.detail}` : s.group, level: s.level, effects });
+    }
     const isAttack = !MODIFIER_CLASS.test(s.cls) && !ALWAYS_ON.test(s.cls) && !isSpawn(s.statRec);
     if (isAttack) {
       const own = new Bag();
@@ -879,7 +990,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
         const notes: string[] = [];
         if (weaponPct) notes.push(`${fmt(weaponPct)}% weapon damage`);
         view.attack = { name: s.name, record: s.path, level: s.level, weaponPct, cooldown: num(s.statRec.skillCooldownTime, s.level) || undefined, notes, damage };
-        if (damage.lines.length) attacks.push(attackRow(s.path, s.group, view.attack));
+        if (damage.lines.length) attacks.push(attackRow(s.path, s.group, view.attack, useRate(weaponPct, view.attack.cooldown, s.proc)));
       }
     }
     skillViews.push(view);
@@ -934,6 +1045,34 @@ export function simulate(db: GameDB, build: Build): SimResult {
     });
   }
 
+  // debuffs that sit on gear (not on a skill), for the character and as bonuses to all pets
+  const gearDebuffs = (bag: Bag, owner: string, via: string) => {
+    const bySource = new Map<string, Rec>();
+    for (const [k, l] of bag.stats) {
+      if (!k.startsWith('offensive')) continue;
+      for (const c of l) {
+        if (!['item', 'set'].includes(c.source.kind)) continue;
+        const r = bySource.get(c.source.name) ?? {};
+        r[k] = num(r[k]) + c.value;
+        bySource.set(c.source.name, r);
+      }
+    }
+    for (const [name, r] of bySource) {
+      const effects = debuffEffects(r, 1, false);
+      if (effects.length) debuffSources.push({ owner, name, via, effects });
+    }
+  };
+  gearDebuffs(player, 'You', 'equipment');
+  gearDebuffs(petBag, 'All pets', 'bonus to all pets');
+  const seenPetDebuff = new Set<string>();
+  for (const p of pets)
+    for (const v of p.variants)
+      for (const d of v.debuffs) {
+        const k = `${d.owner}|${d.name}|${d.level}`;
+        if (!seenPetDebuff.has(k)) debuffSources.push(d);
+        seenPetDebuff.add(k);
+      }
+
   const petBonuses: StatValue[] = petBag.keys().map((k) => {
     const kl = keyLabel(k);
     return stat(k, kl.label, kl.unit, petBag.sum(k), petBag.list(k));
@@ -958,6 +1097,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     petBonuses,
     petConversions: petBag.conversions.filter((c) => c.pct),
     petSummary: summarizePets(pets),
+    debuffs: summarizeDebuffs(debuffSources),
     warnings,
   };
 }
@@ -1115,6 +1255,7 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
   extractStats(pr, 1, petSrc, bag);
   const passives: PetVariant['passives'] = [];
   const attackSkills: { rec: Rec; level: number; name: string; path: string }[] = [];
+  const debuffs: DebuffSource[] = [];
   for (let i = 1; i <= 40; i++) {
     const p = str(pr['skillName' + i]).toLowerCase();
     if (!p) continue;
@@ -1127,6 +1268,9 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
     const sname = db.tag(sr.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(sr.FileDescription) || p.split('/').pop()!.replace('.dbr', '');
     const cls = str(sr.Class);
     const src: Source = ov ? { ...ov.source, detail: `level ${level}` } : { kind: 'petskill', name: sname, detail: `level ${level}` };
+    const onEnemy = targetsEnemy(sr) || targetsEnemy(linked);
+    const effects = [sr, linked].flatMap((r) => (r ? debuffEffects(r, level, onEnemy) : []));
+    if (effects.length) debuffs.push({ owner: name, name: sname.replace(/^petskill_/, '').replace(/_/g, ' '), via: 'pet ability', level, effects });
     if (cls === 'Skill_Passive' || cls === 'SkillBuff_Passive') {
       extractStats(sr, level, src, bag);
       passives.push({ name: sname, level, lines: recLines(sr, level, src) });
@@ -1243,7 +1387,7 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
   }
   const damage = sortedTypes(perType);
   const dps = damage.reduce((a, t) => a + t.total, 0);
-  return { record: pr._path!, name, share, level: lvl, stats, resistances, attacks, dpsEstimate: dps, damage, passives };
+  return { record: pr._path!, name, share, level: lvl, stats, resistances, attacks, dpsEstimate: dps, damage, passives, debuffs };
 }
 
 /** Timing / targeting fields of a skill record (kept when its stats come from a linked buff record). */

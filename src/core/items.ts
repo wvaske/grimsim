@@ -2,7 +2,7 @@ import type { Rec } from './arz.ts';
 import { num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
 import { extractSkillBonuses, extractStats, type SkillBonuses } from './engine/collect.ts';
-import { bagLines } from './engine/sim.ts';
+import { bagLines, grantedSkill, type GrantedSkill } from './engine/sim.ts';
 
 /** Where an item can go. Weapons carry their weapon kind in `subtype`. */
 export type ItemType = 'head' | 'shoulders' | 'chest' | 'hands' | 'legs' | 'feet' | 'waist' | 'amulet' | 'ring' | 'medal' | 'weapon' | 'offhand' | 'shield' | 'relic' | 'component' | 'augment' | 'prefix' | 'suffix';
@@ -24,6 +24,8 @@ export interface ItemEntry {
   /** "+2 to Raise Skeletons" style lines. */
   skills: string[];
   grants?: string;
+  /** Details of the granted skill. */
+  skill?: GrantedSkill;
   lines: string[];
   petLines: string[];
   /** Lower-case text for searching: name, set, skill names, granted skill. */
@@ -104,6 +106,7 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
     petStats: sums(pet),
     skills,
     grants,
+    skill: grantedSkill(db, rec, 1),
     lines: bagLines(bag),
     petLines: bagLines(pet),
     text: [name, set, grants, ...skills, subtype].filter(Boolean).join(' ').toLowerCase(),
