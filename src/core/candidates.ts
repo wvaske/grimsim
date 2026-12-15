@@ -70,6 +70,7 @@ const ARMOR_SLOT: Record<string, Slot> = {
   ArmorJewelry_Medal: 'medal',
   ItemArtifact: 'relic',
 };
+// every two-handed weapon class in the game ends in 2h (Sword2h, Axe2h, Mace2h, Spear2h, Ranged2h)
 const twoHanded = (cls: string) => /2h$/i.test(cls);
 const classOf = (db: GameDB, record?: string) => String(db.get(record ?? '')?.Class ?? '');
 

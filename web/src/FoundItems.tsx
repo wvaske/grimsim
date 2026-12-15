@@ -58,7 +58,10 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
 
   useEffect(() => setSource(fixedSource ?? sourceFor(charId, chars)), [charId, chars.length, fixedSource]);
   useEffect(() => {
-    if (!open || !source) return;
+    if (!open || !source) {
+      setRes(undefined);
+      return;
+    }
     let stale = false;
     setBusy(true);
     // wait for a pause in the changes: every answer tries each item on the build
@@ -66,7 +69,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
       api
         .candidates(build, source, keep)
         .then((r) => !stale && (setRes(r), setError(''), onLoaded?.(r)))
-        .catch((e) => !stale && setError((e as Error).message))
+        .catch((e) => !stale && (setRes(undefined), setError((e as Error).message)))
         .finally(() => !stale && setBusy(false));
     }, 300);
     return () => {
@@ -159,7 +162,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
           {!source && <div className="meta">Choose the game save whose bags and stash to look through.</div>}
           {res && (
             <div className="meta">
-              {res.found} items found, {res.wearable} can be worn, {list.length} shown. Damage is the simulator's estimate; your damage is your best attack per second.
+              {res.found} items found, {res.wearable} can be worn, {list.length > 200 ? `the first 200 of ${list.length}` : list.length} shown. Damage is the simulator's estimate; your damage is your best attack per second.
             </div>
           )}
           {res && list.length > 0 && (
@@ -212,7 +215,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                           </td>
                           <td>
                             {onChange && (
-                              <button className="ghost" onClick={(e) => (e.stopPropagation(), wear(c))}>
+                              <button className="ghost" disabled={busy} title={busy ? 'Checking against the build as it is now…' : undefined} onClick={(e) => (e.stopPropagation(), wear(c))}>
                                 Wear
                               </button>
                             )}

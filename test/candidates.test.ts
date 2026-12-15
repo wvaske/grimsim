@@ -32,6 +32,7 @@ test('items in bags and stash are tried on the build', { skip: !existsSync(`${GA
   const r = await candidates(db, build, found);
   assert.deepEqual(r.now, metricsOf(simulate(db, build)));
   assert.ok(r.wearable > 0 && r.wearable <= r.found && r.items.length <= r.wearable);
+  assert.ok(r.items.length > 0);
   // sorted best first, and each one's numbers are those of the build with exactly that change made
   for (let i = 1; i < r.items.length; i++) assert.ok(r.items[i - 1].score >= r.items[i].score);
   for (const c of [r.items[0], r.items[r.items.length - 1]]) {

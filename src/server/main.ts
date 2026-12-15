@@ -302,8 +302,10 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     if (problem) throw new HttpError(400, problem);
     if (typeof sent?.source !== 'string') throw new HttpError(400, 'source must be the id of a game save');
     const file = characterFile(sent.source);
+    // the time of the bytes that are read, taken before the long scan
+    const modified = statSync(file).mtimeMs;
     const save = parseCharacter(readFileSync(file));
-    return { ...(await candidates(needDb(), sent.build as Build, foundItems(save, sharedStash(file, !!save.hardcore)), { keepAttachments: sent.keepAttachments === true })), source: sent.source, modified: statSync(file).mtimeMs };
+    return { ...(await candidates(needDb(), sent.build as Build, foundItems(save, sharedStash(file, !!save.hardcore)), { keepAttachments: sent.keepAttachments === true })), source: sent.source, modified };
   }
   if (p === '/api/items/search' && req.method === 'POST') {
     const q = await body(req);
