@@ -93,7 +93,7 @@ export interface Candidates {
 
 const placeName = (f: FoundItem) => (f.where === 'bag' ? `Bag ${f.tab}` : f.where === 'stash' ? `Your stash, tab ${f.tab}` : `Shared stash, tab ${f.tab}`);
 
-const PARTS = ['base', 'prefix', 'suffix', 'modifier', 'component', 'relicBonus', 'augment'] as const;
+const PARTS = ['base', 'prefix', 'suffix', 'ascendant', 'modifier', 'component', 'relicBonus', 'augment'] as const;
 
 /** The bonuses an item as worn gives to single skills that the build has points in. */
 export function skillBonusesFor(db: GameDB, build: Build, ref: ItemRef): string[] {

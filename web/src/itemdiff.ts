@@ -57,7 +57,7 @@ export interface DiffSection {
   rows: DiffRow[];
 }
 
-const ROLES = ['base', 'prefix', 'suffix', 'modifier', 'component', 'relic bonus', 'augment'];
+const ROLES = ['base', 'prefix', 'suffix', 'ascended affix', 'crafting bonus', 'component', 'completion bonus', 'augment'];
 
 /**
  * A new item beside what it replaces, part by part (the item itself, affixes, component, augment).
