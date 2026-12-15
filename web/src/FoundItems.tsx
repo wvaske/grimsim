@@ -86,7 +86,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
     if (!res) return [];
     // every word must be somewhere on the item: its name, its parts and their lines, where it lies
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-    const hay = (c: Candidate) => [c.item.name, c.item.rarity, c.item.set ?? '', ...c.places, ...c.item.parts.flatMap((p) => [p.name, ...p.lines])].join('\n').toLowerCase();
+    const hay = (c: Candidate) => [c.item.name, c.item.rarity, c.item.set ?? '', ...c.places, ...c.skillBonuses, ...c.item.parts.flatMap((p) => [p.name, ...p.lines])].join('\n').toLowerCase();
     return res.items
       .filter((c) => (!words.length || ((h) => words.every((w) => h.includes(w)))(hay(c))) && (!only || only(c)) && (!slot || c.item.slot.replace(/\d$/, '') === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse') && (!mySkills || c.skillBonuses.length > 0))
       .sort((a, b) => sortValue(b, res.now, sort) - sortValue(a, res.now, sort));
