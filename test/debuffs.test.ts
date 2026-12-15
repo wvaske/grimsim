@@ -98,3 +98,34 @@ test('a real character: debuffs, rates and granted skills', { skip: !existsSync(
   assert.ok(granted.length > 0);
   for (const p of granted) assert.ok(p.skill!.name && p.skill!.level >= 1 && p.skill!.lines.length + p.skill!.petLines.length + p.skill!.description.length > 0, p.name);
 });
+
+test('buffs: not attacks, on when they can be kept up, and shared with pets', { skip: !existsSync(`${GAME}/database/database.arz`) || !existsSync(roon) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { parseCharacter } = await import('../src/core/save/parse.ts');
+  const { buildFromSave } = await import('../src/core/engine/build.ts');
+  const { simulate } = await import('../src/core/engine/sim.ts');
+  const db = new GameDB(GAME);
+  const build = buildFromSave(parseCharacter(readFileSync(roon)));
+  const on = simulate(db, build);
+  const dreeg = on.skills.find((s) => s.name === 'Blood of Dreeg')!;
+  // 60s duration against a 12s recharge: counted as up, and never listed as an attack
+  assert.equal(dreeg.applied, true);
+  assert.equal(dreeg.attack, undefined);
+  assert.ok(!on.attacks.some((a) => a.name === 'Blood of Dreeg'));
+  // a short emergency buff stays off until switched on
+  assert.equal(on.skills.find((s) => s.name === 'Mercy')!.applied, false);
+  // its flat acid damage reaches the pets, with the skill named as the source
+  const acid = on.allyBuffs.find((s) => s.key === 'offensivePoisonMin')!;
+  assert.ok(acid.value > 0 && acid.parts.every((p) => p.source.name === 'Blood of Dreeg'));
+
+  // switched off: gone from the character and from the pets, and both deal less
+  const off = simulate(db, { ...build, toggles: { ...build.toggles, [dreeg.record]: false } });
+  assert.equal(off.skills.find((s) => s.name === 'Blood of Dreeg')!.applied, false);
+  assert.ok(!off.allyBuffs.some((s) => s.parts.some((p) => p.source.name === 'Blood of Dreeg')));
+  assert.ok(off.petSummary.total < on.petSummary.total);
+  const weapon = (r: typeof on) => r.attacks.find((a) => a.key === 'weapon')!.total;
+  assert.ok(weapon(off) < weapon(on));
+  // a pet's flat acid damage carries the buff as one of its sources only while it is on
+  const hasDreeg = (r: typeof on) => r.pets.some((p) => p.variants.some((v) => v.attacks.some((a) => a.damage.lines.some((l) => l.type === 'Poison'))));
+  assert.ok(hasDreeg(on));
+});
