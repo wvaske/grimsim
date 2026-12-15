@@ -112,12 +112,13 @@ export function skillBonusesFor(db: GameDB, build: Build, ref: ItemRef): string[
     const rec = db.get(ref[k] ?? '');
     if (rec) extractSkillBonuses(rec, { kind: 'item', name: '' }, sb);
   }
-  const levels = new Map<string, number>();
-  const add = (label: string, n: number) => levels.set(label, (levels.get(label) ?? 0) + n);
-  for (const s of sb.skills) if (has.has(s.skill)) add(skillDisplayName(db, s.skill), s.levels);
-  for (const m of sb.masteries) if ([...folders].some((f) => m.mastery.startsWith(f))) add(`all skills in ${skillDisplayName(db, m.mastery)}`, m.levels);
-  if (folders.size > 0) for (const a of sb.all) add('all skills', a.levels);
-  return [...levels].map(([label, n]) => `+${n} to ${label}`);
+  // summed by what the bonus is to (a skill's record, a mastery's record, or everything), named only when written out
+  const levels = new Map<string, { label: string; n: number }>();
+  const add = (key: string, label: () => string, n: number) => levels.set(key, { label: levels.get(key)?.label ?? label(), n: (levels.get(key)?.n ?? 0) + n });
+  for (const s of sb.skills) if (has.has(s.skill)) add('skill:' + s.skill, () => skillDisplayName(db, s.skill), s.levels);
+  for (const m of sb.masteries) if ([...folders].some((f) => m.mastery.startsWith(f))) add('mastery:' + m.mastery, () => `all skills in ${skillDisplayName(db, m.mastery)}`, m.levels);
+  if (folders.size > 0) for (const a of sb.all) add('all', () => 'all skills', a.levels);
+  return [...levels.values()].map(({ label, n }) => `+${n} to ${label}`);
 }
 
 /**
