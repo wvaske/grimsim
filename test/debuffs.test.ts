@@ -130,3 +130,41 @@ test('buffs: not attacks, on when they can be kept up, and shared with pets', { 
   assert.ok(fromDreeg(on).length > 0 && fromDreeg(on).every(Boolean));
   assert.ok(fromDreeg(off).every((x) => !x));
 });
+
+test('celestial powers count only when bound to a skill', { skip: !existsSync(`${GAME}/database/database.arz`) || !existsSync(roon) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { parseCharacter } = await import('../src/core/save/parse.ts');
+  const { buildFromSave } = await import('../src/core/engine/build.ts');
+  const { simulate } = await import('../src/core/engine/sim.ts');
+  const db = new GameDB(GAME);
+  const build = buildFromSave(parseCharacter(readFileSync(roon)));
+  const r = simulate(db, build);
+  const powers = r.skills.filter((s) => s.power);
+  assert.equal(powers.length, 5);
+  // every power in this save is bound, one of them to a skill granted by the relic
+  assert.ok(powers.every((p) => p.power!.boundTo && p.power!.boundToName));
+  assert.equal(powers.find((p) => p.name === 'Raise the Dead')!.power!.boundToName, 'Curse of Frailty');
+  assert.equal(powers.find((p) => p.name === 'Twin Fangs')!.power!.boundToName, 'Summon Skeletal Servant');
+  assert.ok(!r.warnings.some((w) => /not bound/.test(w)));
+  assert.ok(r.skills.find((s) => s.name === 'Curse of Frailty')!.bindable);
+  assert.ok(!powers.some((p) => p.bindable));
+
+  // unbind Raise the Dead: its skeletons, and its share of the pet damage, are gone
+  const raise = powers.find((p) => p.name === 'Raise the Dead')!;
+  const loose = structuredClone(build);
+  delete loose.bindings[raise.record];
+  const u = simulate(db, loose);
+  assert.deepEqual(u.skills.find((s) => s.record === raise.record)!.power, {});
+  assert.ok(u.warnings.some((w) => /Raise the Dead is not bound/.test(w)));
+  assert.ok(r.pets.some((p) => p.skill === raise.record) && !u.pets.some((p) => p.skill === raise.record));
+  assert.ok(u.petSummary.total < r.petSummary.total);
+  // bound to a skill the character does not have is the same as not bound
+  const wrong = structuredClone(build);
+  wrong.bindings[raise.record] = 'records/skills/playerclass01/nothere.dbr';
+  assert.ok(!simulate(db, wrong).pets.some((p) => p.skill === raise.record));
+  // an unbound attack power leaves the damage list
+  const fangs = powers.find((p) => p.name === 'Twin Fangs')!;
+  const noFangs = structuredClone(build);
+  delete noFangs.bindings[fangs.record];
+  assert.ok(r.attacks.some((a) => a.key === fangs.record) && !simulate(db, noFangs).attacks.some((a) => a.key === fangs.record));
+});

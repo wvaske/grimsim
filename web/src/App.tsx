@@ -261,7 +261,7 @@ export function App() {
               <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />
             </>
           )}
-          {tab === 'Devotions' && data && <Devotions build={data.build} onChange={change} />}
+          {tab === 'Devotions' && data && <Devotions build={data.build} sim={sim} onChange={change} />}
           {tab === 'Pets' && <Pets sim={sim} />}
           {tab === 'Damage' && <Damage sim={sim} />}
           {tab === 'Debuffs' && <Debuffs sim={sim} />}
@@ -565,6 +565,7 @@ function SkillRow({ s, onToggle }: { s: SkillView; onToggle: (record: string, on
           {s.name}
           {s.applied && <mark title="Its stats are counted on the character">active</mark>}
           {s.boundProc && <mark className="proc">{s.boundProc}</mark>}
+          {s.power && (s.power.boundTo ? <mark className="proc">on {s.power.boundToName}</mark> : <mark className="unbound">not bound</mark>)}
         </span>
         <span className="value">
           {s.level}

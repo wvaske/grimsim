@@ -290,3 +290,8 @@ table.debufflist .line.res { color: var(--good); }
 .filters { display: inline-flex; gap: 6px; align-items: center; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--dim); }
 .filters button.on { color: var(--accent); border-color: var(--accent); }
 .petsummary table.sortable thead th:not(:has(button)) { padding: 5px 8px; }
+mark.unbound { background: #4a2a22; color: var(--bad); }
+.powers label { display: grid; gap: 2px; margin-bottom: 6px; font-size: 12.5px; }
+.powers label small { color: var(--dim); }
+.powers select { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; color: var(--text); min-width: 0; width: 100%; }
+.powers .unboundrow span { color: var(--bad); }
