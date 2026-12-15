@@ -101,7 +101,7 @@ test('game art and layouts', { skip: !existsSync(`${GAME}/resources/UI.arc`) && 
 });
 
 test('skill links follow the row and hang transmuters off it', async () => {
-  const { skillLinks } = await import('../src/core/layout.ts');
+  const { skillLinks } = await import('../src/core/skilllinks.ts');
   const node = (record: string, x: number, y: number, parent?: string) => ({ record, name: record, description: '', icon: '', x, y, circular: false, maxLevel: 1, ultimateLevel: 1, masteryLevel: 1, cls: '', parent });
   const links = skillLinks([node('base', 100, 100), node('far', 400, 100, 'base'), node('mid', 200, 100, 'base'), node('trans', 300, 140, 'base'), node('beyond', 500, 60, 'base'), node('alone', 100, 300), node('orphan', 200, 300, 'missing')]);
   const of = (r: string) => links.find((l) => l.to.record === r)!;

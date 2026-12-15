@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { skillLinks, type MasteryLayout, type SkillNode } from '../../src/core/layout.ts';
+import type { MasteryLayout, SkillNode } from '../../src/core/layout.ts';
+import { skillLinks } from '../../src/core/skilllinks.ts';
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import type { Build } from '../../src/core/engine/types.ts';
 import { api, tex } from './api.ts';
