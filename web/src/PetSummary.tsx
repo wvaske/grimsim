@@ -13,6 +13,7 @@ const COLUMNS: { key: SortKey; label: string; title: string }[] = [
   { key: 'total', label: 'Total damage', title: 'Damage per second of one pet after % bonuses' },
   { key: 'all', label: 'All summoned', title: 'Total damage per second times the number summoned' },
 ];
+const signed = (v: number) => `${v < 0 ? '−' : '+'}${n(Math.abs(v))}%`;
 const sortValue = (r: PetSummaryRow, k: SortKey): number | string => (k === 'all' ? r.total * r.count : r[k]);
 
 function TypeBreakdown({ types, total }: { types: PetDamageType[]; total: number }) {
@@ -35,7 +36,7 @@ function TypeBreakdown({ types, total }: { types: PetDamageType[]; total: number
               {t.type.startsWith('Slow') && <small> over time</small>}
             </td>
             <td>{n(t.base, 1)}</td>
-            <td>{t.base > 0 ? `+${n((t.total / t.base - 1) * 100)}%` : ''}</td>
+            <td>{t.base > 0 ? signed((t.total / t.base - 1) * 100) : ''}</td>
             <td>{n(t.total, 1)}</td>
             <td>
               <span className="sharebar">
@@ -101,7 +102,7 @@ export function PetDamageTable({ summary }: { summary: PetSummary }) {
                   </td>
                   <td>{r.count}</td>
                   <td>{n(r.base)}</td>
-                  <td>+{n(r.bonusPct)}%</td>
+                  <td>{signed(r.bonusPct)}</td>
                   <td>{n(r.total)}</td>
                   <td>
                     <b>{n(r.total * r.count)}</b>
@@ -122,8 +123,8 @@ export function PetDamageTable({ summary }: { summary: PetSummary }) {
           <tr>
             <td>All pets</td>
             <td>{summary.rows.reduce((a, r) => a + r.count, 0)}</td>
-            <td>{n(summary.base)}</td>
-            <td>+{n(summary.bonusPct)}%</td>
+            <td />
+            <td title={`${n(summary.base)} base damage per second for all summoned`}>{signed(summary.bonusPct)}</td>
             <td />
             <td>
               <b>{n(summary.total)}</b>
@@ -153,7 +154,7 @@ export function PetOverview({ sim, onOpen }: { sim: SimResult; onOpen: () => voi
         <b>{n(s.total)}</b> damage per second <small>all {s.rows.reduce((a, r) => a + r.count, 0)} summoned, rough estimate</small>
       </div>
       <div className="meta">
-        {n(s.base)} base, +{n(s.bonusPct)}% from bonuses ·{' '}
+        {n(s.base)} base, {signed(s.bonusPct)} from bonuses ·{' '}
         <button className="link" onClick={() => setShowTypes((x) => !x)}>
           {showTypes ? 'hide damage types' : 'by damage type'}
         </button>
