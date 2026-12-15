@@ -178,6 +178,9 @@ export function queryProblem(q: unknown): string | undefined {
   return undefined;
 }
 
+/** Levels an item gives to a skill by name; only its own entries count, not what every object has. */
+const given = (e: ItemEntry, name: string) => (Object.hasOwn(e.skillLevels, name) ? e.skillLevels[name] : 0);
+
 export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; items: ItemEntry[] } {
   const words = (q.text ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   const val = (e: ItemEntry, key: string, pet?: boolean) => (pet ? e.petStats : e.stats)[key] ?? 0;
@@ -191,7 +194,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; 
       if (!v || (s.min != null && v < s.min)) return false;
     }
     if (q.skills?.length) {
-      const has = (s: { name: string; min?: number | null }) => (e.skillLevels[s.name] ?? 0) >= Math.max(s.min ?? 0, Number.MIN_VALUE);
+      const has = (s: { name: string; min?: number | null }) => given(e, s.name) >= Math.max(s.min ?? 0, Number.MIN_VALUE);
       if (!(q.anySkill ? q.skills.some(has) : q.skills.every(has))) return false;
     }
     for (const w of words) if (!e.text.includes(w) && !e.lines.some((l) => l.toLowerCase().includes(w)) && !e.petLines.some((l) => l.toLowerCase().includes(w)) && !((w === 'pet' || w === 'pets') && e.petLines.length > 0)) return false;
@@ -199,7 +202,8 @@ export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; 
   });
   const sort = q.sort ?? q.stats?.[0];
   // with no stat to sort by, the most levels of the skills asked for come first
-  const levels = (e: ItemEntry) => (q.skills ?? []).reduce((a, s) => a + (e.skillLevels[s.name] ?? 0), 0);
+  const asked = [...new Set((q.skills ?? []).map((s) => s.name))];
+  const levels = (e: ItemEntry) => asked.reduce((a, name) => a + given(e, name), 0);
   hits.sort((a, b) => (sort ? val(b, sort.key, sort.pet) - val(a, sort.key, sort.pet) : levels(b) - levels(a)) || b.level - a.level || a.name.localeCompare(b.name));
   return { total: hits.length, items: hits.slice(0, q.limit ?? 200) };
 }

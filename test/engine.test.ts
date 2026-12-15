@@ -108,6 +108,11 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   const either = searchItems(ix, { skills: two, anySkill: true, limit: 5000 }).total;
   assert.ok(either > rs.total && both < rs.total);
   assert.equal(searchItems(ix, { skills: [{ name: 'constructor' }] }).total, 0);
+  // a name every object has neither matches nor upsets the order; asking twice for a skill does not count it twice
+  const odd = searchItems(ix, { skills: [{ name: 'toString' }, { name: 'Raise Skeletons' }], anySkill: true, limit: 5000 });
+  assert.deepEqual(odd.items.map((e) => e.record), rs.items.map((e) => e.record));
+  const twice = searchItems(ix, { skills: [two[0], two[0], two[1]], anySkill: true, limit: 5000 });
+  assert.deepEqual(twice.items.map((e) => e.record), searchItems(ix, { skills: two, anySkill: true, limit: 5000 }).items.map((e) => e.record));
   assert.ok(queryProblem({ skills: [{ name: 1 }] }) && queryProblem({ anySkill: 'yes' }) && !queryProblem({ skills: [{ name: 'x', min: 2 }], anySkill: true }));
 });
 
