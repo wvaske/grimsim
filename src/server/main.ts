@@ -7,7 +7,7 @@ import type { StashSave } from '../core/save/types.ts';
 import { candidates, foundItems } from '../core/candidates.ts';
 import { buildFromSave } from '../core/engine/build.ts';
 import { simulate } from '../core/engine/sim.ts';
-import type { Build } from '../core/engine/types.ts';
+import { SLOTS, type Build, type Slot } from '../core/engine/types.ts';
 import { buildItemIndex, queryProblem, searchItems, skillOptions, type ItemEntry, type ItemQuery } from '../core/items.ts';
 import { keyLabel } from '../core/engine/labels.ts';
 import { Assets } from '../core/assets.ts';
@@ -305,15 +305,16 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   }
   if (p === '/api/live') return live(url.searchParams.get('id') ?? '');
   if (p === '/api/candidates' && req.method === 'POST') {
-    const sent = (await body(req)) as { build?: unknown; source?: unknown; keepAttachments?: unknown } | null;
+    const sent = (await body(req)) as { build?: unknown; source?: unknown; keepAttachments?: unknown; slot?: unknown } | null;
     const problem = buildProblem(sent?.build);
     if (problem) throw new HttpError(400, problem);
     if (typeof sent?.source !== 'string') throw new HttpError(400, 'source must be the id of a game save');
+    if (sent.slot !== undefined && !(SLOTS as readonly unknown[]).includes(sent.slot)) throw new HttpError(400, 'slot must be an equipment slot');
     const file = characterFile(sent.source);
     // the time of the bytes that are read, taken before the long scan
     const modified = statSync(file).mtimeMs;
     const save = parseCharacter(readFileSync(file));
-    return { ...(await candidates(needDb(), sent.build as Build, foundItems(save, sharedStash(file, !!save.hardcore)), { keepAttachments: sent.keepAttachments === true })), source: sent.source, modified };
+    return { ...(await candidates(needDb(), sent.build as Build, foundItems(save, sharedStash(file, !!save.hardcore)), { keepAttachments: sent.keepAttachments === true, slot: sent.slot as Slot | undefined })), source: sent.source, modified };
   }
   if (p === '/api/items/search' && req.method === 'POST') {
     const q = await body(req);

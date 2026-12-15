@@ -351,3 +351,5 @@ mark.unbound { background: #4a2a22; color: var(--bad); }
 .statfilter input.unknown { border-color: var(--warn); }
 .line.skillbonus.wanted { font-weight: 600; color: #c8ecff; }
 .itemdb .anyskill { margin-top: 6px; font-size: 12px; }
+h3.or { margin: 14px 0 8px; }
+.found .controls .search { width: 240px; margin: 0; }

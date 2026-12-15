@@ -71,6 +71,15 @@ test('items in bags and stash are tried on the build', { skip: !existsSync(`${GA
   assert.deepEqual(skillPointChange(sim0, sim0), { gained: 0, lost: 0, changes: [] });
   // with this save some item moves a skill level; another save need not
   if (Object.values(build.skills).some((p) => p > 0)) assert.ok(r.items.every((c) => c.skillPoints.gained >= 0 && c.skillPoints.lost >= 0));
+  // for one slot: only items that go there, each worn in that slot
+  const ring2 = await candidates(db, build, found, { slot: 'ring2' });
+  assert.ok(ring2.items.length > 0 && ring2.items.every((c) => c.equip.ring2 && c.item.slot === 'ring2' && c.item.itemClass === 'ArmorJewelry_Ring'));
+  const heads = await candidates(db, build, found, { slot: 'head' });
+  assert.ok(heads.items.every((c) => c.item.slot === 'head') && heads.wearable < r.wearable);
+  // mastery-wide and all-skills bonuses count when the build has points in a skill they reach
+  const wide = r.items.filter((c) => c.skillBonuses.some((l) => / to all skills/.test(l)));
+  assert.ok(wide.length > 0);
+  for (const c of wide) for (const l of c.skillBonuses) assert.ok(c.item.parts.some((p) => p.lines.some((x) => x.toLowerCase().endsWith(l.replace(/^\+\d+ to /, '').toLowerCase()))), `${c.item.name}: ${l}`);
   // the same item lying in two places is listed once; moving attachments keeps the old component
   assert.equal(new Set(r.items.map((c) => JSON.stringify(c.equip))).size, r.items.length);
   const kept = await candidates(db, build, found, { keepAttachments: true });

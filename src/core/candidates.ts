@@ -72,7 +72,7 @@ export interface Candidate {
   replaces: string[];
   /** What it would replace, as worn now. */
   replaced: ItemView[];
-  /** Its bonuses to skills the build has points in, e.g. "+2 to Raise Skeletons". Bonuses to a whole mastery or to all skills are not listed. */
+  /** Its bonuses that reach skills the build has points in, e.g. "+2 to Raise Skeletons", "+1 to all skills in Necromancer", "+1 to all skills". */
   skillBonuses: string[];
   /** Levels gained and lost on skills the build has points in, from every kind of bonus. */
   skillPoints: SkillPoints;
@@ -97,17 +97,28 @@ const placeName = (f: FoundItem) => (f.where === 'bag' ? `Bag ${f.tab}` : f.wher
 
 const PARTS = ['base', 'prefix', 'suffix', 'ascendant', 'modifier', 'component', 'relicBonus', 'augment'] as const;
 
-/** The bonuses an item as worn gives to single skills that the build has points in. */
+/**
+ * The skill bonuses of an item as worn that reach a skill the build has points in:
+ * to that skill itself, to every skill of its mastery, or to all skills.
+ */
 export function skillBonusesFor(db: GameDB, build: Build, ref: ItemRef): string[] {
-  const invested = new Set(Object.entries(build.skills).filter(([, points]) => points > 0).map(([path]) => path.toLowerCase()));
+  // skills with points, leaving out the constellations (no item bonus reaches those)
+  const invested = Object.entries(build.skills).filter(([path, points]) => points > 0 && !/\/devotion\//i.test(path)).map(([path]) => path.toLowerCase());
+  const has = new Set(invested);
+  // a mastery-wide bonus reaches the skills in the mastery's own folder, as in the simulation
+  const folders = new Set(invested.filter((p) => db.classOf(p) !== 'Skill_Mastery').map((p) => p.replace(/[^/]+$/, '')));
   const sb: SkillBonuses = { skills: [], masteries: [], all: [] };
   for (const k of PARTS) {
     const rec = db.get(ref[k] ?? '');
     if (rec) extractSkillBonuses(rec, { kind: 'item', name: '' }, sb);
   }
-  const levels = new Map<string, number>();
-  for (const s of sb.skills) if (invested.has(s.skill)) levels.set(s.skill, (levels.get(s.skill) ?? 0) + s.levels);
-  return [...levels].map(([skill, n]) => `+${n} to ${skillDisplayName(db, skill)}`);
+  // summed by what the bonus is to (a skill's record, a mastery's record, or everything), named only when written out
+  const levels = new Map<string, { label: string; n: number }>();
+  const add = (key: string, label: () => string, n: number) => levels.set(key, { label: levels.get(key)?.label ?? label(), n: (levels.get(key)?.n ?? 0) + n });
+  for (const s of sb.skills) if (has.has(s.skill)) add('skill:' + s.skill, () => skillDisplayName(db, s.skill), s.levels);
+  for (const m of sb.masteries) if ([...folders].some((f) => m.mastery.startsWith(f))) add('mastery:' + m.mastery, () => `all skills in ${skillDisplayName(db, m.mastery)}`, m.levels);
+  if (folders.size > 0) for (const a of sb.all) add('all', () => 'all skills', a.levels);
+  return [...levels.values()].map(({ label, n }) => `+${n} to ${label}`);
 }
 
 /**
@@ -115,7 +126,7 @@ export function skillBonusesFor(db: GameDB, build: Build, ref: ItemRef): string[
  * `keepAttachments` moves the component and augment of the replaced item onto the new one,
  * as the Equipment tab does; otherwise the item is worn as it lies.
  */
-export async function candidates(db: GameDB, build: Build, found: FoundItem[], opts: { keepAttachments?: boolean } = {}): Promise<Candidates> {
+export async function candidates(db: GameDB, build: Build, found: FoundItem[], opts: { keepAttachments?: boolean; /** Only ways of wearing an item that put it in this slot. */ slot?: Slot } = {}): Promise<Candidates> {
   const base = simulate(db, build);
   const now = metricsOf(base);
   const byRef = new Map<string, { ref: ItemRef; places: string[] }>();
@@ -129,7 +140,7 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
   let wearable = 0;
   let sims = 0;
   for (const { ref, places } of byRef.values()) {
-    const ways = placements(classOf(db, ref.base), build, db);
+    const ways = placements(classOf(db, ref.base), build, db).filter((w) => !opts.slot || w[opts.slot] === 'item');
     if (!ways.length) continue;
     wearable++;
     let best: Candidate | undefined;
