@@ -298,14 +298,16 @@ function recLines(rec: Rec, level: number, src: Source): string[] {
 export function skillLines(db: GameDB, rec: Rec, level: number, src: Source): { lines: string[]; petLines: string[] } {
   const buff = db.get(str(rec.buffSkillName));
   const petSkill = db.get(str(rec.petSkillName));
-  let lines: string[];
-  if (!buff && petSkill) {
-    const petBuff = db.get(str(petSkill.buffSkillName));
-    lines = recLines(petBuff ? { ...petBuff, ...pickNonStat(petSkill) } : petSkill, level, src);
-  } else lines = recLines(buff ?? rec, level, src);
+  // a skill and its buff record can both carry numbers (the skill its recharge and cost, the buff its stats): show both
+  const both = (skill: Rec, itsBuff: Rec | undefined) => (itsBuff ? [...new Set([...recLines(skill, level, src), ...recLines(itsBuff, level, src)])] : recLines(skill, level, src));
+  const petBuff = !buff && petSkill ? db.get(str(petSkill.buffSkillName)) : undefined;
+  const lines = !buff && petSkill ? both(petSkill, petBuff) : both(rec, buff);
   const petLines: string[] = [];
-  for (const r of [rec, buff ?? petSkill]) {
-    const pb = r && db.get(str(r.petBonusName));
+  const seen = new Set<string>();
+  for (const r of [rec, buff ?? petSkill, petBuff]) {
+    const name = r && str(r.petBonusName).toLowerCase();
+    const pb = name && !seen.has(name) ? db.get(name) : undefined;
+    if (name) seen.add(name);
     if (pb) petLines.push(...recLines(pb, level, src));
   }
   return { lines, petLines };
