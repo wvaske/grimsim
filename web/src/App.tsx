@@ -684,6 +684,13 @@ function Pets({ sim }: { sim: SimResult }) {
             </div>
           )}
         </Panel>
+        {sim.allyBuffs.length > 0 && (
+          <Panel title="Your buffs on pets" aside="active buffs with a radius">
+            {sim.allyBuffs.map((s) => (
+              <Stat key={s.key} s={s} />
+            ))}
+          </Panel>
+        )}
       </aside>
       <div className="summons">
         {sim.pets.map((p) => (

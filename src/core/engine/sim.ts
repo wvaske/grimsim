@@ -235,6 +235,8 @@ export interface SimResult {
   petBonuses: StatValue[];
   petConversions: { from: string; to: string; pct: number; source: Source }[];
   petSummary: PetSummary;
+  /** Stats of the character's active buffs that also land on pets (already included in the pets' numbers). */
+  allyBuffs: StatValue[];
   /** Everything the character and the pets can put on an enemy, and the resistance reduction it adds up to. */
   debuffs: DebuffSummary;
   warnings: string[];
@@ -693,6 +695,8 @@ export function simulate(db: GameDB, build: Build): SimResult {
   }
 
   // which skills apply their stats to the character
+  /** Stats of the character's active buffs that also land on allies. */
+  const allyBag = new Bag();
   const explicit = (s: SkillState) => build.toggles[s.path];
   for (const s of skills.values()) {
     if (MODIFIER_CLASS.test(s.cls) && s.parent) continue; // decided with the parent below
@@ -700,7 +704,11 @@ export function simulate(db: GameDB, build: Build): SimResult {
     // buffs, auras and conditional passives can be switched on or off; attacks and summons cannot
     const buffLike = /Buff|PassiveOn|Shield/.test(s.cls) || !!s.rec.petBonusName || !!s.linked?.petBonusName;
     s.toggleable = !/^(Skill_Mastery|Skill_Passive)$/.test(s.cls) && buffLike && !isDebuff(s) && !isSpawn(s.statRec) && hasCharacterStats(s.statRec, db);
-    s.applied = !isDebuff(s) && (explicit(s) ?? def);
+    // a buff the player casts counts as up when it can be kept up: it lasts at least as long as it takes to recharge
+    const duration = num(s.rec.skillActiveDuration, s.level) || num(s.statRec.skillActiveDuration, s.level);
+    const recharge = num(s.rec.skillCooldownTime, s.level) || num(s.statRec.skillCooldownTime, s.level);
+    const keptUp = s.toggleable && !s.proc && s.kind !== 'devotion' && /^Skill_Buff/.test(s.cls) && duration > 0 && duration >= recharge;
+    s.applied = !isDebuff(s) && (explicit(s) ?? (def || keptUp));
   }
   // only one exclusive skill can be active
   const excl = [...skills.values()].filter((s) => s.applied && (num(s.rec.exclusiveSkill) || num(s.linked?.exclusiveSkill)));
@@ -721,6 +729,11 @@ export function simulate(db: GameDB, build: Build): SimResult {
     // a modifier of an attack skill changes that skill, not the character sheet
     const affectsCharacter = !s.parent || ALWAYS_ON.test(s.parent.cls) || s.parent.applied;
     if (affectsCharacter && !isSpawn(s.statRec)) extractStats(s.statRec, s.level, src, player, { skip: (k) => k === 'petLimit' || k === 'petBurstSpawn' });
+    // a buff with a radius lands on allies too, so pets get it (with its modifiers) as well
+    const radiusBuff = (x: SkillState) => /^Skill_BuffRadius/.test(x.cls) && !isDebuff(x);
+    if (affectsCharacter && !isSpawn(s.statRec) && (radiusBuff(s) || (!!s.parent && radiusBuff(s.parent)))) {
+      extractStats(s.statRec, s.level, { ...src, detail: join(src.detail, 'buff on allies') }, allyBag, { skip: (k) => k === 'petLimit' || k === 'petBurstSpawn' || /^skill|Mana/.test(k) });
+    }
     addPetBonus(s.rec, s.level, src);
     if (s.linked && s.linked !== s.rec) addPetBonus(s.linked, s.level, src);
   }
@@ -961,7 +974,9 @@ export function simulate(db: GameDB, build: Build): SimResult {
       const effects = [...new Set([s.rec, s.statRec])].flatMap((r) => debuffEffects(r, s.level, onEnemy));
       if (effects.length) debuffSources.push({ owner: 'You', name: s.parent ? `${s.parent.name}: ${s.name}` : s.name, via: s.source.detail && s.kind === 'item' ? `${s.group}, ${s.source.detail}` : s.group, level: s.level, effects });
     }
-    const isAttack = !MODIFIER_CLASS.test(s.cls) && !ALWAYS_ON.test(s.cls) && !isSpawn(s.statRec);
+    // a buff's flat damage is added to the attacks of whoever has the buff; the buff itself hits nothing
+    const isBuff = /^Skill_Buff/.test(s.cls) && !isDebuff(s);
+    const isAttack = !MODIFIER_CLASS.test(s.cls) && !ALWAYS_ON.test(s.cls) && !isSpawn(s.statRec) && !isBuff;
     if (isAttack) {
       const own = new Bag();
       extractStats(s.statRec, s.level, src, own);
@@ -1002,6 +1017,11 @@ export function simulate(db: GameDB, build: Build): SimResult {
   const playerDamageBag = new Bag();
   for (const [k, l] of player.stats) if (/^offensive\w*Modifier$/.test(k)) for (const c of l) playerDamageBag.add(k, c.value, c.source);
   playerDamageBag.conversions.push(...player.conversions);
+  // what a pet gets from its owner: bonuses to all pets plus the owner's buffs on allies. A pet that scales
+  // with the player already has the player's % damage and conversions, the buffs' included.
+  const petOwnerBag = petBag.clone();
+  petOwnerBag.merge(allyBag);
+  for (const [k, l] of allyBag.stats) if (!/^offensive\w*Modifier$/.test(k)) for (const c of l) playerDamageBag.add(k, c.value, c.source);
   for (const s of sorted) {
     if (!isSpawn(s.statRec)) continue;
     const r = s.statRec;
@@ -1028,7 +1048,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
       }
       if (pr._class === 'PetPlayerScaling') scalesWithPlayer = true;
       const ps = pr._class === 'PetPlayerScaling';
-      variants.push(simulatePet(db, pr, d.weight / wsum, L, ps ? playerDamageBag : petBag, petSkillLevels, ps ? { cunPhys, cunDot, spiMag, spiDot, cun: cun.value, spi: spi.value, cunLabel: 'Player Cunning', spiLabel: 'Player Spirit' } : undefined));
+      variants.push(simulatePet(db, pr, d.weight / wsum, L, ps ? playerDamageBag : petOwnerBag, petSkillLevels, ps ? { cunPhys, cunDot, spiMag, spiDot, cun: cun.value, spi: spi.value, cunLabel: 'Player Cunning', spiLabel: 'Player Spirit' } : undefined));
     }
     if (!variants.length) continue;
     pets.push({
@@ -1095,8 +1115,12 @@ export function simulate(db: GameDB, build: Build): SimResult {
     attacks,
     pets,
     petBonuses,
-    petConversions: petBag.conversions.filter((c) => c.pct),
+    petConversions: petOwnerBag.conversions.filter((c) => c.pct),
     petSummary: summarizePets(pets),
+    allyBuffs: allyBag.keys().map((k) => {
+      const kl = keyLabel(k);
+      return stat(k, kl.label, kl.unit, allyBag.sum(k), allyBag.list(k));
+    }),
     debuffs: summarizeDebuffs(debuffSources),
     warnings,
   };
