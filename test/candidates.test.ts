@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { candidates, foundItems, judge, metricsOf, type Metrics } from '../src/core/candidates.ts';
+
+const GAME = process.env.GD_GAME ?? 'data/game';
+const roon = 'data/save/main/_Roon/player.gdc';
+
+test('judging a swap', () => {
+  const now: Metrics = { own: 1000, pets: 9000, health: 10000, oa: 2000, da: 2000, armor: 1000, resist: { Fire: 80, Cold: 50 } };
+  assert.equal(judge(now, now).verdict, 'same');
+  assert.equal(judge(now, now).score, 0);
+  assert.equal(judge(now, { ...now, health: 11000 }).verdict, 'better');
+  assert.equal(judge(now, { ...now, resist: { Fire: 80, Cold: 40 } }).verdict, 'worse');
+  assert.equal(judge(now, { ...now, pets: 9900, resist: { Fire: 70, Cold: 50 } }).verdict, 'mixed');
+  // damage counts by its share of all damage: doubling a small own attack is +10%, as is +11% on the pets
+  assert.ok(Math.abs(judge(now, { ...now, own: 2000 }).score - 10) < 1e-9);
+  // +10% health and 8 points of resistance lost: 10 - 8/4
+  assert.ok(Math.abs(judge(now, { ...now, health: 11000, resist: { Fire: 72, Cold: 50 } }).score - 8) < 1e-9);
+});
+
+test('items in bags and stash are tried on the build', { skip: !existsSync(`${GAME}/database/database.arz`) || !existsSync(roon) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { parseCharacter } = await import('../src/core/save/parse.ts');
+  const { buildFromSave } = await import('../src/core/engine/build.ts');
+  const { simulate } = await import('../src/core/engine/sim.ts');
+  const db = new GameDB(GAME);
+  const save = parseCharacter(readFileSync(roon));
+  const build = buildFromSave(save);
+  const found = foundItems(save);
+  assert.ok(found.some((f) => f.where === 'bag') && found.some((f) => f.where === 'stash'));
+  const r = await candidates(db, build, found);
+  assert.deepEqual(r.now, metricsOf(simulate(db, build)));
+  assert.ok(r.wearable > 0 && r.wearable <= r.found && r.items.length <= r.wearable);
+  assert.ok(r.items.length > 0);
+  // sorted best first, and each one's numbers are those of the build with exactly that change made
+  for (let i = 1; i < r.items.length; i++) assert.ok(r.items[i - 1].score >= r.items[i].score);
+  for (const c of [r.items[0], r.items[r.items.length - 1]]) {
+    const next = structuredClone(build);
+    for (const [slot, ref] of Object.entries(c.equip)) {
+      if (ref) next.equipment[slot as keyof typeof next.equipment] = ref;
+      else delete next.equipment[slot as keyof typeof next.equipment];
+    }
+    assert.deepEqual(c.after, metricsOf(simulate(db, next)), c.item.name);
+    assert.ok(c.places.length > 0);
+  }
+  // a two-handed weapon takes both hands; a shield is not offered while one is held
+  const twoHander = r.items.find((c) => /2h$/i.test(c.item.itemClass));
+  if (twoHander) assert.equal(twoHander.equip.offhand, build.equipment.offhand ? null : undefined);
+  if (twoHander) {
+    const holding = structuredClone(build);
+    Object.assign(holding.equipment, { mainhand: twoHander.equip.mainhand });
+    delete holding.equipment.offhand;
+    const again = await candidates(db, holding, found);
+    assert.ok(!again.items.some((c) => /^WeaponArmor_/.test(c.item.itemClass)));
+  }
+  // the same item lying in two places is listed once; moving attachments keeps the old component
+  assert.equal(new Set(r.items.map((c) => JSON.stringify(c.equip))).size, r.items.length);
+  const kept = await candidates(db, build, found, { keepAttachments: true });
+  const head = kept.items.find((c) => c.equip.head);
+  if (head && build.equipment.head) assert.equal(head.equip.head!.component, build.equipment.head.component);
+});

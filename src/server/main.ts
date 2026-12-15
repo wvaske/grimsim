@@ -1,8 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, normalize, resolve } from 'node:path';
+import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { GameDB } from '../core/gamedb.ts';
-import { parseCharacter } from '../core/save/parse.ts';
+import { parseCharacter, parseStash } from '../core/save/parse.ts';
+import type { StashSave } from '../core/save/types.ts';
+import { candidates, foundItems } from '../core/candidates.ts';
 import { buildFromSave } from '../core/engine/build.ts';
 import { simulate } from '../core/engine/sim.ts';
 import type { Build } from '../core/engine/types.ts';
@@ -97,6 +99,19 @@ function listCharacters(): CharEntry[] {
   if (config.saveDir) scan(config.saveDir, 'local');
   if (existsSync(REMOTE_MIRROR)) scan(REMOTE_MIRROR, 'ssh');
   return out.sort((a, b) => b.level - a.level);
+}
+
+/** The shared stash that goes with a character file (softcore or hardcore), when there is one. */
+function sharedStash(characterFile: string, hardcore: boolean): StashSave | undefined {
+  // <save>/main/_Name/player.gdc -> <save>/transfer.gst
+  const file = join(dirname(dirname(dirname(characterFile))), hardcore ? 'transfer.gsh' : 'transfer.gst');
+  if (!existsSync(file)) return undefined;
+  try {
+    return parseStash(readFileSync(file));
+  } catch (e) {
+    console.warn(`cannot read ${file}: ${(e as Error).message}`);
+    return undefined;
+  }
 }
 
 function characterFile(id: string): string {
@@ -226,6 +241,17 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const problem = buildProblem(b);
     if (problem) throw new HttpError(400, problem);
     return simulate(needDb(), b as Build);
+  }
+  if (p === '/api/candidates' && req.method === 'POST') {
+    const sent = (await body(req)) as { build?: unknown; source?: unknown; keepAttachments?: unknown } | null;
+    const problem = buildProblem(sent?.build);
+    if (problem) throw new HttpError(400, problem);
+    if (typeof sent?.source !== 'string') throw new HttpError(400, 'source must be the id of a game save');
+    const file = characterFile(sent.source);
+    // the time of the bytes that are read, taken before the long scan
+    const modified = statSync(file).mtimeMs;
+    const save = parseCharacter(readFileSync(file));
+    return { ...(await candidates(needDb(), sent.build as Build, foundItems(save, sharedStash(file, !!save.hardcore)), { keepAttachments: sent.keepAttachments === true })), source: sent.source, modified };
   }
   if (p === '/api/items/search' && req.method === 'POST') {
     const q = await body(req);

@@ -7,6 +7,7 @@ import { Settings } from './Settings.tsx';
 import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
 import { AutoSaver } from './autosave.ts';
+import { FoundItems } from './FoundItems.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
 
@@ -302,7 +303,7 @@ export function App() {
             </>
           )}
           {tab === 'Overview' && <Overview sim={sim} onPets={() => void setTab('Pets')} onDamage={() => void setTab('Damage')} />}
-          {tab === 'Equipment' && data && <Equipment sim={sim} build={data.build} onChange={change} />}
+          {tab === 'Equipment' && data && <Equipment sim={sim} build={data.build} onChange={change} chars={chars} charId={id} />}
           {tab === 'Compare' && <Compare chars={chars} currentId={id} onCharsChanged={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} flushRef={compareFlush} />}
           {tab === 'Skills' && data && (
             <>
@@ -473,7 +474,7 @@ const ROLE_KEY: Record<string, keyof ItemRef> = {
   augment: 'augment',
 };
 
-export function Equipment({ sim, build, onChange }: { sim: SimResult; build: Build; onChange: (fn: (b: Build) => void) => void }) {
+export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimResult; build: Build; onChange: (fn: (b: Build) => void) => void; chars: CharEntry[]; charId?: string }) {
   const [picking, setPicking] = useState<{ slot: Slot; part: PartKey }>();
   const bySlot = new Map(sim.items.map((it) => [it.slot, it]));
 
@@ -508,6 +509,7 @@ export function Equipment({ sim, build, onChange }: { sim: SimResult; build: Bui
   }
   return (
     <>
+      <FoundItems build={build} chars={chars} charId={charId} onChange={onChange} />
       <div className="grid items">
         {SLOTS.map((slot) => {
           const it = bySlot.get(slot);
