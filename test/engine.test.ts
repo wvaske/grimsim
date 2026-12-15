@@ -120,7 +120,7 @@ test('pet summary adds up', { skip: !existsSync(`${GAME}/database/database.arz`)
 
 test('pet summary of made-up pets', async () => {
   const { summarizePets } = await import('../src/core/engine/sim.ts');
-  const variant = (share: number, hp: number, fire: number, dmg: number) => ({ record: '', name: '', share, level: 1, stats: [{ key: 'characterLife', label: 'Health', unit: '', value: hp, parts: [] }], resistances: [{ type: 'Fire', label: 'Fire Resistance', value: fire, parts: [] }], attacks: [], dpsEstimate: dmg * 2, damage: [{ type: 'Fire', base: dmg, total: dmg * 2 }], passives: [] });
+  const variant = (share: number, hp: number, fire: number, dmg: number) => ({ record: '', name: '', share, level: 1, stats: [{ key: 'characterLife', label: 'Health', unit: '', value: hp, parts: [] }], resistances: [{ type: 'Fire', label: 'Fire Resistance', value: fire, parts: [] }], attacks: [], dpsEstimate: dmg * 2, damage: [{ type: 'Fire', base: dmg, total: dmg * 2 }], passives: [], debuffs: [] });
   const pet = (skill: string, count: number, variants: ReturnType<typeof variant>[]) => ({ skill, skillName: skill, source: { kind: 'skill' as const, name: skill }, level: 1, count, countParts: [], scalesWithPlayer: false, variants });
   const s = summarizePets([pet('a', 2, [variant(1, 1000, 80, 10)]), pet('b', 1, [variant(0.5, 6000, 20, 100), variant(0.5, 6000, 20, 300)])]);
   assert.equal(s.rows[0].total, 20);

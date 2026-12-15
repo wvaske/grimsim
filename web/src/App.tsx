@@ -10,6 +10,7 @@ import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
 
 import { Damage, DamageOverview } from './Damage.tsx';
+import { Debuffs, GrantedSkillView } from './Debuffs.tsx';
 import { PaperDoll, PetDamageTable, PetOverview } from './PetSummary.tsx';
 export const TYPE_LABEL: Record<string, string> = {
   Physical: 'Physical',
@@ -37,7 +38,7 @@ export function n(x: number, digits = 0): string {
 }
 const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
 
-const TABS = ['Overview', 'Damage', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Compare', 'Item database'] as const;
+const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Compare', 'Item database'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -254,6 +255,7 @@ export function App() {
           {tab === 'Devotions' && data && <Devotions build={data.build} onChange={change} />}
           {tab === 'Pets' && <Pets sim={sim} />}
           {tab === 'Damage' && <Damage sim={sim} />}
+          {tab === 'Debuffs' && <Debuffs sim={sim} />}
           {tab === 'All stats' && <AllStats sim={sim} />}
           {tab === 'Item database' && <Items />}
         </main>
@@ -515,6 +517,7 @@ export function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart?: (r
               {l}
             </div>
           ))}
+          {p.skill && <GrantedSkillView skill={p.skill} />}
         </div>
       ))}
     </>
