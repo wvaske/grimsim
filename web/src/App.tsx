@@ -8,9 +8,9 @@ import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
 import { AutoSaver } from './autosave.ts';
 import { FoundItems } from './FoundItems.tsx';
-import { Deltas, ItemCompare } from './ItemCompare.tsx';
+import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 import { applyPick, type PartKey } from './itemdiff.ts';
-import { metricsOf } from '../../src/core/metrics.ts';
+import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { Live } from './Live.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
@@ -547,6 +547,7 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
               {trial.sim && (
                 <>
                   <Deltas now={metricsOf(sim)} after={metricsOf(trial.sim)} />
+                  <SkillPointsLine points={skillPointChange(sim, trial.sim)} />
                   <ItemCompare next={trial.sim.items.find((i) => i.slot === picking.slot)} current={sim.items.filter((i) => i.slot === picking.slot)} />
                 </>
               )}

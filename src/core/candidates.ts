@@ -3,10 +3,10 @@ import type { CharacterSave, SaveItem, StashSave } from './save/types.ts';
 import { itemRefFromSave } from './engine/build.ts';
 import { extractSkillBonuses, type SkillBonuses } from './engine/collect.ts';
 import { simulate, skillDisplayName, type ItemView } from './engine/sim.ts';
-import { judge, metricsOf, type Metrics, type Verdict } from './metrics.ts';
+import { judge, metricsOf, skillPointChange, type Metrics, type SkillPoints, type Verdict } from './metrics.ts';
 import type { Build, ItemRef, Slot } from './engine/types.ts';
 
-export { metricsOf, judge, RESIST_ORDER, type Metrics } from './metrics.ts';
+export { metricsOf, judge, skillPointChange, RESIST_ORDER, type Metrics, type SkillPoints } from './metrics.ts';
 
 /** An item lying in a bag or a stash. */
 export interface FoundItem {
@@ -74,6 +74,8 @@ export interface Candidate {
   replaced: ItemView[];
   /** Its bonuses to skills the build has points in, e.g. "+2 to Raise Skeletons". Bonuses to a whole mastery or to all skills are not listed. */
   skillBonuses: string[];
+  /** Levels gained and lost on skills the build has points in, from every kind of bonus. */
+  skillPoints: SkillPoints;
   /** Level needed is above the character's. */
   tooHigh: boolean;
   /** The build's numbers with it worn. */
@@ -155,7 +157,7 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
       const item = sim.items.find((i) => i.slot === slot);
       if (!item) continue;
       const after = metricsOf(sim);
-      const c: Candidate = { id: refKey(ref), places, item, equip, replaces: replaced.map((i) => i.name), replaced, skillBonuses: skillBonusesFor(db, build, worn), tooHigh: item.level > build.level, after, ...judge(now, after) };
+      const c: Candidate = { id: refKey(ref), places, item, equip, replaces: replaced.map((i) => i.name), replaced, skillBonuses: skillBonusesFor(db, build, worn), skillPoints: skillPointChange(base, sim), tooHigh: item.level > build.level, after, ...judge(now, after) };
       if (!best || c.score > best.score) best = c;
     }
     if (best) items.push(best);

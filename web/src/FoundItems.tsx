@@ -3,7 +3,7 @@ import type { Candidate, Candidates, Metrics } from '../../src/core/candidates.t
 import type { Build, Slot } from '../../src/core/engine/types.ts';
 import { api, type CharEntry } from './api.ts';
 import { n, TYPE_LABEL } from './App.tsx';
-import { ItemCompare } from './ItemCompare.tsx';
+import { ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 
 /** The game save whose bags and stash go with a build: the save itself, or the one a saved build was made from. */
 export function sourceFor(charId: string | undefined, chars: CharEntry[]): string | undefined {
@@ -23,12 +23,13 @@ const SORTS = {
   pets: 'Pet damage',
   health: 'Health',
   resist: 'Resistances',
+  skills: 'Skill points',
 } as const;
 type SortKey = keyof typeof SORTS;
 const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
 const resistSum = (m: Metrics) => RESISTS.reduce((a, t) => a + (m.resist[t] ?? 0), 0);
 const sortValue = (c: Candidate, now: Metrics, k: SortKey) =>
-  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : resistSum(c.after) - resistSum(now);
+  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : k === 'skills' ? c.skillPoints.gained - c.skillPoints.lost : resistSum(c.after) - resistSum(now);
 
 function Change({ after, before, percent }: { after: number; before: number; percent?: boolean }) {
   const d = after - before;
@@ -204,6 +205,11 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                               {c.replaces.length > 0 && ` · replaces ${c.replaces.join(' and ')}`}
                             </div>
                             {c.skillBonuses.length > 0 && <div className="skillbonus">{c.skillBonuses.join(' · ')}</div>}
+                            {c.skillPoints.changes.length > 0 && (
+                              <div className="points" title={c.skillPoints.changes.map((x) => `${x.name} ${x.from} → ${x.to}`).join('\n')}>
+                                Skill points: <span className="up">+{c.skillPoints.gained}</span> <span className="down">−{c.skillPoints.lost}</span>
+                              </div>
+                            )}
                           </td>
                           <td>{c.item.slot.replace(/\d$/, '')}</td>
                           <Change after={c.after.own} before={res.now.own} percent />
@@ -231,6 +237,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                         {shown === k && (
                           <tr className="canddetail">
                             <td colSpan={10}>
+                              <SkillPointsLine points={c.skillPoints} />
                               <ItemCompare next={c.item} current={c.replaced} />
                             </td>
                           </tr>

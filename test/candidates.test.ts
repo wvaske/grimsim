@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { candidates, foundItems, judge, metricsOf, type Metrics } from '../src/core/candidates.ts';
+import { candidates, foundItems, judge, metricsOf, skillPointChange, type Metrics } from '../src/core/candidates.ts';
 
 const GAME = process.env.GD_GAME ?? 'data/game';
 const roon = 'data/save/main/_Roon/player.gdc';
@@ -61,6 +61,15 @@ test('items in bags and stash are tried on the build', { skip: !existsSync(`${GA
   const none = structuredClone(build);
   none.skills = {};
   assert.ok((await candidates(db, none, found)).items.every((c) => c.skillBonuses.length === 0));
+  // skill points: the sum of the level changes of skills with points, as the two simulations have them
+  const sim0 = simulate(db, build);
+  for (const c of r.items.slice(0, 40)) {
+    const sp = c.skillPoints;
+    assert.equal(sp.gained - sp.lost, sp.changes.reduce((a, x) => a + x.to - x.from, 0));
+    assert.ok(sp.changes.every((x) => x.to !== x.from));
+  }
+  assert.deepEqual(skillPointChange(sim0, sim0), { gained: 0, lost: 0, changes: [] });
+  assert.ok(r.items.some((c) => c.skillPoints.gained > 0) && r.items.some((c) => c.skillPoints.lost > 0));
   // the same item lying in two places is listed once; moving attachments keeps the old component
   assert.equal(new Set(r.items.map((c) => JSON.stringify(c.equip))).size, r.items.length);
   const kept = await candidates(db, build, found, { keepAttachments: true });

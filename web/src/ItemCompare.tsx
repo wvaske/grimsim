@@ -1,12 +1,30 @@
 import { Fragment } from 'react';
 import type { ItemView } from '../../src/core/engine/sim.ts';
-import { RESIST_ORDER, type Metrics } from '../../src/core/metrics.ts';
+import { RESIST_ORDER, type Metrics, type SkillPoints } from '../../src/core/metrics.ts';
 import { tex } from './api.ts';
 import { n, TYPE_LABEL } from './App.tsx';
 import { GrantedSkillView } from './Debuffs.tsx';
 import { diffCount, diffItems, type DiffRow } from './itemdiff.ts';
 
 const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
+
+/** Skill levels gained and lost on the skills the build has points in, with each skill that moves. */
+export function SkillPointsLine({ points }: { points: SkillPoints }) {
+  if (!points.changes.length) return <div className="deltas meta">No skill points gained or lost.</div>;
+  return (
+    <div className="deltas skillpoints" title="Levels of skills you have points in, after every bonus and the cap. Points gained on a skill can be taken out of it and spent elsewhere.">
+      <b>Skill points</b>
+      <span className="up">+{points.gained} gained</span>
+      <span className="down">−{points.lost} lost</span>
+      {points.changes.map((c) => (
+        <span key={c.name} className={c.to > c.from ? 'up' : 'down'} title={`${c.name}: level ${c.from} → ${c.to}`}>
+          {c.name} {c.to > c.from ? '+' : '−'}
+          {Math.abs(c.to - c.from)}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 /** What wearing something does to the build's headline numbers; only what moves is listed. */
 export function Deltas({ now, after }: { now: Metrics; after: Metrics }) {
