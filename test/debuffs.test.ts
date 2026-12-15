@@ -89,6 +89,10 @@ test('a real character: debuffs, rates and granted skills', { skip: !existsSync(
   const weapon = r.attacks.find((a) => a.key === 'weapon')!;
   assert.ok(weapon.rate! > 0.5 && weapon.rate! < 5);
   assert.ok(Math.abs(weapon.dps! - (weapon.total * weapon.rate! + weapon.dotTotal * Math.min(1, 3 * weapon.rate!))) < 1e-6);
+  // procs are upper bounds, things the player uses are not
+  assert.ok(!weapon.ceiling);
+  for (const a of r.attacks) if (a.group === 'Devotion' && a.rate) assert.equal(a.ceiling, true, a.name);
+  for (const a of r.attacks) if (!['Devotion', 'Granted by items'].includes(a.group)) assert.ok(!a.ceiling, a.name);
   for (const a of r.attacks) if (a.cooldown) assert.ok(a.rate! >= 1 / a.cooldown - 1e-9, a.name);
   const granted = r.items.flatMap((i) => i.parts).filter((p) => p.skill);
   assert.ok(granted.length > 0);

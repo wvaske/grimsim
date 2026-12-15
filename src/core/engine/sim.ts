@@ -82,6 +82,8 @@ export interface AttackRow {
   /** Uses per second and what that figure is based on; undefined when there is no sensible rate. */
   rate?: number;
   rateNote?: string;
+  /** The rate and damage per second are upper bounds: the attack is a proc that fires by chance. */
+  ceiling?: boolean;
   /** Sustained damage per second at that rate, hits plus damage over time. */
   dps?: number;
   attack: AttackView;
@@ -90,6 +92,8 @@ export interface AttackRow {
 export interface UseRate {
   perSecond: number;
   note: string;
+  /** The rate is an upper bound (a proc that also has to trigger). */
+  ceiling?: boolean;
 }
 
 /** A skill an item grants, with what it does at the granted level. */
@@ -120,6 +124,7 @@ export function attackRow(key: string, group: string, attack: AttackView, use?: 
   if (use && use.perSecond > 0) {
     row.rate = use.perSecond;
     row.rateNote = use.note;
+    if (use.ceiling) row.ceiling = true;
     // damage over time is refreshed, not stacked: it only runs all the time when the attack comes at least every 3 seconds
     row.dps = total * use.perSecond + dotTotal * Math.min(1, 3 * use.perSecond);
   }
@@ -414,6 +419,8 @@ interface SkillState {
   toggleable: boolean;
   source: Source;
   kind: 'class' | 'devotion' | 'item';
+  /** Fires by itself on a trigger (devotion powers, item skills with an auto-cast controller), not when the player uses it. */
+  proc?: boolean;
 }
 
 export function simulate(db: GameDB, build: Build): SimResult {
@@ -431,7 +438,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
   const items: ItemView[] = [];
   const armorBySlot = new Map<string, Contribution[]>();
   const setCounts = new Map<string, Set<string>>();
-  const itemSkills: { path: string; level: number; source: Source }[] = [];
+  const itemSkills: { path: string; level: number; auto: boolean; source: Source }[] = [];
   const itemModifiers: { target: string; modifier: string; source: Source }[] = [];
 
   const addPetBonus = (rec: Rec, level: number, source: Source, into = petBag) => {
@@ -441,7 +448,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
 
   const scanGrants = (rec: Rec, level: number, source: Source) => {
     const g = grantOf(rec, level);
-    if (g) itemSkills.push({ ...g, source });
+    if (g) itemSkills.push({ ...g, auto: !!str(rec.itemSkillAutoController, level), source });
     for (let i = 1; i <= 6; i++) {
       const target = str(rec['modifiedSkillName' + i], level);
       const modifier = str(rec['modifierSkillName' + i], level);
@@ -606,7 +613,8 @@ export function simulate(db: GameDB, build: Build): SimResult {
   for (const [path, pts] of Object.entries(build.skills)) {
     if (pts <= 0 || path.includes('/default/') || path.includes('potionmodifiers')) continue;
     const kind = path.includes('/devotion/') ? 'devotion' : 'class';
-    mkSkill(path, pts, kind);
+    const made = mkSkill(path, pts, kind);
+    if (made && kind === 'devotion') made.proc = true;
   }
   // class tree order gives each modifier its base skill
   const trees = new Set<string>();
@@ -664,6 +672,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     const s = mkSkill(g.path, g.level, 'item', { kind: 'skill', name: '', detail: `granted by ${g.source.name}` });
     if (s) {
       s.source.name = s.name;
+      s.proc = g.auto;
       s.level = g.level;
       s.cap = g.level;
       s.levelParts = [{ value: g.level, source: g.source }];
@@ -900,14 +909,16 @@ export function simulate(db: GameDB, build: Build): SimResult {
   const debuffSources: DebuffSource[] = [];
   // how often things can be used: weapon swings, casts, and recharge times after cooldown reduction
   const sheetValue = (key: string) => sheet.flatMap((g) => g.stats).find((x) => x.key === key)?.value ?? 100;
-  const weaponDelay = num(db.get(build.equipment.mainhand?.base)?.characterBaseAttackSpeed);
-  const swings = Math.max(0.1, (num(pc.characterAttackSpeed) || 1) - weaponDelay) * (sheetValue('characterAttackSpeedModifier') / 100);
+  // a weapon's base attack speed is an offset on the character's rate: 0 for none, down to about -0.24 for very slow weapons
+  const weaponSpeed = num(db.get(build.equipment.mainhand?.base)?.characterBaseAttackSpeed);
+  const swings = Math.max(0.1, (num(pc.characterAttackSpeed) || 1) + weaponSpeed) * (sheetValue('characterAttackSpeedModifier') / 100);
   const casts = (num(pc.characterSpellCastSpeed) || 1) * (sheetValue('characterSpellCastSpeedModifier') / 100);
   const cdr = Math.min(90, player.sum('skillCooldownReduction'));
   const useRate = (weaponPct: number, cooldown?: number, procOnly = false): UseRate | undefined => {
     if (cooldown) {
       const cd = cooldown * (1 - cdr / 100);
-      return { perSecond: 1 / cd, note: `every ${fmt(cd)}s${cdr ? ` (${fmt(cooldown)}s recharge, ${fmt(cdr)}% cooldown reduction)` : ''}` };
+      // a proc still has to trigger: its recharge only says how often it can fire at most
+      return { perSecond: 1 / cd, ceiling: procOnly, note: `${procOnly ? 'at most ' : ''}every ${fmt(cd)}s${cdr ? ` (${fmt(cooldown)}s recharge, ${fmt(cdr)}% cooldown reduction)` : ''}${procOnly ? '; it fires by chance, so the real figure is lower' : ''}` };
     }
     // a devotion or item proc with no recharge fires by chance: no honest rate for it
     if (procOnly) return undefined;
@@ -979,7 +990,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
         const notes: string[] = [];
         if (weaponPct) notes.push(`${fmt(weaponPct)}% weapon damage`);
         view.attack = { name: s.name, record: s.path, level: s.level, weaponPct, cooldown: num(s.statRec.skillCooldownTime, s.level) || undefined, notes, damage };
-        if (damage.lines.length) attacks.push(attackRow(s.path, s.group, view.attack, useRate(weaponPct, view.attack.cooldown, s.kind !== 'class')));
+        if (damage.lines.length) attacks.push(attackRow(s.path, s.group, view.attack, useRate(weaponPct, view.attack.cooldown, s.proc)));
       }
     }
     skillViews.push(view);

@@ -76,8 +76,8 @@ export function Damage({ sim }: { sim: SimResult }) {
                     <b>{n(r.total)}</b>
                   </td>
                   <td>{r.dotTotal > 0 ? `${n(r.dotTotal)}/s` : ''}</td>
-                  <td title={r.rateNote}>{r.rate ? n(r.rate, 2) : ''}</td>
-                  <td title={r.rateNote}>{r.dps !== undefined ? <b>{n(r.dps)}</b> : <span className="dim">by chance</span>}</td>
+                  <td title={r.rateNote}>{r.rate ? `${r.ceiling ? '≤ ' : ''}${n(r.rate, 2)}` : ''}</td>
+                  <td title={r.rateNote}>{r.dps !== undefined ? <b>{r.ceiling ? '≤ ' : ''}{n(r.dps)}</b> : <span className="dim">by chance</span>}</td>
                 </tr>
                 {isOpen && (
                   <tr className="petdetail">
@@ -116,7 +116,7 @@ export function DamageOverview({ sim, onOpen }: { sim: SimResult; onOpen: () => 
               <td>
                 {n(r.total)} <small className="dim">a hit</small>
               </td>
-              <td>{r.dps !== undefined ? `${n(r.dps)}/s` : ''}</td>
+              <td>{r.dps !== undefined ? `${r.ceiling ? '≤ ' : ''}${n(r.dps)}/s` : ''}</td>
             </tr>
           ))}
         </tbody>
