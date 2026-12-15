@@ -6,6 +6,7 @@ import { api, tex, type CharEntry, type CharacterResponse, type Status } from '.
 import { Settings } from './Settings.tsx';
 import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
+import { AutoSaver } from './autosave.ts';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
 
@@ -46,10 +47,7 @@ export function App() {
   const [chars, setChars] = useState<CharEntry[]>([]);
   const [id, setId] = useState<string>();
   const [data, setData] = useState<CharacterResponse>();
-  const [edited, setEdited] = useState(false);
-  /** The simulation of the character as saved, kept for comparison while the build is edited. */
-  const [saved, setSaved] = useState<SimResult>();
-  const [tab, setTab] = useState<Tab>('Overview');
+  const [tab, setTabNow] = useState<Tab>('Overview');
   const [error, setError] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   /** The name being typed for "Save as", or undefined when the box is closed. */
@@ -57,7 +55,18 @@ export function App() {
   const [note, setNote] = useState('');
   /** The character the data on screen belongs to; differs from `id` while another one is loading. */
   const [loadedId, setLoadedId] = useState<string>();
-  const dataRef = useRef<CharacterResponse | undefined>(undefined);
+  /** Bumped to load the current character again (it may have been changed on the Compare tab). */
+  const [reload, setReload] = useState(0);
+  /** The build as last changed, ahead of `data` while its simulation is still running. */
+  const buildRef = useRef<Build | undefined>(undefined);
+  const seq = useRef(0);
+  const saver = useRef<AutoSaver | undefined>(undefined);
+  /** A saved build the autosave just made of the game save on screen: already loaded, no need to fetch it. */
+  const adopted = useRef<string | undefined>(undefined);
+  const charsRef = useRef<CharEntry[]>([]);
+  charsRef.current = chars;
+  /** Set by the Compare tab: writes its pending changes. */
+  const compareFlush = useRef<(() => Promise<void>) | undefined>(undefined);
 
   const refresh = async () => {
     try {
@@ -76,6 +85,10 @@ export function App() {
   }, []);
   useEffect(() => {
     if (!id || !status?.ready) return;
+    if (adopted.current === id) {
+      adopted.current = undefined;
+      return;
+    }
     let stale = false;
     setError('');
     api
@@ -85,49 +98,87 @@ export function App() {
         setSaveAs(undefined);
         setLoadedId(id);
         setData(d);
-        setSaved(d.sim);
-        setEdited(false);
+        buildRef.current = d.build;
+        seq.current++;
+        const mine = new AutoSaver(
+          { id, name: d.build.name, from: charsRef.current.find((c) => c.id === id)?.from },
+          {
+            onFork: (t) => {
+              if (saver.current !== mine) return;
+              // the game save stays as it is; from here on the screen shows the saved build made of it
+              adopted.current = t.id;
+              setId(t.id);
+              setLoadedId(t.id);
+              setData((cur) => cur && { ...cur, build: { ...cur.build, name: t.name }, sim: { ...cur.sim, name: t.name } });
+              void api.characters().then(setChars);
+            },
+            onSaved: (t) => saver.current === mine && setNote(`Saved as "${t.name}" at ${new Date().toLocaleTimeString()}`),
+            onError: (e) => setError(`Could not save: ${e.message}`),
+          },
+        );
+        saver.current = mine;
       })
       .catch((e) => !stale && setError((e as Error).message));
     return () => {
       stale = true;
     };
-  }, [id, status?.ready]);
+  }, [id, status?.ready, reload]);
 
-  /** Re-run the simulation with a changed build (the save file is never touched). */
-  const change = (fn: (b: Build) => void) => {
-    if (!data) return;
-    const build: Build = structuredClone(data.build);
+  /**
+   * Re-run the simulation with a changed build and keep the change: a saved build is written over,
+   * a game save gets a saved build of its own (the save file is never touched). `transient` changes
+   * to a game save are shown but not kept.
+   */
+  const change = (fn: (b: Build) => void, transient = false) => {
+    if (!buildRef.current || loadedId !== id) return;
+    const build: Build = structuredClone(buildRef.current);
     fn(build);
+    buildRef.current = build;
+    const mine = ++seq.current;
+    if (!transient || saver.current?.target.id.startsWith('saved:')) saver.current?.queue(build);
     api
       .simulate(build)
       .then((sim) => {
-        setData({ ...data, build, sim });
-        setEdited(true);
+        // a later change, or another character, has taken over
+        if (seq.current !== mine) return;
+        setData((cur) => cur && { ...cur, build: { ...build, name: cur.build.name }, sim: { ...sim, name: cur.build.name } });
       })
       .catch((e) => setError((e as Error).message));
   };
 
-  dataRef.current = data;
-  /** False while a newly picked character is still loading: the build on screen is not that character's. */
+  /** Everything changed so far is on the server when this resolves. */
+  const flushAll = async () => {
+    await saver.current?.flush();
+    await compareFlush.current?.();
+  };
+  const pickCharacter = async (next: string) => {
+    await flushAll();
+    setNote('');
+    setId(next);
+  };
+  const setTab = async (t: Tab) => {
+    if (t === tab) return;
+    await flushAll();
+    // builds can be changed on the Compare tab, the one on screen included
+    if (tab === 'Compare') {
+      setChars(await api.characters());
+      setReload((r) => r + 1);
+    }
+    setTabNow(t);
+  };
+
   const loaded = loadedId === id;
   const isSaved = loaded && !!id?.startsWith('saved:');
-  /** Keep the current build on the server: a new saved build, or over the one with `overwrite`. */
-  const saveBuild = async (name: string, overwrite?: string) => {
-    if (!data || !loaded) return;
+  /** Keep a copy of the current build under a new name and switch to it. */
+  const saveBuild = async (name: string) => {
+    if (!data || !loaded || !buildRef.current) return;
     try {
+      await flushAll();
       const current = chars.find((c) => c.id === id);
-      const r = await api.saveBuild(name.trim(), data.build, isSaved ? current?.from : current?.name, overwrite);
+      const r = await api.saveBuild(name.trim(), buildRef.current, isSaved ? current?.from : current?.name);
       setSaveAs(undefined);
       setChars(await api.characters());
-      if (r.id === id) {
-        // saved over itself: what is on screen is now the saved state, unless it was changed again meanwhile
-        if (dataRef.current === data) {
-          setData({ ...data, build: { ...data.build, name: r.name }, sim: { ...data.sim, name: r.name } });
-          setSaved(data.sim);
-          setEdited(false);
-        }
-      } else setId(r.id);
+      setId(r.id);
       setNote(`Saved "${r.name}"`);
     } catch (e) {
       setError((e as Error).message);
@@ -153,7 +204,7 @@ export function App() {
           <span>Character</span>
           <select
             value={id ?? ''}
-            onChange={(e) => setId(e.target.value)}
+            onChange={(e) => void pickCharacter(e.target.value)}
           >
             {chars.some((c) => c.source === 'saved') && (
               <optgroup label="Saved builds">
@@ -181,7 +232,7 @@ export function App() {
         {sim && (
           <label className="picker">
             <span>Difficulty</span>
-            <select value={sim.difficulty} onChange={(e) => change((b) => void (b.difficulty = Number(e.target.value)))}>
+            <select value={sim.difficulty} onChange={(e) => change((b) => void (b.difficulty = Number(e.target.value)), true)}>
               <option value={0}>Normal</option>
               <option value={1}>Elite</option>
               <option value={2}>Ultimate</option>
@@ -190,7 +241,7 @@ export function App() {
         )}
         <nav>
           {TABS.map((t) => (
-            <button key={t} className={t === tab ? 'on' : ''} onClick={() => setTab(t)}>
+            <button key={t} className={t === tab ? 'on' : ''} onClick={() => void setTab(t)}>
               {t}
             </button>
           ))}
@@ -204,23 +255,15 @@ export function App() {
       {status && !status.ready && <div className="banner bad">{status.error} Set the game directory under Sources.</div>}
       {sim && (
         <main>
+          {tab !== 'Compare' && (
+            <>
           <div className="title">
             <h2>{sim.name}</h2>
             <span>
               Level {sim.level} {sim.className}
             </span>
-            {edited && (
-              <button className="ghost" onClick={() => id && api.character(id).then((d) => (setData(d), setSaved(d.sim), setEdited(false))).catch((e) => setError((e as Error).message))}>
-                {isSaved ? 'Unsaved changes · reset' : 'Changed from the save · reset'}
-              </button>
-            )}
-            {isSaved && edited && data && (
-              <button className="ghost" onClick={() => void saveBuild(sim.name, id)}>
-                Save
-              </button>
-            )}
             {saveAs === undefined ? (
-              <button className="ghost" disabled={!loaded} onClick={() => setSaveAs((isSaved ? `${sim.name} copy` : edited ? `${sim.name} (edited)` : sim.name).slice(0, 80))}>
+              <button className="ghost" disabled={!loaded} onClick={() => setSaveAs((isSaved ? `${sim.name} copy` : sim.name).slice(0, 80))}>
                 Save as…
               </button>
             ) : (
@@ -245,16 +288,18 @@ export function App() {
                 Delete saved build
               </button>
             )}
-            {note && <span className="saved-note">{note}</span>}
+            {note ? <span className="saved-note">{note}</span> : <span className="meta">{isSaved ? 'Changes are saved as you make them.' : 'Change anything and a saved build of this character is made for you; the game save is not touched.'}</span>}
           </div>
           {[...sim.warnings, ...(data?.saveWarnings.filter((w) => !/block (1|8) /.test(w)) ?? [])].map((w) => (
             <div className="banner" key={w}>
               {w}
             </div>
           ))}
-          {tab === 'Overview' && <Overview sim={sim} onPets={() => setTab('Pets')} onDamage={() => setTab('Damage')} />}
+            </>
+          )}
+          {tab === 'Overview' && <Overview sim={sim} onPets={() => void setTab('Pets')} onDamage={() => void setTab('Damage')} />}
           {tab === 'Equipment' && data && <Equipment sim={sim} build={data.build} onChange={change} />}
-          {tab === 'Compare' && saved && <Compare sim={sim} saved={saved} edited={edited} chars={chars} currentId={id} />}
+          {tab === 'Compare' && <Compare chars={chars} currentId={id} onCharsChanged={() => void api.characters().then(setChars)} flushRef={compareFlush} />}
           {tab === 'Skills' && data && (
             <>
               <SkillTree build={data.build} sim={sim} onChange={change} />
@@ -424,7 +469,7 @@ const ROLE_KEY: Record<string, keyof ItemRef> = {
   augment: 'augment',
 };
 
-function Equipment({ sim, build, onChange }: { sim: SimResult; build: Build; onChange: (fn: (b: Build) => void) => void }) {
+export function Equipment({ sim, build, onChange }: { sim: SimResult; build: Build; onChange: (fn: (b: Build) => void) => void }) {
   const [picking, setPicking] = useState<{ slot: Slot; part: PartKey }>();
   const bySlot = new Map(sim.items.map((it) => [it.slot, it]));
 
@@ -535,7 +580,7 @@ export function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart?: (r
 
 // ---------- skills ----------
 
-function Skills({ sim, onToggle }: { sim: SimResult; onToggle: (record: string, on: boolean) => void }) {
+export function Skills({ sim, onToggle }: { sim: SimResult; onToggle: (record: string, on: boolean) => void }) {
   const groups = useMemo(() => {
     const m = new Map<string, SkillView[]>();
     for (const s of sim.skills) m.set(s.group, [...(m.get(s.group) ?? []), s]);

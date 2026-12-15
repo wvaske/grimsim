@@ -65,3 +65,33 @@ test('saved builds survive a new store, can be overwritten and removed', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('free names for copies and the compare columns', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'grimsim-builds-'));
+  try {
+    const store = new BuildStore(join(dir, 'builds'));
+    // nothing stored yet: no columns, and reading them does not create anything
+    assert.deepEqual(store.columns(), []);
+    assert.equal(store.freeName('Roon (edited)'), 'Roon (edited)');
+    store.put('Roon (edited)', build());
+    assert.equal(store.freeName('roon (EDITED)'), 'roon (EDITED) 2');
+    store.put('Roon (edited) 2', build());
+    assert.equal(store.freeName('Roon (edited)'), 'Roon (edited) 3');
+    // the number fits inside the 80 characters a name may have
+    const long = 'x'.repeat(80);
+    store.put(long, build());
+    assert.equal(store.freeName(long).length, 80);
+    assert.ok(store.freeName(long).endsWith(' 2'));
+
+    store.setColumns(['local:main/_Roon', 'saved:abc']);
+    assert.deepEqual(new BuildStore(join(dir, 'builds')).columns(), ['local:main/_Roon', 'saved:abc']);
+    // the columns file is not mistaken for a build, and a damaged one reads as empty
+    assert.equal(store.list().length, 3);
+    writeFileSync(join(dir, 'builds', 'compare.json'), '{"columns": [1, "a", null]}');
+    assert.deepEqual(store.columns(), ['a']);
+    writeFileSync(join(dir, 'builds', 'compare.json'), 'nope');
+    assert.deepEqual(store.columns(), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

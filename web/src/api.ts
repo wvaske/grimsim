@@ -57,7 +57,10 @@ export const api = {
   itemStats: () => call<StatOption[]>('/api/items/stats'),
   searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[] }>,
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,
-  saveBuild: (name: string, build: Build, from?: string, id?: string) => post('/api/builds', { name, build, from, id }) as Promise<{ id: string; name: string }>,
+  /** `unique` lets the server add a number to a new build's name when it is taken. */
+  saveBuild: (name: string, build: Build, from?: string, id?: string, unique?: boolean) => post('/api/builds', { name, build, from, id, unique }) as Promise<{ id: string; name: string }>,
+  compareColumns: () => call<{ columns: string[] }>('/api/compare'),
+  setCompareColumns: (columns: string[]) => post('/api/compare', { columns }) as Promise<{ ok: boolean }>,
   deleteBuild: (id: string) => call<{ ok: boolean }>(`/api/builds?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
 };

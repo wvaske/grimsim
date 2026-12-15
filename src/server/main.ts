@@ -176,15 +176,25 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   if (p === '/api/builds' && req.method === 'POST') {
     const raw = await body(req);
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new HttpError(400, 'expected { name, build }');
-    const sent = raw as { name?: unknown; build?: unknown; from?: unknown; id?: unknown };
-    const name = typeof sent.name === 'string' ? sent.name.trim() : '';
+    const sent = raw as { name?: unknown; build?: unknown; from?: unknown; id?: unknown; unique?: unknown };
+    let name = typeof sent.name === 'string' ? sent.name.trim() : '';
     if (!name || name.length > 80) throw new HttpError(400, 'name must be 1 to 80 characters');
+    // a copy made by the app itself (autosave, duplicate) gets a number when the name is taken
+    if (sent.unique === true && sent.id === undefined) name = builds.freeName(name);
     const problem = buildProblem(sent.build);
     if (problem) throw new HttpError(400, problem);
     if (sent.id !== undefined && (typeof sent.id !== 'string' || !builds.get(sent.id.replace(/^saved:/, '')))) throw new HttpError(404, 'unknown saved build');
     const e = builds.put(name, sent.build as Build, typeof sent.from === 'string' ? sent.from.slice(0, 80) : undefined, typeof sent.id === 'string' ? sent.id.replace(/^saved:/, '') : undefined);
     return { id: `saved:${e.id}`, name: e.name };
   }
+  if (p === '/api/compare' && req.method === 'POST') {
+    const sent = (await body(req)) as { columns?: unknown } | null;
+    const cols = sent?.columns;
+    if (!Array.isArray(cols) || cols.length > 24 || cols.some((c) => typeof c !== 'string' || c.length > 300)) throw new HttpError(400, 'columns must be a list of at most 24 character ids');
+    builds.setColumns(cols as string[]);
+    return { ok: true };
+  }
+  if (p === '/api/compare') return { columns: builds.columns() };
   if (p === '/api/builds' && req.method === 'DELETE') {
     if (!builds.remove((url.searchParams.get('id') ?? '').replace(/^saved:/, ''))) throw new HttpError(404, 'unknown saved build');
     return { ok: true };

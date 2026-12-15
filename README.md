@@ -74,4 +74,6 @@ and `*/resources/Text_EN.arc` files under `data/game`, and saves under `data/sav
 
 ## Saved builds
 
-"Save as…" next to the character's name keeps the current build (an imported character with your changes) on the machine grimsim runs on, as one JSON file per build under `data/builds/`. Saved builds are listed first in the character picker and survive restarts. Game save files are never written.
+Changes save themselves. Change anything on a saved build (equipment, skills, devotions, toggles) and it is written a moment later. Change anything on a game save and a saved build named "<character> (edited)" is made for you and shown from then on; game save files are never written. "Save as…" makes a copy under a new name. Saved builds are one JSON file each under `data/builds/` on the machine grimsim runs on, are listed first in the character picker and survive restarts.
+
+The Compare tab puts any number of characters and saved builds side by side, measured against the first column. "Duplicate" copies a column into a new saved build and opens it for editing right there; the columns are remembered in `data/builds/compare.json`.
