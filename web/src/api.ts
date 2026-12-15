@@ -24,7 +24,9 @@ export interface StatOption {
 }
 export interface CharEntry {
   id: string;
-  source: 'local' | 'ssh';
+  source: 'local' | 'ssh' | 'saved';
+  /** For a saved build: the character it was made from. */
+  from?: string;
   name: string;
   level: number;
   className: string;
@@ -55,6 +57,8 @@ export const api = {
   itemStats: () => call<StatOption[]>('/api/items/stats'),
   searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[] }>,
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,
+  saveBuild: (name: string, build: Build, from?: string, id?: string) => post('/api/builds', { name, build, from, id }) as Promise<{ id: string; name: string }>,
+  deleteBuild: (id: string) => call<{ ok: boolean }>(`/api/builds?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
 };
 

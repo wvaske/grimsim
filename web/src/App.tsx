@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
 import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
@@ -51,6 +51,12 @@ export function App() {
   const [tab, setTab] = useState<Tab>('Overview');
   const [error, setError] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  /** The name being typed for "Save as", or undefined when the box is closed. */
+  const [saveAs, setSaveAs] = useState<string>();
+  const [note, setNote] = useState('');
+  /** The character the data on screen belongs to; differs from `id` while another one is loading. */
+  const [loadedId, setLoadedId] = useState<string>();
+  const dataRef = useRef<CharacterResponse | undefined>(undefined);
 
   const refresh = async () => {
     try {
@@ -75,6 +81,8 @@ export function App() {
       .character(id)
       .then((d) => {
         if (stale) return;
+        setSaveAs(undefined);
+        setLoadedId(id);
         setData(d);
         setSaved(d.sim);
         setEdited(false);
@@ -99,6 +107,42 @@ export function App() {
       .catch((e) => setError((e as Error).message));
   };
 
+  dataRef.current = data;
+  /** False while a newly picked character is still loading: the build on screen is not that character's. */
+  const loaded = loadedId === id;
+  const isSaved = loaded && !!id?.startsWith('saved:');
+  /** Keep the current build on the server: a new saved build, or over the one with `overwrite`. */
+  const saveBuild = async (name: string, overwrite?: string) => {
+    if (!data || !loaded) return;
+    try {
+      const current = chars.find((c) => c.id === id);
+      const r = await api.saveBuild(name.trim(), data.build, isSaved ? current?.from : current?.name, overwrite);
+      setSaveAs(undefined);
+      setChars(await api.characters());
+      if (r.id === id) {
+        // saved over itself: what is on screen is now the saved state, unless it was changed again meanwhile
+        if (dataRef.current === data) {
+          setData({ ...data, build: { ...data.build, name: r.name }, sim: { ...data.sim, name: r.name } });
+          setSaved(data.sim);
+          setEdited(false);
+        }
+      } else setId(r.id);
+      setNote(`Saved "${r.name}"`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const deleteBuild = async () => {
+    if (!id || !isSaved || !window.confirm(`Delete the saved build "${data?.sim.name}"? This cannot be undone.`)) return;
+    try {
+      await api.deleteBuild(id);
+      setNote('');
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   const sim = data?.sim;
   return (
     <div className="app">
@@ -110,12 +154,27 @@ export function App() {
             value={id ?? ''}
             onChange={(e) => setId(e.target.value)}
           >
-            {chars.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} · {c.level} {c.className}
-                {c.source === 'ssh' ? ' (remote)' : ''}
-              </option>
-            ))}
+            {chars.some((c) => c.source === 'saved') && (
+              <optgroup label="Saved builds">
+                {chars
+                  .filter((c) => c.source === 'saved')
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} · {c.level} {c.className}
+                    </option>
+                  ))}
+              </optgroup>
+            )}
+            <optgroup label="Game saves">
+              {chars
+                .filter((c) => c.source !== 'saved')
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} · {c.level} {c.className}
+                    {c.source === 'ssh' ? ' (remote)' : ''}
+                  </option>
+                ))}
+            </optgroup>
           </select>
         </label>
         {sim && (
@@ -151,9 +210,41 @@ export function App() {
             </span>
             {edited && (
               <button className="ghost" onClick={() => id && api.character(id).then((d) => (setData(d), setSaved(d.sim), setEdited(false))).catch((e) => setError((e as Error).message))}>
-                Changed from the save · reset
+                {isSaved ? 'Unsaved changes · reset' : 'Changed from the save · reset'}
               </button>
             )}
+            {isSaved && edited && data && (
+              <button className="ghost" onClick={() => void saveBuild(sim.name, id)}>
+                Save
+              </button>
+            )}
+            {saveAs === undefined ? (
+              <button className="ghost" disabled={!loaded} onClick={() => setSaveAs((isSaved ? `${sim.name} copy` : edited ? `${sim.name} (edited)` : sim.name).slice(0, 80))}>
+                Save as…
+              </button>
+            ) : (
+              <form
+                className="saveas"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveBuild(saveAs);
+                }}
+              >
+                <input autoFocus aria-label="Name for the saved build" maxLength={80} value={saveAs} onChange={(e) => setSaveAs(e.target.value)} />
+                <button className="ghost" type="submit" disabled={!saveAs.trim()}>
+                  Save
+                </button>
+                <button className="ghost" type="button" onClick={() => setSaveAs(undefined)}>
+                  Cancel
+                </button>
+              </form>
+            )}
+            {isSaved && (
+              <button className="ghost" onClick={() => void deleteBuild()}>
+                Delete saved build
+              </button>
+            )}
+            {note && <span className="saved-note">{note}</span>}
           </div>
           {[...sim.warnings, ...(data?.saveWarnings.filter((w) => !/block (1|8) /.test(w)) ?? [])].map((w) => (
             <div className="banner" key={w}>
