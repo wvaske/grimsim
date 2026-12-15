@@ -100,9 +100,26 @@ test('game art and layouts', { skip: !existsSync(`${GAME}/resources/UI.arc`) && 
   assets.close();
 });
 
+test('skills describe themselves with no points, pet modifiers included', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { masteryLayouts } = await import('../src/core/layout.ts');
+  const { skillLines } = await import('../src/core/engine/sim.ts');
+  const db = new GameDB(GAME);
+  const occultist = masteryLayouts(db).find((m) => m.name === 'Occultist')!;
+  const ember = occultist.skills.find((s) => s.name === 'Ember Claw')!;
+  assert.ok(ember.preview.length > 0, 'Ember Claw has lines');
+  const rec = db.get(ember.record)!;
+  // more points change the numbers
+  assert.notDeepEqual(skillLines(db, rec, 10, { kind: 'skill', name: '' }).lines, ember.preview);
+  // every pet modifier in every mastery has something to show
+  for (const m of masteryLayouts(db)) for (const s of m.skills) if (/petmodifier/.test(s.record)) assert.ok(s.preview.length + s.petPreview.length > 0, s.record);
+  const evilEye = occultist.skills.find((s) => s.name === "Dreeg's Evil Eye")!;
+  assert.ok(evilEye.preview.length > 0);
+});
+
 test('skill links follow the row and hang transmuters off it', async () => {
   const { skillLinks } = await import('../src/core/skilllinks.ts');
-  const node = (record: string, x: number, y: number, parent?: string) => ({ record, name: record, description: '', icon: '', x, y, circular: false, maxLevel: 1, ultimateLevel: 1, masteryLevel: 1, cls: '', parent });
+  const node = (record: string, x: number, y: number, parent?: string) => ({ record, name: record, description: '', icon: '', x, y, circular: false, maxLevel: 1, ultimateLevel: 1, masteryLevel: 1, cls: '', parent, preview: [], petPreview: [] });
   const links = skillLinks([node('base', 100, 100), node('far', 400, 100, 'base'), node('mid', 200, 100, 'base'), node('trans', 300, 140, 'base'), node('beyond', 500, 60, 'base'), node('alone', 100, 300), node('orphan', 200, 300, 'missing')]);
   const of = (r: string) => links.find((l) => l.to.record === r)!;
   assert.equal(links.length, 4);

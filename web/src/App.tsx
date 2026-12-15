@@ -407,7 +407,7 @@ function Equipment({ sim, build, onChange }: { sim: SimResult; build: Build; onC
   );
 }
 
-function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart: (role: string) => void }) {
+export function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart?: (role: string) => void }) {
   return (
     <>
       {it.bitmap && <img className="art" src={tex(it.bitmap)} alt="" loading="lazy" />}
@@ -421,7 +421,7 @@ function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart: (role: str
           {p.role !== 'base' && (
             <h4>
               {p.role}: {p.name}
-              {ROLE_KEY[p.role] && (
+              {onRemovePart && ROLE_KEY[p.role] && (
                 <button className="ghost x" aria-label={`Remove ${p.role} ${p.name}`} onClick={() => onRemovePart(p.role)}>
                   ×
                 </button>

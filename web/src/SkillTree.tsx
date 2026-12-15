@@ -182,7 +182,22 @@ export function SkillTree({ build, sim, onChange }: { build: Build; sim: SimResu
                     Pets: {l}
                   </div>
                 ))}
-                {!infoSim && <div className="meta">Put a point in to see its numbers.</div>}
+                {!infoSim && (
+                  <>
+                    <h4>With one point</h4>
+                    {info.preview.map((l, i) => (
+                      <div key={i} className="line">
+                        {l}
+                      </div>
+                    ))}
+                    {info.petPreview.map((l, i) => (
+                      <div key={'p' + i} className="line pet">
+                        Pets: {l}
+                      </div>
+                    ))}
+                    {!info.preview.length && !info.petPreview.length && <div className="meta">No numbers of its own.</div>}
+                  </>
+                )}
               </>
             ) : (
               <div className="meta">Point at a skill to see what it does.</div>

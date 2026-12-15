@@ -291,6 +291,26 @@ function recLines(rec: Rec, level: number, src: Source): string[] {
   return [...lines, ...bagLines(b)];
 }
 
+/**
+ * What a skill does at a level: its own lines and its bonuses to all pets. A pet modifier has no
+ * numbers of its own; it is described by the pet ability it unlocks (and that ability's buff).
+ */
+export function skillLines(db: GameDB, rec: Rec, level: number, src: Source): { lines: string[]; petLines: string[] } {
+  const buff = db.get(str(rec.buffSkillName));
+  const petSkill = db.get(str(rec.petSkillName));
+  let lines: string[];
+  if (!buff && petSkill) {
+    const petBuff = db.get(str(petSkill.buffSkillName));
+    lines = recLines(petBuff ? { ...petBuff, ...pickNonStat(petSkill) } : petSkill, level, src);
+  } else lines = recLines(buff ?? rec, level, src);
+  const petLines: string[] = [];
+  for (const r of [rec, buff ?? petSkill]) {
+    const pb = r && db.get(str(r.petBonusName));
+    if (pb) petLines.push(...recLines(pb, level, src));
+  }
+  return { lines, petLines };
+}
+
 function stat(key: string, label: string, unit: string, value: number, parts: Contribution[], note?: string): StatValue {
   return { key, label, unit, value, parts: parts.filter((p) => p.value), note };
 }
@@ -810,12 +830,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
   const sorted = [...skills.values()].sort((a, b) => order(a) - order(b));
   for (const s of sorted) {
     const src: Source = { ...s.source, detail: `level ${s.level}` };
-    const lines = recLines(s.statRec, s.level, src);
-    const petLines: string[] = [];
-    for (const r of [s.rec, s.linked]) {
-      const pb = r && db.get(str(r.petBonusName));
-      if (pb) petLines.push(...recLines(pb, s.level, src));
-    }
+    const { lines, petLines } = skillLines(db, s.rec, s.level, src);
     const bound = Object.entries(build.bindings).find(([, to]) => to === s.path)?.[0];
     const view: SkillView = {
       record: s.path,
