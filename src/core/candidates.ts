@@ -70,6 +70,7 @@ const ARMOR_SLOT: Record<string, Slot> = {
   ArmorJewelry_Medal: 'medal',
   ItemArtifact: 'relic',
 };
+// every two-handed weapon class in the game ends in 2h (Sword2h, Axe2h, Mace2h, Spear2h, Ranged2h)
 const twoHanded = (cls: string) => /2h$/i.test(cls);
 const classOf = (db: GameDB, record?: string) => String(db.get(record ?? '')?.Class ?? '');
 
@@ -87,6 +88,8 @@ const sameRef = (a?: ItemRef, b?: ItemRef) => !!a && !!b && (['base', 'prefix', 
 const refKey = (r: ItemRef) => [r.base, r.prefix, r.suffix, r.modifier, r.component, r.relicBonus, r.augment, r.ascendant, r.seed].join('|');
 
 export interface Candidate {
+  /** The same for the same item (record, affixes, attachments and seed), whatever build it is tried on. */
+  id: string;
   /** Where copies of it lie, e.g. "Bag 1", "Shared stash, tab 4". */
   places: string[];
   item: ItemView;
@@ -171,7 +174,7 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
       const item = sim.items.find((i) => i.slot === slot);
       if (!item) continue;
       const after = metricsOf(sim);
-      const c: Candidate = { places, item, equip, replaces, tooHigh: item.level > build.level, after, ...judge(now, after) };
+      const c: Candidate = { id: refKey(ref), places, item, equip, replaces, tooHigh: item.level > build.level, after, ...judge(now, after) };
       if (!best || c.score > best.score) best = c;
     }
     if (best) items.push(best);
