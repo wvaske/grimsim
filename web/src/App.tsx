@@ -8,6 +8,7 @@ import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
 import { AutoSaver } from './autosave.ts';
 import { FoundItems } from './FoundItems.tsx';
+import { Live } from './Live.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
 
@@ -40,7 +41,7 @@ export function n(x: number, digits = 0): string {
 }
 const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
 
-const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Compare', 'Item database'] as const;
+const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Compare', 'Live', 'Item database'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -256,7 +257,7 @@ export function App() {
       {status && !status.ready && <div className="banner bad">{status.error} Set the game directory under Sources.</div>}
       {sim && (
         <main>
-          {tab !== 'Compare' && (
+          {tab !== 'Compare' && tab !== 'Live' && (
             <>
           <div className="title">
             <h2>{sim.name}</h2>
@@ -312,6 +313,7 @@ export function App() {
           {tab === 'Damage' && <Damage sim={sim} />}
           {tab === 'Debuffs' && <Debuffs sim={sim} />}
           {tab === 'All stats' && <AllStats sim={sim} />}
+          {tab === 'Live' && <Live chars={chars} currentId={id} />}
           {tab === 'Item database' && <Items />}
         </main>
       )}

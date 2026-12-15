@@ -58,6 +58,27 @@ export async function pullSaves(src: SshSource, dest: string): Promise<{ files: 
   return { files: countFiles(dest) };
 }
 
+const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** When each remote file was last written, in seconds; undefined for one that is not there. `files` are relative to the save directory. */
+export async function remoteTimes(src: SshSource, files: string[]): Promise<(number | undefined)[]> {
+  const dir = src.saveDir.replace(/\/+$/, '');
+  // GNU stat, then BSD stat; a missing file prints "-"
+  const cmd = files.map((f) => `(stat -c %Y -- ${quote(`${dir}/${f}`)} 2>/dev/null || stat -f %m -- ${quote(`${dir}/${f}`)} 2>/dev/null || echo -)`).join('; ');
+  const out = await run('ssh', [...options(src, '-p'), target(src), cmd]);
+  const lines = out.trim().split('\n');
+  return files.map((_, i) => (/^\d+$/.test(lines[i] ?? '') ? Number(lines[i]) : undefined));
+}
+
+/** Copy single files (relative to the save directory) into the mirror, keeping their times. */
+export async function pullFiles(src: SshSource, files: string[], dest: string): Promise<void> {
+  const dir = src.saveDir.replace(/\/+$/, '');
+  for (const f of files) {
+    mkdirSync(join(dest, f, '..'), { recursive: true });
+    await run('scp', [...options(src, '-P'), '-pq', `${target(src)}:${dir}/${f}`, join(dest, f)]);
+  }
+}
+
 /** Quick reachability check that also reports whether the save directory exists. */
 export async function checkRemote(src: SshSource): Promise<string> {
   const remote = src.saveDir.replace(/'/g, `'\\''`);
