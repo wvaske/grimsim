@@ -57,6 +57,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
   const [where, setWhere] = useState('');
   const [hideWorse, setHideWorse] = useState(!only && !forSlot);
   const [mySkills, setMySkills] = useState(false);
+  const [text, setText] = useState('');
   const [shown, setShown] = useState<string>();
 
   useEffect(() => setSource(fixedSource ?? sourceFor(charId, chars)), [charId, chars.length, fixedSource]);
@@ -83,10 +84,13 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
 
   const list = useMemo(() => {
     if (!res) return [];
+    // every word must be somewhere on the item: its name, its parts and their lines, where it lies
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    const hay = (c: Candidate) => [c.item.name, c.item.rarity, c.item.set ?? '', ...c.places, ...c.item.parts.flatMap((p) => [p.name, ...p.lines])].join('\n').toLowerCase();
     return res.items
-      .filter((c) => (!only || only(c)) && (!slot || c.item.slot.replace(/\d$/, '') === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse') && (!mySkills || c.skillBonuses.length > 0))
+      .filter((c) => (!words.length || ((h) => words.every((w) => h.includes(w)))(hay(c))) && (!only || only(c)) && (!slot || c.item.slot.replace(/\d$/, '') === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse') && (!mySkills || c.skillBonuses.length > 0))
       .sort((a, b) => sortValue(b, res.now, sort) - sortValue(a, res.now, sort));
-  }, [res, sort, slot, where, hideWorse, mySkills, only]);
+  }, [res, sort, slot, where, hideWorse, mySkills, only, text]);
 
   const slots = [...new Set((res?.items ?? []).map((c) => c.item.slot.replace(/\d$/, '')))].sort();
   const key = (c: Candidate) => c.id;
@@ -111,6 +115,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
       {open && (
         <>
           <div className="controls">
+            <input className="search" type="search" placeholder="Filter by name, stat, skill or set…" aria-label="Filter the items by text" value={text} onChange={(e) => setText(e.target.value)} />
             {!fixedSource && (
               <label className="picker">
                 <span>From</span>
