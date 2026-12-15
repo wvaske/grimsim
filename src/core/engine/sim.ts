@@ -1115,7 +1115,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     attacks,
     pets,
     petBonuses,
-    petConversions: petBag.conversions.filter((c) => c.pct),
+    petConversions: petOwnerBag.conversions.filter((c) => c.pct),
     petSummary: summarizePets(pets),
     allyBuffs: allyBag.keys().map((k) => {
       const kl = keyLabel(k);

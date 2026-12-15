@@ -125,7 +125,8 @@ test('buffs: not attacks, on when they can be kept up, and shared with pets', { 
   assert.ok(off.petSummary.total < on.petSummary.total);
   const weapon = (r: typeof on) => r.attacks.find((a) => a.key === 'weapon')!.total;
   assert.ok(weapon(off) < weapon(on));
-  // a pet's flat acid damage carries the buff as one of its sources only while it is on
-  const hasDreeg = (r: typeof on) => r.pets.some((p) => p.variants.some((v) => v.attacks.some((a) => a.damage.lines.some((l) => l.type === 'Poison'))));
-  assert.ok(hasDreeg(on));
+  // every ordinary pet's Offensive Ability names the buff as a source while it is on, and none does when it is off
+  const fromDreeg = (r: typeof on) => r.pets.filter((p) => !p.scalesWithPlayer).map((p) => p.variants.some((v) => v.stats.some((s) => s.key === 'characterOffensiveAbility' && s.parts.some((x) => x.source.name === 'Blood of Dreeg'))));
+  assert.ok(fromDreeg(on).length > 0 && fromDreeg(on).every(Boolean));
+  assert.ok(fromDreeg(off).every((x) => !x));
 });
