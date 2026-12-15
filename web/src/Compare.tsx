@@ -322,7 +322,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
               <span className="meta">against {data[cols[0].key]?.sim.name}</span>
             </div>
           )}
-          {editTab === 'Equipment' && <Equipment sim={ed.sim} build={ed.build} onChange={(fn) => change(editing, fn)} />}
+          {editTab === 'Equipment' && <Equipment sim={ed.sim} build={ed.build} onChange={(fn) => change(editing, fn)} chars={chars} charId={cols.find((c) => c.key === editing)?.id} />}
           {editTab === 'Skills' && (
             <>
               <SkillTree build={ed.build} sim={ed.sim} onChange={(fn) => change(editing, fn)} />

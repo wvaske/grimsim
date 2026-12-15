@@ -1,0 +1,238 @@
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import type { Candidate, Candidates, Metrics } from '../../src/core/candidates.ts';
+import type { Build, Slot } from '../../src/core/engine/types.ts';
+import { api, type CharEntry } from './api.ts';
+import { ItemBody, n, TYPE_LABEL } from './App.tsx';
+
+/** The game save whose bags and stash go with a build: the save itself, or the one a saved build was made from. */
+export function sourceFor(charId: string | undefined, chars: CharEntry[]): string | undefined {
+  const me = chars.find((c) => c.id === charId);
+  if (!me) return undefined;
+  if (me.source !== 'saved') return me.id;
+  const saves = chars.filter((c) => c.source !== 'saved' && c.name === me.from);
+  // the copy from the other machine is the one that follows the game
+  return (saves.find((c) => c.source === 'ssh') ?? saves[0])?.id;
+}
+
+const RESISTS = ['Fire', 'Cold', 'Lightning', 'Poison', 'Pierce', 'Bleeding', 'Life', 'Aether', 'Chaos', 'Physical'];
+const SORTS = {
+  score: 'Overall',
+  damage: 'All damage',
+  own: 'Your damage',
+  pets: 'Pet damage',
+  health: 'Health',
+  resist: 'Resistances',
+} as const;
+type SortKey = keyof typeof SORTS;
+const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
+const resistSum = (m: Metrics) => RESISTS.reduce((a, t) => a + (m.resist[t] ?? 0), 0);
+const sortValue = (c: Candidate, now: Metrics, k: SortKey) =>
+  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : resistSum(c.after) - resistSum(now);
+
+function Change({ after, before, percent }: { after: number; before: number; percent?: boolean }) {
+  const d = after - before;
+  const p = pct(after, before);
+  if (Math.abs(d) < 0.5 && Math.abs(p) < 0.05) return <td className="none">·</td>;
+  return (
+    <td className={d > 0 ? 'up' : 'down'} title={`${n(before)} → ${n(after)}`}>
+      {d > 0 ? '+' : '−'}
+      {percent ? `${n(Math.abs(p), 1)}%` : n(Math.abs(d))}
+    </td>
+  );
+}
+
+/** Items lying in the character's bags and stashes, each tried on the build: what would change if it were worn. */
+export function FoundItems({ build, chars, charId, onChange, only, title }: { build: Build; chars: CharEntry[]; charId?: string; onChange?: (fn: (b: Build) => void) => void; only?: (c: Candidate) => boolean; title?: string }) {
+  const saves = chars.filter((c) => c.source !== 'saved');
+  const [open, setOpen] = useState(!!only);
+  const [source, setSource] = useState<string | undefined>(() => sourceFor(charId, chars));
+  const [keep, setKeep] = useState(false);
+  const [res, setRes] = useState<Candidates & { source: string }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [sort, setSort] = useState<SortKey>('score');
+  const [slot, setSlot] = useState('');
+  const [where, setWhere] = useState('');
+  const [hideWorse, setHideWorse] = useState(true);
+  const [shown, setShown] = useState<string>();
+
+  useEffect(() => setSource(sourceFor(charId, chars)), [charId, chars.length]);
+  useEffect(() => {
+    if (!open || !source) return;
+    let stale = false;
+    setBusy(true);
+    // wait for a pause in the changes: every answer tries each item on the build
+    const t = setTimeout(() => {
+      api
+        .candidates(build, source, keep)
+        .then((r) => !stale && (setRes(r), setError('')))
+        .catch((e) => !stale && setError((e as Error).message))
+        .finally(() => !stale && setBusy(false));
+    }, 300);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [open, source, keep, build]);
+
+  const list = useMemo(() => {
+    if (!res) return [];
+    return res.items
+      .filter((c) => (!only || only(c)) && (!slot || c.item.slot.replace(/\d$/, '') === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse'))
+      .sort((a, b) => sortValue(b, res.now, sort) - sortValue(a, res.now, sort));
+  }, [res, sort, slot, where, hideWorse, only]);
+
+  const slots = [...new Set((res?.items ?? []).map((c) => c.item.slot.replace(/\d$/, '')))].sort();
+  const key = (c: Candidate) => c.item.slot + c.item.name + c.places.join();
+  const wear = (c: Candidate) =>
+    onChange?.((b) => {
+      for (const [s, ref] of Object.entries(c.equip) as [Slot, Candidate['equip'][Slot]][]) {
+        if (ref) b.equipment[s] = ref;
+        else delete b.equipment[s];
+      }
+    });
+
+  return (
+    <section className="panel found">
+      <h3>
+        <button className="link plain" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="caret">{open ? '▾' : '▸'}</span> {title ?? 'Items in your bags and stash'}
+        </button>
+        <small>each one tried on this build: what changes if you wear it</small>
+      </h3>
+      {open && (
+        <>
+          <div className="controls">
+            <label className="picker">
+              <span>From</span>
+              <select value={source ?? ''} onChange={(e) => setSource(e.target.value || undefined)}>
+                {!source && <option value="">choose a game save…</option>}
+                {saves.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                    {c.source === 'ssh' ? ' (remote)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="picker">
+              <span>Slot</span>
+              <select value={slot} onChange={(e) => setSlot(e.target.value)}>
+                <option value="">all</option>
+                {slots.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <label className="picker">
+              <span>Where</span>
+              <select value={where} onChange={(e) => setWhere(e.target.value)}>
+                <option value="">anywhere</option>
+                <option value="Bag">bags</option>
+                <option value="Your stash">your stash</option>
+                <option value="Shared stash">shared stash</option>
+              </select>
+            </label>
+            <label className="picker">
+              <span>Sort by</span>
+              <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+                {Object.entries(SORTS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="picker">
+              <input type="checkbox" checked={hideWorse} onChange={(e) => setHideWorse(e.target.checked)} />
+              <span>Hide items that only make things worse</span>
+            </label>
+            <label className="picker" title="Otherwise each item is tried as it lies, with whatever component and augment it has">
+              <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
+              <span>Move my component and augment onto it</span>
+            </label>
+            {busy && <span className="meta">checking…</span>}
+          </div>
+          {error && <div className="banner bad">{error}</div>}
+          {!source && <div className="meta">Choose the game save whose bags and stash to look through.</div>}
+          {res && (
+            <div className="meta">
+              {res.found} items found, {res.wearable} can be worn, {list.length} shown. Damage is the simulator's estimate; your damage is your best attack per second.
+            </div>
+          )}
+          {res && list.length > 0 && (
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Slot</th>
+                    <th title="Your best attack, per second">Your damage</th>
+                    <th title="All summoned pets, per second">Pet damage</th>
+                    <th>Health</th>
+                    <th title="Offensive Ability">OA</th>
+                    <th title="Defensive Ability">DA</th>
+                    <th>Armor</th>
+                    <th>Resistances</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.slice(0, 200).map((c) => {
+                    const k = key(c);
+                    const res_ = RESISTS.map((t) => ({ t, d: (c.after.resist[t] ?? 0) - (res.now.resist[t] ?? 0), v: c.after.resist[t] ?? 0 })).filter((r) => Math.abs(r.d) > 0.05);
+                    return (
+                      <Fragment key={k}>
+                        <tr className={'cand ' + c.verdict} onClick={() => setShown(shown === k ? undefined : k)}>
+                          <td>
+                            <span className={'verdict ' + c.verdict}>{c.verdict}</span>
+                            <b className={'rarity-' + c.item.rarity.toLowerCase()}>{c.item.name}</b>
+                            {c.tooHigh && <span className="warn"> needs level {c.item.level}</span>}
+                            <div className="meta">
+                              {c.places.join(', ')}
+                              {c.replaces.length > 0 && ` · replaces ${c.replaces.join(' and ')}`}
+                            </div>
+                          </td>
+                          <td>{c.item.slot.replace(/\d$/, '')}</td>
+                          <Change after={c.after.own} before={res.now.own} percent />
+                          <Change after={c.after.pets} before={res.now.pets} percent />
+                          <Change after={c.after.health} before={res.now.health} />
+                          <Change after={c.after.oa} before={res.now.oa} />
+                          <Change after={c.after.da} before={res.now.da} />
+                          <Change after={c.after.armor} before={res.now.armor} />
+                          <td className="resists">
+                            {res_.map((r) => (
+                              <span key={r.t} className={r.d > 0 ? 'up' : 'down'} title={`${TYPE_LABEL[r.t] ?? r.t} resistance would be ${n(r.v)}%`}>
+                                {TYPE_LABEL[r.t] ?? r.t} {r.d > 0 ? '+' : '−'}
+                                {n(Math.abs(r.d))}
+                              </span>
+                            ))}
+                          </td>
+                          <td>
+                            {onChange && (
+                              <button className="ghost" onClick={(e) => (e.stopPropagation(), wear(c))}>
+                                Wear
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                        {shown === k && (
+                          <tr className="canddetail">
+                            <td colSpan={10}>
+                              <ItemBody it={c.item} />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {res && list.length === 0 && !busy && <div className="meta">Nothing to show with these filters.</div>}
+        </>
+      )}
+    </section>
+  );
+}

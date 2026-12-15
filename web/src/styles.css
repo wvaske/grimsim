@@ -306,3 +306,19 @@ mark.unbound { background: #4a2a22; color: var(--bad); }
 .compare .editor nav { display: flex; gap: 4px; }
 .compare .headline { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; margin-bottom: 10px; position: sticky; top: 0; background: var(--bg); padding: 6px 0; z-index: 2; border-bottom: 1px solid var(--line); }
 .compare .headline i { font-style: normal; margin-left: 5px; font-size: 12px; }
+.found h3 small { margin-left: 10px; color: var(--dim); font-weight: 400; font-size: 12px; }
+.found .controls { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.found .scroll { overflow: auto; max-height: 520px; }
+.found table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.found th { text-align: right; color: var(--dim); font-weight: 500; padding: 4px 8px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+.found th:first-child, .found td:first-child, .found th:nth-child(2), .found td:nth-child(2) { text-align: left; }
+.found td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.found tr.cand { cursor: pointer; }
+.found tr.cand:hover { background: var(--panel2); }
+.found .up { color: var(--good); } .found .down { color: var(--bad); } .found .none { color: var(--dim); }
+.found .resists span { display: inline-block; margin-left: 8px; font-size: 12px; white-space: nowrap; }
+.found .verdict { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; border-radius: 4px; padding: 1px 5px; margin-right: 6px; border: 1px solid var(--line); color: var(--dim); }
+.found .verdict.better { color: var(--good); border-color: var(--good); }
+.found .verdict.worse { color: var(--bad); border-color: var(--bad); }
+.found .warn { color: var(--bad); font-size: 12px; }
+.found .canddetail td { text-align: left; background: var(--bg); }
