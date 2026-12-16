@@ -16,9 +16,16 @@ project: you point it at a Grim Dawn install (or a copy of its `database/` and
   skills and celestial powers), with each damage conversion listed as
   "x Physical -> y Vitality, converted by <item>"
 - Saves from another machine over SSH (copied read-only into `.cache/remote-save`)
-- Item database: search every item, affix, component and augment by text, slot, rarity,
-  level, any stat (yours or your pets') and by the skills, masteries or "all skills" it
-  gives levels to (all of the chosen ones, or any one), most levels first
+- Item database: search every item, affix, component and augment by text, slot, rarity
+  and level, and by any attribute with a least and a most, in any combination (all, any
+  one, or "not"). Attributes are indexed where they sit: on the item, on the skill it
+  grants, on a modifier it gives to one of your skills, or on its full set bonus; bonuses
+  to pets, conversions by type, bonuses against kinds of enemy, and resistance reduction
+  (its three kinds, by damage type) are attributes of their own, so "Fire Resistance"
+  never finds "-% Fire Resistance on enemies". Text search takes several terms that must
+  all be found: `"quoted words"` stay together, `a|b` takes either, `-word` leaves out.
+  Also by the skills, masteries or "all skills" an item gives levels to or modifies.
+  Results show skill modifiers, set bonuses by piece count, and sort by any chosen attribute
 
 Not built yet: item roll quality, stash management and save editing.
 

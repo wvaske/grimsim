@@ -8,7 +8,7 @@ import { candidates, foundItems } from '../core/candidates.ts';
 import { buildFromSave } from '../core/engine/build.ts';
 import { simulate } from '../core/engine/sim.ts';
 import { SLOTS, type Build, type Slot } from '../core/engine/types.ts';
-import { buildItemIndex, queryProblem, searchItems, skillOptions, type ItemEntry, type ItemQuery } from '../core/items.ts';
+import { attrOptions, buildItemIndex, queryProblem, searchItems, skillOptions, type ItemEntry, type ItemQuery } from '../core/items.ts';
 import { keyLabel } from '../core/engine/labels.ts';
 import { Assets } from '../core/assets.ts';
 import { devotionLayout, masteryLayouts, type DevotionLayout, type MasteryLayout } from '../core/layout.ts';
@@ -323,22 +323,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     return searchItems(items(), q as ItemQuery);
   }
   if (p === '/api/items/skills') return skillOptions(items());
-  if (p === '/api/items/stats') {
-    // every stat that appears on some item, for the filter picker
-    const count = new Map<string, number>();
-    for (const e of items()) {
-      for (const k of Object.keys(e.stats)) count.set(k, (count.get(k) ?? 0) + 1);
-      for (const k of Object.keys(e.petStats)) count.set('pet:' + k, (count.get('pet:' + k) ?? 0) + 1);
-    }
-    return [...count]
-      .map(([id, n]) => {
-        const pet = id.startsWith('pet:');
-        const key = pet ? id.slice(4) : id;
-        const l = keyLabel(key);
-        return { key, pet, label: l.label + (l.unit.includes('%') ? ' %' : ''), count: n };
-      })
-      .sort((a, b) => Number(a.pet) - Number(b.pet) || a.label.localeCompare(b.label));
-  }
+  if (p === '/api/items/attrs') return attrOptions(items());
   if (p === '/api/ssh/pull' && req.method === 'POST') {
     if (!config.ssh) throw new HttpError(400, 'No SSH source configured.');
     return pullSaves(config.ssh, REMOTE_MIRROR);

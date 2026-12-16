@@ -1,15 +1,27 @@
 import { useEffect, useMemo, useState } from 'react';
 import { GrantedSkillView } from './Debuffs.tsx';
-import type { ItemEntry, ItemQuery } from '../../src/core/items.ts';
-import { api, tex, type StatOption } from './api.ts';
+import type { AttrOption, ItemEntry, ItemQuery, SkillFilter, SkillOption } from '../../src/core/items.ts';
+import { attrAt, GROUPS, parseTerms, SCOPE_LABEL, SCOPES, type Scope } from '../../src/core/itemattrs.ts';
+import { api, tex } from './api.ts';
 
 const TYPES = ['head', 'shoulders', 'chest', 'hands', 'legs', 'feet', 'waist', 'amulet', 'ring', 'medal', 'weapon', 'offhand', 'shield', 'relic', 'component', 'augment', 'prefix', 'suffix'];
 const RARITIES = ['Common', 'Magical', 'Rare', 'Epic', 'Legendary'];
 
-interface StatFilter {
-  id: string;
+interface AttrRow {
+  /** What is typed: the name of an attribute. */
+  name: string;
+  where: Scope | '';
   min: string;
+  max: string;
+  not: boolean;
 }
+interface SkillRow {
+  name: string;
+  min: string;
+  how: NonNullable<SkillFilter['how']>;
+}
+const number = (s: string) => (s !== '' && Number.isFinite(Number(s)) ? Number(s) : undefined);
+const fmt = (v: number) => String(Math.round(v * 100) / 100);
 
 function Chips({ all, value, onChange }: { all: string[]; value: string[]; onChange: (v: string[]) => void }) {
   return (
@@ -35,42 +47,52 @@ export interface ItemsProps {
 }
 
 export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }: ItemsProps = {}) {
-  const [options, setOptions] = useState<StatOption[]>([]);
+  const [options, setOptions] = useState<AttrOption[]>([]);
   const [text, setText] = useState('');
   const [types, setTypes] = useState<string[]>([]);
   const [rarities, setRarities] = useState<string[]>([]);
   const [minLevel, setMinLevel] = useState('');
   const [maxLevel, setMaxLevel] = useState('');
-  const [filters, setFilters] = useState<StatFilter[]>([]);
-  const [skillOpts, setSkillOpts] = useState<{ name: string; count: number; wide: boolean }[]>([]);
-  const [skills, setSkills] = useState<{ name: string; min: string }[]>([]);
+  const [rows, setRows] = useState<AttrRow[]>([]);
+  const [anyAttr, setAnyAttr] = useState(false);
+  const [skillOpts, setSkillOpts] = useState<SkillOption[]>([]);
+  const [skills, setSkills] = useState<SkillRow[]>([]);
   const [anySkill, setAnySkill] = useState(false);
+  /** "" for the usual order, "level", "name", "skills" or "attr:<row number>". */
+  const [sortBy, setSortBy] = useState('');
+  const [asc, setAsc] = useState(false);
   const [result, setResult] = useState<{ total: number; items: ItemEntry[] }>();
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.itemStats().then(setOptions).catch((e) => setError((e as Error).message));
+    api.itemAttrs().then(setOptions).catch((e) => setError((e as Error).message));
     api.itemSkills().then(setSkillOpts).catch((e) => setError((e as Error).message));
   }, []);
-  const optionId = (o: StatOption) => (o.pet ? 'pet:' : '') + o.key;
-  const byId = useMemo(() => new Map(options.map((o) => [optionId(o), o])), [options]);
   // typed names are matched to the list whatever their case
+  const byName = useMemo(() => new Map(options.map((o) => [o.label.toLowerCase(), o])), [options]);
+  const byId = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
   const skillByName = useMemo(() => new Map(skillOpts.map((o) => [o.name.toLowerCase(), o.name])), [skillOpts]);
+  const known = (r: AttrRow) => byName.get(r.name.trim().toLowerCase());
 
-  const query = useMemo<ItemQuery>(
-    () => ({
+  const query = useMemo<ItemQuery>(() => {
+    const attrs = rows.filter(known).map((r) => ({ id: known(r)!.id, where: r.where || undefined, min: number(r.min), max: number(r.max), not: r.not || undefined }));
+    const picked = sortBy.startsWith('attr:') ? rows[Number(sortBy.slice(5))] : undefined;
+    const sort: ItemQuery['sort'] =
+      picked && known(picked) ? { by: 'attr', id: known(picked)!.id, where: picked.where || undefined, asc } : sortBy === 'level' || sortBy === 'name' || sortBy === 'skills' ? { by: sortBy, asc: sortBy === 'name' ? !asc : asc } : undefined;
+    return {
       text,
       types: fixedTypes ?? types,
       rarities,
-      minLevel: minLevel ? Number(minLevel) : undefined,
-      maxLevel: maxLevel ? Number(maxLevel) : undefined,
-      stats: filters.filter((f) => byId.has(f.id)).map((f) => ({ key: byId.get(f.id)!.key, pet: byId.get(f.id)!.pet, min: f.min && Number.isFinite(Number(f.min)) ? Number(f.min) : undefined })),
-      skills: skills.filter((f) => skillByName.has(f.name.trim().toLowerCase())).map((f) => ({ name: skillByName.get(f.name.trim().toLowerCase())!, min: f.min ? Number(f.min) : undefined })),
+      minLevel: number(minLevel),
+      maxLevel: number(maxLevel),
+      attrs,
+      anyAttr,
+      skills: skills.filter((f) => skillByName.has(f.name.trim().toLowerCase())).map((f) => ({ name: skillByName.get(f.name.trim().toLowerCase())!, min: number(f.min), how: f.how })),
       anySkill,
+      sort,
       limit: 150,
-    }),
-    [text, types, fixedTypes, rarities, minLevel, maxLevel, filters, byId, skills, anySkill, skillByName],
-  );
+    };
+  }, [text, types, fixedTypes, rarities, minLevel, maxLevel, rows, anyAttr, byName, skills, anySkill, skillByName, sortBy, asc]);
   useEffect(() => {
     let stale = false;
     const t = setTimeout(() => {
@@ -85,13 +107,49 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
     };
   }, [query]);
 
-  const shown = query.stats ?? [];
+  const setRow = (i: number, change: Partial<AttrRow>) => setRows(rows.map((x, j) => (j === i ? { ...x, ...change } : x)));
+  const setSkill = (i: number, change: Partial<SkillRow>) => setSkills(skills.map((x, j) => (j === i ? { ...x, ...change } : x)));
+  const removeRow = (i: number) => {
+    setRows(rows.filter((_, j) => j !== i));
+    // the order may have pointed at this row or one after it
+    if (sortBy.startsWith('attr:')) {
+      const n = Number(sortBy.slice(5));
+      setSortBy(n === i ? '' : n > i ? `attr:${n - 1}` : sortBy);
+    }
+  };
+  const clear = () => {
+    setText('');
+    setTypes([]);
+    setRarities([]);
+    setMinLevel('');
+    setMaxLevel('');
+    setRows([]);
+    setSkills([]);
+    setSortBy('');
+    setAsc(false);
+  };
+  const filtered = !!(text || types.length || rarities.length || minLevel || maxLevel || rows.length || skills.length);
+
+  const shown = (query.attrs ?? []).filter((f) => !f.not);
   const wanted = (query.skills ?? []).map((f) => f.name);
+  const terms = useMemo(() => parseTerms(text).filter((t) => !t.not).flatMap((t) => t.any), [text]);
+  /** Class of a line of item text: marked when it holds one of the words searched for. */
+  const line = (base: string, l: string) => base + (terms.some((t) => l.toLowerCase().includes(t)) ? ' found' : '');
   return (
     <div className="itemdb">
       <aside className="panel">
-        <h3>Find items</h3>
-        <input className="search" placeholder="Name, set, skill, or any stat text…" value={text} onChange={(e) => setText(e.target.value)} />
+        <h3>
+          Find items
+          {filtered && (
+            <button className="ghost clear" onClick={clear}>
+              Clear all
+            </button>
+          )}
+        </h3>
+        <input className="search" placeholder="Name, set, skill, or any text on the item…" aria-label="Search text" value={text} onChange={(e) => setText(e.target.value)} />
+        <div className="hint">
+          Every word must be found. <code>"fire resistance"</code> keeps words together, <code>burn|frostburn</code> takes either, <code>-pets</code> leaves out.
+        </div>
         {!fixedTypes && (
           <>
             <h4>Slot</h4>
@@ -102,60 +160,106 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
         <Chips all={RARITIES} value={rarities} onChange={setRarities} />
         <h4>Required level</h4>
         <div className="lvl">
-          <input inputMode="numeric" placeholder="min" value={minLevel} onChange={(e) => setMinLevel(e.target.value.replace(/\D/g, ''))} />
+          <input inputMode="numeric" placeholder="min" aria-label="Lowest level" value={minLevel} onChange={(e) => setMinLevel(e.target.value.replace(/\D/g, ''))} />
           <span>to</span>
-          <input inputMode="numeric" placeholder="max" value={maxLevel} onChange={(e) => setMaxLevel(e.target.value.replace(/\D/g, ''))} />
+          <input inputMode="numeric" placeholder="max" aria-label="Highest level" value={maxLevel} onChange={(e) => setMaxLevel(e.target.value.replace(/\D/g, ''))} />
         </div>
-        <h4>Must have stat (results sort by the first)</h4>
-        {filters.map((f, i) => (
-          <div className="statfilter" key={i}>
-            <select value={f.id} onChange={(e) => setFilters(filters.map((x, j) => (j === i ? { ...x, id: e.target.value } : x)))}>
-              <option value="">choose a stat…</option>
-              <optgroup label="Character">
-                {options.filter((o) => !o.pet).map((o) => (
-                  <option key={optionId(o)} value={optionId(o)}>
-                    {o.label} ({o.count})
-                  </option>
-                ))}
+        <h4>Attributes</h4>
+        <datalist id="attr-options">
+          {options.map((o) => (
+            <option key={o.id} value={o.label}>
+              {o.group} · {o.count} items
+            </option>
+          ))}
+        </datalist>
+        {rows.map((r, i) => {
+          const o = known(r);
+          return (
+            <div className={'attrfilter' + (r.not ? ' not' : '')} key={i}>
+              <input list="attr-options" className={r.name && !o ? 'unknown' : ''} placeholder="type an attribute…" aria-label="Attribute" title={r.name && !o ? 'No item has an attribute of this name; pick one from the list' : undefined} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} />
+              <button className="ghost" aria-label="Remove attribute filter" onClick={() => removeRow(i)}>
+                ×
+              </button>
+              <div className="how">
+                <select aria-label="Where on the item" value={r.where} onChange={(e) => setRow(i, { where: e.target.value as Scope | '' })}>
+                  <option value="">anywhere{o ? ` (${o.count})` : ''}</option>
+                  {SCOPES.map((s) => (
+                    <option key={s} value={s}>
+                      {SCOPE_LABEL[s]}
+                      {o ? ` (${o.where[s] ?? 0})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <input inputMode="decimal" placeholder="min" aria-label="At least" value={r.min} onChange={(e) => setRow(i, { min: e.target.value.replace(/[^\d.-]/g, '') })} />
+                <input inputMode="decimal" placeholder="max" aria-label="At most" value={r.max} onChange={(e) => setRow(i, { max: e.target.value.replace(/[^\d.-]/g, '') })} />
+                <label title="Leave out items that have this">
+                  <input type="checkbox" checked={r.not} onChange={(e) => setRow(i, { not: e.target.checked })} />
+                  not
+                </label>
+              </div>
+            </div>
+          );
+        })}
+        <div className="addattr">
+          <button className="ghost" onClick={() => setRows([...rows, { name: '', where: '', min: '', max: '', not: false }])}>
+            + attribute
+          </button>
+          <select
+            aria-label="Add an attribute from the full list"
+            value=""
+            onChange={(e) => {
+              const o = byId.get(e.target.value);
+              if (o) setRows([...rows, { name: o.label, where: '', min: '', max: '', not: false }]);
+            }}
+          >
+            <option value="">or pick from all {options.length}…</option>
+            {GROUPS.map((g) => (
+              <optgroup key={g} label={g}>
+                {options
+                  .filter((o) => o.group === g)
+                  .map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.label} ({o.count})
+                    </option>
+                  ))}
               </optgroup>
-              <optgroup label="Bonus to pets">
-                {options.filter((o) => o.pet).map((o) => (
-                  <option key={optionId(o)} value={optionId(o)}>
-                    Pets: {o.label} ({o.count})
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-            <input inputMode="decimal" placeholder="min" value={f.min} onChange={(e) => setFilters(filters.map((x, j) => (j === i ? { ...x, min: e.target.value.replace(/[^\d.-]/g, '') } : x)))} />
-            <button className="ghost" aria-label="Remove stat filter" onClick={() => setFilters(filters.filter((_, j) => j !== i))}>
-              ×
-            </button>
-          </div>
-        ))}
-        <button className="ghost" onClick={() => setFilters([...filters, { id: '', min: '' }])}>
-          + stat
-        </button>
-        <h4>Must give levels to skill</h4>
+            ))}
+          </select>
+        </div>
+        {rows.filter((r) => !r.not).length > 1 && (
+          <label className="picker anyskill">
+            <input type="checkbox" checked={anyAttr} onChange={(e) => setAnyAttr(e.target.checked)} />
+            <span>Any one of these is enough</span>
+          </label>
+        )}
+        <h4>Skills</h4>
         <datalist id="skill-options">
           {skillOpts.map((o) => (
             <option key={o.name} value={o.name}>
-              {o.count} items
+              {o.count} give levels{o.modified ? `, ${o.modified} modify it` : ''}
             </option>
           ))}
         </datalist>
         {skills.map((f, i) => {
-          const known = skillByName.has(f.name.trim().toLowerCase());
+          const ok = skillByName.has(f.name.trim().toLowerCase());
           return (
-            <div className="statfilter" key={i}>
-              <input list="skill-options" className={f.name && !known ? 'unknown' : ''} placeholder="type a skill or mastery…" aria-label="Skill" title={f.name && !known ? 'No item gives levels to a skill of this name; pick one from the list' : undefined} value={f.name} onChange={(e) => setSkills(skills.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
-              <input inputMode="numeric" placeholder="min" aria-label="Fewest levels" value={f.min} onChange={(e) => setSkills(skills.map((x, j) => (j === i ? { ...x, min: e.target.value.replace(/\D/g, '') } : x)))} />
+            <div className="attrfilter" key={i}>
+              <input list="skill-options" className={f.name && !ok ? 'unknown' : ''} placeholder="type a skill or mastery…" aria-label="Skill" title={f.name && !ok ? 'No item gives levels to or modifies a skill of this name; pick one from the list' : undefined} value={f.name} onChange={(e) => setSkill(i, { name: e.target.value })} />
               <button className="ghost" aria-label="Remove skill filter" onClick={() => setSkills(skills.filter((_, j) => j !== i))}>
                 ×
               </button>
+              <div className="how">
+                <select aria-label="How the item helps the skill" value={f.how} onChange={(e) => setSkill(i, { how: e.target.value as SkillRow['how'] })}>
+                  <option value="levels">gives levels</option>
+                  <option value="modifier">modifies it</option>
+                  <option value="either">either</option>
+                </select>
+                {f.how !== 'modifier' && <input inputMode="numeric" placeholder="min" aria-label="Fewest levels" value={f.min} onChange={(e) => setSkill(i, { min: e.target.value.replace(/\D/g, '') })} />}
+              </div>
             </div>
           );
         })}
-        <button className="ghost" onClick={() => setSkills([...skills, { name: '', min: '' }])}>
+        <button className="ghost" onClick={() => setSkills([...skills, { name: '', min: '', how: 'levels' }])}>
           + skill
         </button>
         {skills.length > 1 && (
@@ -164,6 +268,26 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
             <span>Any one of these is enough</span>
           </label>
         )}
+        <h4>Order</h4>
+        <div className="order">
+          <select aria-label="Order of the results" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+            <option value="">{shown.length ? 'first attribute' : wanted.length ? 'skill levels' : 'level'} (usual)</option>
+            <option value="level">level</option>
+            <option value="name">name</option>
+            {skills.length > 0 && <option value="skills">skill levels</option>}
+            {rows.map((r, i) =>
+              known(r) && !r.not ? (
+                <option key={i} value={`attr:${i}`}>
+                  {known(r)!.label}
+                  {r.where ? `, ${SCOPE_LABEL[r.where]}` : ''}
+                </option>
+              ) : null,
+            )}
+          </select>
+          <button className="ghost" aria-pressed={asc} title="Turn the order around" onClick={() => setAsc(!asc)}>
+            {asc ? 'lowest first' : 'highest first'}
+          </button>
+        </div>
       </aside>
       <div>
         {error && <div className="banner bad">{error}</div>}
@@ -176,37 +300,68 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
           {result?.items.map((e) => (
             <section className="panel item" key={e.record}>
               <div className="slot">
-                {e.subtype || e.type} · level {e.level}
+                {[e.subtype || e.type, e.armor, `level ${e.level}`, e.faction].filter(Boolean).join(' · ')}
               </div>
               {e.bitmap && <img className="art" src={tex(e.bitmap)} alt="" loading="lazy" />}
               <h3 className={'rarity-' + e.rarity.toLowerCase()}>{e.name}</h3>
               {e.set && <div className="meta">{e.set}</div>}
               {shown.length > 0 && (
                 <div className="hit">
-                  {shown.map((s) => (
-                    <span key={(s.pet ? 'pet:' : '') + s.key}>
-                      {(s.pet ? e.petStats : e.stats)[s.key]} <small>{(s.pet ? 'Pets: ' : '') + (byId.get((s.pet ? 'pet:' : '') + s.key)?.label ?? s.key)}</small>
-                    </span>
-                  ))}
+                  {shown.map((s, i) => {
+                    const at = attrAt(e.attrs, s.id, s.where);
+                    return at.where ? (
+                      <span key={i}>
+                        {fmt(at.value)}{' '}
+                        <small>
+                          {byId.get(s.id)?.label ?? s.id}
+                          {at.where !== 'item' ? ` (${SCOPE_LABEL[at.where]})` : ''}
+                        </small>
+                      </span>
+                    ) : null;
+                  })}
                 </div>
               )}
               {e.lines.map((l, i) => (
-                <div key={i} className="line">
+                <div key={i} className={line('line', l)}>
                   {l}
                 </div>
               ))}
               {e.skills.map((l, i) => (
-                <div key={'s' + i} className={'line skillbonus' + (wanted.some((w) => l.toLowerCase().endsWith(' to ' + w.toLowerCase())) ? ' wanted' : '')}>
+                <div key={'s' + i} className={line('line skillbonus' + (wanted.some((w) => l.toLowerCase().endsWith(' to ' + w.toLowerCase())) ? ' wanted' : ''), l)}>
                   {l}
                 </div>
               ))}
-              {e.grants && <div className="line skillbonus">Grants skill: {e.grants}</div>}
-              {e.skill && <GrantedSkillView skill={e.skill} />}
               {e.petLines.map((l, i) => (
-                <div key={'p' + i} className="line pet">
+                <div key={'p' + i} className={line('line pet', 'pets: ' + l)}>
                   Pets: {l}
                 </div>
               ))}
+              {e.modifiers.map((m, i) => (
+                <div key={'m' + i} className={'modifier' + (wanted.includes(m.skill) ? ' wanted' : '')}>
+                  <div className="line skillbonus">Modifies {m.skill}</div>
+                  {m.lines.map((l, j) => (
+                    <div key={j} className={line('line sub', `${m.skill}: ${l}`)}>
+                      {l}
+                    </div>
+                  ))}
+                </div>
+              ))}
+              {e.grants && <div className={line('line skillbonus', 'grants skill: ' + e.grants)}>Grants skill: {e.grants}</div>}
+              {e.skill && <GrantedSkillView skill={e.skill} />}
+              {e.setBonus && (
+                <details className="setbonus" open={e.setBonus.lines.some((l) => terms.some((t) => ('set: ' + l).toLowerCase().includes(t))) || shown.some((s) => attrAt(e.attrs, s.id, s.where).where === 'set')}>
+                  <summary>
+                    Set bonus, {e.setBonus.pieces} pieces
+                  </summary>
+                  {e.setBonus.lines.map((l, i) => (
+                    <div key={i} className={line('line sub', 'set: ' + l)}>
+                      {l}
+                    </div>
+                  ))}
+                </details>
+              )}
+              {e.fits && <div className="line note">Fits: {e.fits.join(', ')}</div>}
+              {e.note && <div className={line('line note', e.note)}>{e.note}</div>}
               <div className="rec">{e.record}</div>
               {(onPick || onInspect) && (
                 <div className="actions">
