@@ -134,9 +134,10 @@ export function skillBonusesFor(db: GameDB, build: Build, ref: ItemRef): string[
 export async function candidates(db: GameDB, build: Build, found: FoundItem[], opts: { keepAttachments?: boolean; /** Only ways of wearing an item that put it in this slot. */ slot?: Slot } = {}): Promise<Candidates> {
   const base = simulate(db, build);
   const now = metricsOf(base);
-  const byRef = new Map<string, { ref: ItemRef; places: string[] }>();
+  const byRef = new Map<string, { ref: ItemRef; places: string[]; copies: number }>();
   for (const f of found) {
-    const e = byRef.get(refKey(f.ref)) ?? { ref: f.ref, places: [] };
+    const e = byRef.get(refKey(f.ref)) ?? { ref: f.ref, places: [], copies: 0 };
+    e.copies++;
     if (!e.places.includes(placeName(f))) e.places.push(placeName(f));
     byRef.set(refKey(f.ref), e);
   }
@@ -144,9 +145,9 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
   const items: Candidate[] = [];
   let wearable = 0;
   let sims = 0;
-  for (const { ref, places } of byRef.values()) {
-    // the one copy the character has on is not offered for a second slot while the build still wears it
-    if (places.every((p) => p === WORN_PLACE) && Object.values(build.equipment).some((e) => sameRef(e, ref))) continue;
+  for (const { ref, places, copies } of byRef.values()) {
+    // every copy that is owned is already on the build: there is not another one to put in a second slot
+    if (Object.values(build.equipment).filter((e) => sameRef(e, ref)).length >= copies) continue;
     const ways = placements(classOf(db, ref.base), build, db).filter((w) => !opts.slot || w[opts.slot] === 'item');
     if (!ways.length) continue;
     wearable++;
