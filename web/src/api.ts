@@ -1,5 +1,5 @@
 import type { SimResult } from '../../src/core/engine/sim.ts';
-import type { ItemEntry, ItemQuery } from '../../src/core/items.ts';
+import type { AttrOption, ItemEntry, ItemQuery, SkillOption } from '../../src/core/items.ts';
 import type { DevotionLayout, MasteryLayout } from '../../src/core/layout.ts';
 import type { Build } from '../../src/core/engine/types.ts';
 import type { Candidates } from '../../src/core/candidates.ts';
@@ -16,12 +16,6 @@ export interface Status {
   error: string;
   config: { gameDir: string; saveDir: string; ssh?: SshSource };
   databases: string[];
-}
-export interface StatOption {
-  key: string;
-  pet: boolean;
-  label: string;
-  count: number;
 }
 export interface CharEntry {
   id: string;
@@ -69,8 +63,8 @@ export const api = {
   simulate: (build: Build) => post('/api/simulate', build) as Promise<SimResult>,
   masteries: () => call<MasteryLayout[]>('/api/layout/masteries'),
   devotions: () => call<DevotionLayout>('/api/layout/devotions'),
-  itemSkills: () => call<{ name: string; count: number; wide: boolean }[]>('/api/items/skills'),
-  itemStats: () => call<StatOption[]>('/api/items/stats'),
+  itemSkills: () => call<SkillOption[]>('/api/items/skills'),
+  itemAttrs: () => call<AttrOption[]>('/api/items/attrs'),
   searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[] }>,
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,
   /** `unique` lets the server add a number to a new build's name when it is taken. */

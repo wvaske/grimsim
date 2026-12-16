@@ -76,21 +76,77 @@ test('simulate an imported character', { skip: !existsSync(`${GAME}/database/dat
 
 test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
   const { buildItemIndex, searchItems, queryProblem } = await import('../src/core/items.ts');
-  assert.equal(queryProblem({ text: 'x', types: ['ring'], stats: [{ key: 'a', min: 1 }] }), undefined);
+  assert.equal(queryProblem({ text: 'x', types: ['ring'], attrs: [{ id: 'a', min: 1, where: 'set', not: true }], sort: { by: 'attr', id: 'a' } }), undefined);
   assert.ok(queryProblem({ text: 123 }));
   assert.ok(queryProblem({ types: 'ring' }));
-  assert.ok(queryProblem({ stats: 5 }));
+  assert.ok(queryProblem({ attrs: 5 }));
+  assert.ok(queryProblem({ attrs: [{ id: 'a', where: 'nowhere' }] }));
+  assert.ok(queryProblem({ sort: { by: 'attr' } }));
+  assert.ok(queryProblem({ skills: [{ name: 'x', how: 'sideways' }] }));
   const ix = buildItemIndex(new GameDB(GAME));
   assert.ok(ix.length > 5000);
-  const r = searchItems(ix, { types: ['ring'], stats: [{ key: 'offensiveTotalDamageModifier', pet: true, min: 30 }] });
+  const petAll = 'pet:offensiveTotalDamageModifier';
+  const r = searchItems(ix, { types: ['ring'], attrs: [{ id: petAll, where: 'item', min: 30 }] });
   assert.ok(r.total > 0);
-  assert.ok(r.items.every((e) => e.type === 'ring' && e.petStats.offensiveTotalDamageModifier >= 30));
-  // sorted by the first stat filter, best first
-  for (let i = 1; i < r.items.length; i++) assert.ok(r.items[i - 1].petStats.offensiveTotalDamageModifier >= r.items[i].petStats.offensiveTotalDamageModifier);
+  assert.ok(r.items.every((e) => e.type === 'ring' && e.attrs.item![petAll] >= 30));
+  // sorted by the first attribute asked for, best first; the order can be turned around
+  for (let i = 1; i < r.items.length; i++) assert.ok(r.items[i - 1].attrs.item![petAll] >= r.items[i].attrs.item![petAll]);
+  const up = searchItems(ix, { types: ['ring'], attrs: [{ id: petAll, where: 'item', min: 30 }], sort: { by: 'attr', id: petAll, where: 'item', asc: true } });
+  assert.ok(up.items[0].attrs.item![petAll] <= up.items.at(-1)!.attrs.item![petAll]);
+  // a maximum and "not" narrow; "any one is enough" widens
+  const few = searchItems(ix, { types: ['ring'], attrs: [{ id: petAll, where: 'item', min: 30, max: 40 }], limit: 5000 });
+  assert.ok(few.total > 0 && few.total < r.total && few.items.every((e) => e.attrs.item![petAll] <= 40));
+  const rings = searchItems(ix, { types: ['ring'], limit: 5000 }).total;
+  assert.equal(searchItems(ix, { types: ['ring'], attrs: [{ id: petAll, not: true }], limit: 5000 }).total + searchItems(ix, { types: ['ring'], attrs: [{ id: petAll }], limit: 5000 }).total, rings);
+  const fireAndCold = [{ id: 'defensiveFire' }, { id: 'defensiveCold' }];
+  assert.ok(searchItems(ix, { attrs: fireAndCold, anyAttr: true }).total > searchItems(ix, { attrs: fireAndCold }).total);
+  assert.equal(searchItems(ix, { attrs: [{ id: 'constructor' }] }).total, 0);
+  // by name: Z to A like every other order, A to Z when turned around
+  const az = searchItems(ix, { types: ['relic'], sort: { by: 'name', asc: true } }).items;
+  const za = searchItems(ix, { types: ['relic'], sort: { by: 'name' } }).items;
+  assert.ok(az[0].name.localeCompare(az.at(-1)!.name) < 0 && za[0].name.localeCompare(za.at(-1)!.name) > 0);
+
+  // resistance reduction is its own attribute: it is not the wearer's resistance, and it mostly sits on skills
+  const { attrOptions } = await import('../src/core/items.ts');
+  const attrs = attrOptions(ix);
+  assert.equal(new Set(attrs.map((o) => o.label)).size, attrs.length, 'attribute names are unique');
+  const resist = searchItems(ix, { attrs: [{ id: 'defensiveFire', min: 1 }], limit: 5000 });
+  const reduce = searchItems(ix, { attrs: [{ id: 'rr:stack:Fire' }], limit: 5000 });
+  assert.ok(resist.total > 0 && reduce.total > 0);
+  assert.ok(resist.items.every((e) => e.lines.some((l) => /Fire Resistance|Elemental Resistance/.test(l)) || !e.attrs.item?.defensiveFire));
+  assert.ok(reduce.items.every((e) => !e.attrs.item?.['rr:stack:Fire']), 'a stacking reduction never sits on the item itself');
+  assert.ok(reduce.items.some((e) => e.attrs.skill?.['rr:stack:Fire']) && reduce.items.some((e) => e.attrs.mod?.['rr:stack:Fire']));
+  // a negative resistance on something that lands on enemies is not listed as resistance
+  assert.ok(reduce.items.every((e) => !((e.attrs.skill?.defensiveFire ?? 0) < 0 && e.attrs.skill?.['rr:stack:Fire'])));
+  const any = attrs.find((o) => o.id === 'rr:flat:any')!;
+  assert.ok(any.count >= attrs.find((o) => o.id === 'rr:flat:Fire')!.count);
+  // looking in one place only finds what is there
+  const onSkill = searchItems(ix, { attrs: [{ id: 'rr:stack:Fire', where: 'skill' }], limit: 5000 });
+  assert.equal(onSkill.total, attrs.find((o) => o.id === 'rr:stack:Fire')!.where.skill);
+  assert.ok(onSkill.total < reduce.total);
+  // conversions, set bonuses and skill modifiers are indexed
+  assert.ok(searchItems(ix, { attrs: [{ id: 'conv:Life>Chaos' }] }).total > 0);
+  const inSet = searchItems(ix, { attrs: [{ id: 'has:set' }], limit: 5000 });
+  assert.ok(inSet.total > 0 && inSet.items.every((e) => e.set && e.setBonus && e.setBonus.lines.every((l) => /^\(\d+\) /.test(l))));
+  const mods = searchItems(ix, { skills: [{ name: 'Raise Skeletons', how: 'modifier' }], limit: 5000 });
+  assert.ok(mods.total > 0 && mods.items.every((e) => e.modifiers.some((m) => m.skill === 'Raise Skeletons')));
+  const levelsOrMods = searchItems(ix, { skills: [{ name: 'Raise Skeletons', how: 'either' }], limit: 5000 });
+  assert.ok(levelsOrMods.total >= mods.total && levelsOrMods.total >= searchItems(ix, { skills: [{ name: 'Raise Skeletons' }], limit: 5000 }).total);
+
+  // text: every term must be found, a phrase within one line; either-of and leaving out
+  const phrase = searchItems(ix, { text: '"reduced target\'s"', limit: 5000 });
+  assert.ok(phrase.total > 0 && phrase.items.every((e) => e.text.some((l) => l.includes("reduced target's"))));
+  const without = searchItems(ix, { text: '"reduced target\'s" -damage', limit: 5000 });
+  assert.ok(without.total < phrase.total && without.items.every((e) => !e.text.some((l) => l.includes('damage'))));
+  const fire = searchItems(ix, { text: '"fire resistance"', limit: 5000 }).total;
+  const cold = searchItems(ix, { text: '"cold resistance"', limit: 5000 }).total;
+  const one = searchItems(ix, { text: '"fire resistance"|"cold resistance"', limit: 5000 }).total;
+  const two2 = searchItems(ix, { text: '"fire resistance" "cold resistance"', limit: 5000 }).total;
+  assert.ok(one >= Math.max(fire, cold) && two2 <= Math.min(fire, cold) && one + two2 === fire + cold);
   assert.ok(searchItems(ix, { text: 'raise skeletons' }).total > 0);
   // "pets" finds items with pet bonuses, a single letter does not match every one of them
   const pets = searchItems(ix, { text: 'pets', types: ['amulet'] });
-  assert.ok(pets.total > 0 && pets.items.every((e) => e.petLines.length > 0 || /pets/.test(e.text) || e.lines.some((l) => /pets/i.test(l))));
+  assert.ok(pets.total > 0 && pets.items.every((e) => e.text.some((l) => l.includes('pets'))));
   assert.ok(searchItems(ix, { text: 'prefix-that-does-not-exist' }).total === 0);
   assert.ok(searchItems(ix, { types: ['prefix'] }).total > 0);
   // by skill bonus: every hit gives levels to the skill, the most levels first; a minimum and "any of" narrow and widen
