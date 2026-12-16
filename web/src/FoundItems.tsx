@@ -22,6 +22,9 @@ const SORTS = {
   own: 'Your damage',
   pets: 'Pet damage',
   health: 'Health',
+  oa: 'Offensive Ability',
+  da: 'Defensive Ability',
+  armor: 'Armor',
   resist: 'Resistances',
   skills: 'Skill points',
 } as const;
@@ -29,7 +32,7 @@ type SortKey = keyof typeof SORTS;
 const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
 const resistSum = (m: Metrics) => RESISTS.reduce((a, t) => a + (m.resist[t] ?? 0), 0);
 const sortValue = (c: Candidate, now: Metrics, k: SortKey) =>
-  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : k === 'skills' ? c.skillPoints.gained - c.skillPoints.lost : resistSum(c.after) - resistSum(now);
+  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : k === 'oa' ? c.after.oa - now.oa : k === 'da' ? c.after.da - now.da : k === 'armor' ? c.after.armor - now.armor : k === 'skills' ? c.skillPoints.gained - c.skillPoints.lost : resistSum(c.after) - resistSum(now);
 
 function Change({ after, before, percent }: { after: number; before: number; percent?: boolean }) {
   const d = after - before;
