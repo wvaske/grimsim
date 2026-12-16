@@ -22,6 +22,9 @@ const SORTS = {
   own: 'Your damage',
   pets: 'Pet damage',
   health: 'Health',
+  oa: 'Offensive Ability',
+  da: 'Defensive Ability',
+  armor: 'Armor',
   resist: 'Resistances',
   skills: 'Skill points',
 } as const;
@@ -29,7 +32,7 @@ type SortKey = keyof typeof SORTS;
 const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
 const resistSum = (m: Metrics) => RESISTS.reduce((a, t) => a + (m.resist[t] ?? 0), 0);
 const sortValue = (c: Candidate, now: Metrics, k: SortKey) =>
-  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : k === 'skills' ? c.skillPoints.gained - c.skillPoints.lost : resistSum(c.after) - resistSum(now);
+  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : k === 'oa' ? c.after.oa - now.oa : k === 'da' ? c.after.da - now.da : k === 'armor' ? c.after.armor - now.armor : k === 'skills' ? c.skillPoints.gained - c.skillPoints.lost : resistSum(c.after) - resistSum(now);
 
 function Change({ after, before, percent }: { after: number; before: number; percent?: boolean }) {
   const d = after - before;
@@ -108,7 +111,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
     <section className="panel found">
       <h3>
         <button className="link plain" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="caret">{open ? '▾' : '▸'}</span> {title ?? 'Items in your bags and stash'}
+          <span className="caret">{open ? '▾' : '▸'}</span> {title ?? 'Items you own: worn in the game, in your bags and stashes'}
         </button>
         <small>each one tried on this build: what changes if you wear it</small>
       </h3>
@@ -145,6 +148,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               <span>Where</span>
               <select value={where} onChange={(e) => setWhere(e.target.value)}>
                 <option value="">anywhere</option>
+                <option value="Worn">worn in the game</option>
                 <option value="Bag">bags</option>
                 <option value="Your stash">your stash</option>
                 <option value="Shared stash">shared stash</option>
@@ -258,7 +262,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               </table>
             </div>
           )}
-          {res && list.length === 0 && !busy && <div className="meta">{only ? 'Nothing new yet.' : forSlot ? 'Nothing in your bags or stashes goes in this slot with these filters.' : 'Nothing to show with these filters.'}</div>}
+          {res && list.length === 0 && !busy && <div className="meta">{only ? 'Nothing new yet.' : forSlot ? 'Nothing you own goes in this slot with these filters.' : 'Nothing to show with these filters.'}</div>}
         </>
       )}
     </section>
