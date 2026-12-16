@@ -311,7 +311,7 @@ mark.unbound { background: #4a2a22; color: var(--bad); }
 .found .scroll { overflow: auto; max-height: 520px; }
 .found table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .found th { text-align: right; color: var(--dim); font-weight: 500; padding: 4px 8px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
-.found th:first-child, .found td:first-child, .found th:nth-child(2), .found td:nth-child(2) { text-align: left; }
+.found th:first-child, .found td:first-child, .found th:nth-child(3), .found td:nth-child(3) { text-align: left; }
 .found td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .found tr.cand { cursor: pointer; }
 .found tr.cand:hover { background: var(--panel2); }
@@ -353,3 +353,8 @@ mark.unbound { background: #4a2a22; color: var(--bad); }
 .itemdb .anyskill { margin-top: 6px; font-size: 12px; }
 h3.or { margin: 14px 0 8px; }
 .found .controls .search { width: 240px; margin: 0; }
+
+/* a column header that sorts */
+th button.sortbtn { background: none; border: 0; color: inherit; cursor: pointer; padding: 0; margin: 0; width: 100%; text-align: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; white-space: nowrap; }
+th button.sortbtn:hover, th[aria-sort] button.sortbtn { color: var(--accent); }
+table.sortable th button.sortbtn { padding: 5px 8px; }
