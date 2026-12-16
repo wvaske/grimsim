@@ -71,6 +71,17 @@ test('items in bags and stash are tried on the build', { skip: !existsSync(`${GA
   assert.deepEqual(skillPointChange(sim0, sim0), { gained: 0, lost: 0, changes: [] });
   // with this save some item moves a skill level; another save need not
   if (Object.values(build.skills).some((p) => p > 0)) assert.ok(r.items.every((c) => c.skillPoints.gained >= 0 && c.skillPoints.lost >= 0));
+  // what the character has on in the game is found too, and offered again once the build no longer wears it
+  assert.ok(found.some((f) => f.where === 'worn'));
+  // (the weapons of the other set are worn but not on the build, so those may be listed)
+  const on = new Set(Object.values(build.equipment).map((e) => JSON.stringify(e)));
+  assert.ok(!r.items.some((c) => c.places.length === 1 && c.places[0] === 'Worn in the game' && Object.values(c.equip).some((e) => e && on.has(JSON.stringify(e)))));
+  const bare = structuredClone(build);
+  const wasHead = bare.equipment.head!;
+  delete bare.equipment.head;
+  const back = (await candidates(db, bare, found, { slot: 'head' })).items.find((c) => c.places.includes('Worn in the game'));
+  assert.deepEqual(back?.equip.head, wasHead);
+  assert.deepEqual(back?.after, r.now);
   // for one slot: only items that go there, each worn in that slot
   const ring2 = await candidates(db, build, found, { slot: 'ring2' });
   assert.ok(ring2.items.length > 0 && ring2.items.every((c) => c.equip.ring2 && c.item.slot === 'ring2' && c.item.itemClass === 'ArmorJewelry_Ring'));

@@ -108,7 +108,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
     <section className="panel found">
       <h3>
         <button className="link plain" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="caret">{open ? '▾' : '▸'}</span> {title ?? 'Items in your bags and stash'}
+          <span className="caret">{open ? '▾' : '▸'}</span> {title ?? 'Items you own: worn in the game, in your bags and stashes'}
         </button>
         <small>each one tried on this build: what changes if you wear it</small>
       </h3>
@@ -145,6 +145,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               <span>Where</span>
               <select value={where} onChange={(e) => setWhere(e.target.value)}>
                 <option value="">anywhere</option>
+                <option value="Worn">worn in the game</option>
                 <option value="Bag">bags</option>
                 <option value="Your stash">your stash</option>
                 <option value="Shared stash">shared stash</option>
@@ -258,7 +259,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               </table>
             </div>
           )}
-          {res && list.length === 0 && !busy && <div className="meta">{only ? 'Nothing new yet.' : forSlot ? 'Nothing in your bags or stashes goes in this slot with these filters.' : 'Nothing to show with these filters.'}</div>}
+          {res && list.length === 0 && !busy && <div className="meta">{only ? 'Nothing new yet.' : forSlot ? 'Nothing you own goes in this slot with these filters.' : 'Nothing to show with these filters.'}</div>}
         </>
       )}
     </section>

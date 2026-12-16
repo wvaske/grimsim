@@ -10,13 +10,14 @@ export { metricsOf, judge, skillPointChange, RESIST_ORDER, type Metrics, type Sk
 
 /** An item lying in a bag or a stash. */
 export interface FoundItem {
-  where: 'bag' | 'stash' | 'shared';
+  /** `worn` is what the character has on in the game, both weapon sets included. */
+  where: 'bag' | 'stash' | 'shared' | 'worn';
   /** Bag or stash tab, from 1. */
   tab: number;
   ref: ItemRef;
 }
 
-/** Every item in the character's bags and private stash, and in the shared stash. */
+/** Every item the character has on, in the bags and private stash, and in the shared stash. */
 export function foundItems(save: CharacterSave, shared?: StashSave): FoundItem[] {
   const out: FoundItem[] = [];
   const add = (where: FoundItem['where'], tab: number, items: SaveItem[]) => {
@@ -25,6 +26,9 @@ export function foundItems(save: CharacterSave, shared?: StashSave): FoundItem[]
       if (ref) out.push({ where, tab, ref });
     }
   };
+  const inv = save.inventory;
+  // a build that was edited may no longer wear these, and they are still there to put back on
+  if (inv) add('worn', 1, [...inv.equipment, ...inv.weapon1, ...inv.weapon2].filter(Boolean));
   save.inventory?.sacks.forEach((s, i) => add('bag', i + 1, s));
   save.stash?.forEach((t, i) => add('stash', i + 1, t.items));
   shared?.tabs.forEach((t, i) => add('shared', i + 1, t.items));
@@ -93,7 +97,8 @@ export interface Candidates {
   wearable: number;
 }
 
-const placeName = (f: FoundItem) => (f.where === 'bag' ? `Bag ${f.tab}` : f.where === 'stash' ? `Your stash, tab ${f.tab}` : `Shared stash, tab ${f.tab}`);
+export const WORN_PLACE = 'Worn in the game';
+const placeName = (f: FoundItem) => (f.where === 'worn' ? WORN_PLACE : f.where === 'bag' ? `Bag ${f.tab}` : f.where === 'stash' ? `Your stash, tab ${f.tab}` : `Shared stash, tab ${f.tab}`);
 
 const PARTS = ['base', 'prefix', 'suffix', 'ascendant', 'modifier', 'component', 'relicBonus', 'augment'] as const;
 
@@ -140,6 +145,8 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
   let wearable = 0;
   let sims = 0;
   for (const { ref, places } of byRef.values()) {
+    // the one copy the character has on is not offered for a second slot while the build still wears it
+    if (places.every((p) => p === WORN_PLACE) && Object.values(build.equipment).some((e) => sameRef(e, ref))) continue;
     const ways = placements(classOf(db, ref.base), build, db).filter((w) => !opts.slot || w[opts.slot] === 'item');
     if (!ways.length) continue;
     wearable++;
