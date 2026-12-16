@@ -56,5 +56,8 @@ test('an attribute is read from one place or the best of all', () => {
   assert.deepEqual(attrAt(attrs, 'a', 'item'), { value: 5, where: 'item' });
   assert.deepEqual(attrAt(attrs, 'b'), { value: -3, where: 'item' });
   assert.deepEqual(attrAt(attrs, 'c', 'mod'), { value: 0 });
+  // with nothing above zero the most negative counts; a positive one beats any negative
+  assert.deepEqual(attrAt({ item: { x: -10 }, skill: { x: -5 } }, 'x'), { value: -10, where: 'item' });
+  assert.deepEqual(attrAt({ item: { x: -10 }, skill: { x: 5 }, set: { x: -20 } }, 'x'), { value: 5, where: 'skill' });
   assert.deepEqual(attrAt(attrs, 'toString'), { value: 0 });
 });

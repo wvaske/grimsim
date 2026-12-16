@@ -101,6 +101,10 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   const fireAndCold = [{ id: 'defensiveFire' }, { id: 'defensiveCold' }];
   assert.ok(searchItems(ix, { attrs: fireAndCold, anyAttr: true }).total > searchItems(ix, { attrs: fireAndCold }).total);
   assert.equal(searchItems(ix, { attrs: [{ id: 'constructor' }] }).total, 0);
+  // by name: Z to A like every other order, A to Z when turned around
+  const az = searchItems(ix, { types: ['relic'], sort: { by: 'name', asc: true } }).items;
+  const za = searchItems(ix, { types: ['relic'], sort: { by: 'name' } }).items;
+  assert.ok(az[0].name.localeCompare(az.at(-1)!.name) < 0 && za[0].name.localeCompare(za.at(-1)!.name) > 0);
 
   // resistance reduction is its own attribute: it is not the wearer's resistance, and it mostly sits on skills
   const { attrOptions } = await import('../src/core/items.ts');

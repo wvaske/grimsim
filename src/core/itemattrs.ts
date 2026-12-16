@@ -112,14 +112,14 @@ export function matchTerms(lines: string[], terms: Term[]): boolean {
   return true;
 }
 
-/** An item's value for an attribute in one place, or its largest value in any place. */
+/** An item's value for an attribute in one place, or its largest value in any place (the most negative one when none is above zero). */
 export function attrAt(attrs: Partial<Record<Scope, Record<string, number>>>, id: string, where?: Scope): { value: number; where?: Scope } {
   let best: { value: number; where?: Scope } = { value: 0 };
   for (const s of where ? [where] : SCOPES) {
     const a = attrs[s];
     // only the item's own entries count, not what every object has
     const v = a && Object.hasOwn(a, id) ? a[id] : 0;
-    if (v && (!best.where || v > best.value)) best = { value: v, where: s };
+    if (v && (!best.where || (v > 0 ? v > best.value : best.value < 0 && v < best.value))) best = { value: v, where: s };
   }
   return best;
 }

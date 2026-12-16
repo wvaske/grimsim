@@ -110,9 +110,10 @@ function bagAttrs(bag: Bag, onEnemy: boolean, out: Attrs, prefix: string): void 
       done.add(stem);
       // listed as resistance reduction instead
       if (/ResistanceReduction(Absolute|Percent)$/.test(stem)) continue;
-      const mn = bag.sum(stem + 'Min');
-      const mx = bag.sum(stem + 'Max') || mn;
-      put(out, prefix + stem, ((mn || mx) + mx) / 2);
+      // a bound that is not there takes the other's value; one that is there counts even at zero
+      const lo = bag.stats.has(stem + 'Min') ? bag.sum(stem + 'Min') : bag.sum(stem + 'Max');
+      const hi = bag.stats.has(stem + 'Max') ? bag.sum(stem + 'Max') : lo;
+      put(out, prefix + stem, (lo + hi) / 2);
       continue;
     }
     const v = bag.sum(key);
@@ -153,6 +154,8 @@ function skillAttrs(db: GameDB, rec: Rec, level: number, out: Attrs, hitsEnemy =
     recAttrs(r, level, onEnemy, out);
     for (const f of Object.keys(SKILL_FIELDS)) put(out, 'skill:' + f, num(r[f], level));
   }
+  // a skill that works through a pet ability still has its own recharge and cost
+  if (!buff && petSkill) for (const f of Object.keys(SKILL_FIELDS)) put(out, 'skill:' + f, num(rec[f], level));
   const seen = new Set<string>();
   for (const r of [rec, buff ?? petSkill, petBuff]) {
     const name = r ? str(r.petBonusName).toLowerCase() : '';
@@ -272,12 +275,13 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
   }
 
   const set = rec.itemSetName ? setInfo(db, str(rec.itemSetName), sets) : undefined;
-  if (!Object.keys(item).length && !skills.length && !grants && !modifiers.length) return undefined;
+  if (!Object.keys(item).length && !skills.length && !grants && !modifiers.length && !set) return undefined;
   if (grants) item['has:skill'] = 1;
   if (modifiers.length) item['has:modifier'] = modifiers.length;
   if (set) item['has:set'] = 1;
   if (skills.length) item['has:skillbonus'] = 1;
-  if (bag.conversions.length) item['has:conversion'] = 1;
+  // its own conversions, its pets', its granted skill's and its modifiers'; not the set's
+  if ([item, ofSkill, ofMods].some((a) => Object.keys(a).some((k) => k.includes('conv:')))) item['has:conversion'] = 1;
 
   const attrs: ItemEntry['attrs'] = { item };
   if (Object.keys(ofSkill).length) attrs.skill = ofSkill;
@@ -392,7 +396,7 @@ export interface ItemQuery {
   /** Skills the item must help; all of them, or any one with `anySkill`. */
   skills?: SkillFilter[];
   anySkill?: boolean;
-  /** Order of the results. Without it: by the first attribute asked for, else by skill levels, else by level. */
+  /** Order of the results, highest first (names Z to A) unless `asc`. Without it: by the first attribute asked for, else by skill levels, else by level. */
   sort?: { by: 'level' | 'name' | 'attr' | 'skills'; id?: string; where?: Scope; asc?: boolean };
   limit?: number;
 }
@@ -451,7 +455,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; 
   const sort = q.sort ?? (wanted.length ? { by: 'attr' as const, id: wanted[0].id, where: wanted[0].where } : asked.length ? { by: 'skills' as const } : { by: 'level' as const });
   const dir = sort.asc ? -1 : 1;
   const key = (e: ItemEntry) => (sort.by === 'attr' ? attrAt(e.attrs, sort.id ?? '', sort.where).value : sort.by === 'skills' ? levels(e) : sort.by === 'level' ? e.level : 0);
-  hits.sort((a, b) => (sort.by === 'name' ? dir * a.name.localeCompare(b.name) : dir * (key(b) - key(a))) || b.level - a.level || a.name.localeCompare(b.name));
+  hits.sort((a, b) => (sort.by === 'name' ? -dir * a.name.localeCompare(b.name) : dir * (key(b) - key(a))) || b.level - a.level || a.name.localeCompare(b.name));
   return { total: hits.length, items: hits.slice(0, q.limit ?? 200) };
 }
 

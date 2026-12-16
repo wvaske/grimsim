@@ -125,6 +125,8 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
     setMaxLevel('');
     setRows([]);
     setSkills([]);
+    setAnyAttr(false);
+    setAnySkill(false);
     setSortBy('');
     setAsc(false);
   };
