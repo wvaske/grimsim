@@ -22,8 +22,8 @@ const signed = (v: number) => `${v < 0 && n(Math.abs(v)) !== '0' ? '−' : '+'}$
 const sortValue = (r: PetSummaryRow, k: SortKey): number | string => (k === 'all' ? r.total * r.count : k === 'allAttacks' ? r.attacksPerSecond * r.count : r[k]);
 
 function TypeBreakdown({ types, total }: { types: PetDamageType[]; total: number }) {
-  const { sort, click } = useSort<'type' | 'base' | 'bonus' | 'total'>();
-  const rows = sortRows(types, sort, (t, k) => (k === 'type' ? (TYPE_LABEL[t.type] ?? t.type) : k === 'bonus' ? (t.base > 0 ? t.total / t.base : undefined) : t[k]));
+  const { sort, click } = useSort<'type' | 'base' | 'bonus' | 'total' | 'share'>();
+  const rows = sortRows(types, sort, (t, k) => (k === 'type' ? (TYPE_LABEL[t.type] ?? t.type) : k === 'bonus' ? (t.base > 0 ? t.total / t.base : undefined) : k === 'share' ? t.total : t[k]));
   return (
     <table className="typebreak">
       <thead>
@@ -40,7 +40,7 @@ function TypeBreakdown({ types, total }: { types: PetDamageType[]; total: number
           <SortTh k="total" sort={sort} onSort={click}>
             Total
           </SortTh>
-          <SortTh k="total" sort={sort} onSort={click}>
+          <SortTh k="share" sort={sort} onSort={click}>
             Share
           </SortTh>
         </tr>
