@@ -4,6 +4,8 @@ import type { Build, Slot } from '../../src/core/engine/types.ts';
 import { api, type CharEntry } from './api.ts';
 import { n, TYPE_LABEL } from './App.tsx';
 import { ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
+import { SortTh, useSort } from './SortTh.tsx';
+import { sortRows } from './sorting.ts';
 
 /** The game save whose bags and stash go with a build: the save itself, or the one a saved build was made from. */
 export function sourceFor(charId: string | undefined, chars: CharEntry[]): string | undefined {
@@ -27,12 +29,45 @@ const SORTS = {
   armor: 'Armor',
   resist: 'Resistances',
   skills: 'Skill points',
+  name: 'Name',
+  level: 'Level',
+  slot: 'Slot',
 } as const;
 type SortKey = keyof typeof SORTS;
 const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
 const resistSum = (m: Metrics) => RESISTS.reduce((a, t) => a + (m.resist[t] ?? 0), 0);
-const sortValue = (c: Candidate, now: Metrics, k: SortKey) =>
-  k === 'score' ? c.score : k === 'damage' ? pct(c.after.own + c.after.pets, now.own + now.pets) : k === 'own' ? c.after.own - now.own : k === 'pets' ? c.after.pets - now.pets : k === 'health' ? c.after.health - now.health : k === 'oa' ? c.after.oa - now.oa : k === 'da' ? c.after.da - now.da : k === 'armor' ? c.after.armor - now.armor : k === 'skills' ? c.skillPoints.gained - c.skillPoints.lost : resistSum(c.after) - resistSum(now);
+const TEXT_SORTS: SortKey[] = ['name', 'slot'];
+const slotName = (c: Candidate) => c.item.slot.replace(/\d$/, '');
+function sortValue(c: Candidate, now: Metrics, k: SortKey): number | string {
+  switch (k) {
+    case 'score':
+      return c.score;
+    case 'damage':
+      return pct(c.after.own + c.after.pets, now.own + now.pets);
+    case 'own':
+      return c.after.own - now.own;
+    case 'pets':
+      return c.after.pets - now.pets;
+    case 'health':
+      return c.after.health - now.health;
+    case 'oa':
+      return c.after.oa - now.oa;
+    case 'da':
+      return c.after.da - now.da;
+    case 'armor':
+      return c.after.armor - now.armor;
+    case 'resist':
+      return resistSum(c.after) - resistSum(now);
+    case 'skills':
+      return c.skillPoints.gained - c.skillPoints.lost;
+    case 'name':
+      return c.item.name;
+    case 'level':
+      return c.item.level;
+    case 'slot':
+      return slotName(c);
+  }
+}
 
 function Change({ after, before, percent }: { after: number; before: number; percent?: boolean }) {
   const d = after - before;
@@ -55,7 +90,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
   const [res, setRes] = useState<Candidates & { source: string }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [sort, setSort] = useState<SortKey>('score');
+  const { sort, setSort, click } = useSort<SortKey>({ key: 'score', desc: true });
   const [slot, setSlot] = useState('');
   const [where, setWhere] = useState('');
   const [hideWorse, setHideWorse] = useState(!only && !forSlot);
@@ -90,12 +125,11 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
     // every word must be somewhere on the item: its name, its parts and their lines, where it lies
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     const hay = (c: Candidate) => [c.item.name, c.item.rarity, c.item.set ?? '', ...c.places, ...c.skillBonuses, ...c.item.parts.flatMap((p) => [p.name, ...p.lines])].join('\n').toLowerCase();
-    return res.items
-      .filter((c) => (!words.length || ((h) => words.every((w) => h.includes(w)))(hay(c))) && (!only || only(c)) && (!slot || c.item.slot.replace(/\d$/, '') === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse') && (!mySkills || c.skillBonuses.length > 0))
-      .sort((a, b) => sortValue(b, res.now, sort) - sortValue(a, res.now, sort));
+    const kept = res.items.filter((c) => (!words.length || ((h) => words.every((w) => h.includes(w)))(hay(c))) && (!only || only(c)) && (!slot || slotName(c) === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse') && (!mySkills || c.skillBonuses.length > 0));
+    return sortRows(kept, sort, (c, k) => sortValue(c, res.now, k));
   }, [res, sort, slot, where, hideWorse, mySkills, only, text]);
 
-  const slots = [...new Set((res?.items ?? []).map((c) => c.item.slot.replace(/\d$/, '')))].sort();
+  const slots = [...new Set((res?.items ?? []).map(slotName))].sort();
   const key = (c: Candidate) => c.id;
   const wear = (c: Candidate) => {
     onChange?.((b) => {
@@ -156,7 +190,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
             </label>
             <label className="picker">
               <span>Sort by</span>
-              <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+              <select value={sort?.key ?? 'score'} onChange={(e) => setSort({ key: e.target.value as SortKey, desc: !TEXT_SORTS.includes(e.target.value as SortKey) })}>
                 {Object.entries(SORTS).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
@@ -190,15 +224,36 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               <table>
                 <thead>
                   <tr>
-                    <th>Item</th>
-                    <th>Slot</th>
-                    <th title="Your best attack, per second">Your damage</th>
-                    <th title="All summoned pets, per second">Pet damage</th>
-                    <th>Health</th>
-                    <th title="Offensive Ability">OA</th>
-                    <th title="Defensive Ability">DA</th>
-                    <th>Armor</th>
-                    <th>Resistances</th>
+                    <SortTh k="name" sort={sort} onSort={click} text>
+                      Item
+                    </SortTh>
+                    <SortTh k="level" sort={sort} onSort={click} title="Level needed to wear it">
+                      Level
+                    </SortTh>
+                    <SortTh k="slot" sort={sort} onSort={click} text>
+                      Slot
+                    </SortTh>
+                    <SortTh k="own" sort={sort} onSort={click} title="Your best attack, per second">
+                      Your damage
+                    </SortTh>
+                    <SortTh k="pets" sort={sort} onSort={click} title="All summoned pets, per second">
+                      Pet damage
+                    </SortTh>
+                    <SortTh k="health" sort={sort} onSort={click}>
+                      Health
+                    </SortTh>
+                    <SortTh k="oa" sort={sort} onSort={click} title="Offensive Ability">
+                      OA
+                    </SortTh>
+                    <SortTh k="da" sort={sort} onSort={click} title="Defensive Ability">
+                      DA
+                    </SortTh>
+                    <SortTh k="armor" sort={sort} onSort={click}>
+                      Armor
+                    </SortTh>
+                    <SortTh k="resist" sort={sort} onSort={click} title="Sorted by the sum of the changes">
+                      Resistances
+                    </SortTh>
                     <th />
                   </tr>
                 </thead>
@@ -224,7 +279,8 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                               </div>
                             )}
                           </td>
-                          <td>{c.item.slot.replace(/\d$/, '')}</td>
+                          <td className={c.tooHigh ? 'down' : ''}>{c.item.level}</td>
+                          <td>{slotName(c)}</td>
                           <Change after={c.after.own} before={res.now.own} percent />
                           <Change after={c.after.pets} before={res.now.pets} percent />
                           <Change after={c.after.health} before={res.now.health} />
@@ -249,7 +305,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                         </tr>
                         {shown === k && (
                           <tr className="canddetail">
-                            <td colSpan={10}>
+                            <td colSpan={11}>
                               <SkillPointsLine points={c.skillPoints} />
                               <ItemCompare next={c.item} current={c.replaced} />
                             </td>

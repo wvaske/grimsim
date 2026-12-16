@@ -3,6 +3,8 @@ import type { ItemView, PetDamageType, PetSummary, PetSummaryRow, SimResult } fr
 import type { Slot } from '../../src/core/engine/types.ts';
 import { ItemBody, n, TYPE_LABEL, typeClass } from './App.tsx';
 import { tex } from './api.ts';
+import { SortTh, useSort } from './SortTh.tsx';
+import { sortRows } from './sorting.ts';
 
 type SortKey = 'name' | 'count' | 'attackSpeed' | 'attacksPerSecond' | 'allAttacks' | 'base' | 'bonusPct' | 'total' | 'all';
 const COLUMNS: { key: SortKey; label: string; title: string }[] = [
@@ -20,19 +22,31 @@ const signed = (v: number) => `${v < 0 && n(Math.abs(v)) !== '0' ? '−' : '+'}$
 const sortValue = (r: PetSummaryRow, k: SortKey): number | string => (k === 'all' ? r.total * r.count : k === 'allAttacks' ? r.attacksPerSecond * r.count : r[k]);
 
 function TypeBreakdown({ types, total }: { types: PetDamageType[]; total: number }) {
+  const { sort, click } = useSort<'type' | 'base' | 'bonus' | 'total'>();
+  const rows = sortRows(types, sort, (t, k) => (k === 'type' ? (TYPE_LABEL[t.type] ?? t.type) : k === 'bonus' ? (t.base > 0 ? t.total / t.base : undefined) : t[k]));
   return (
     <table className="typebreak">
       <thead>
         <tr>
-          <th>Damage type</th>
-          <th>Base</th>
-          <th>Bonus</th>
-          <th>Total</th>
-          <th>Share</th>
+          <SortTh k="type" sort={sort} onSort={click} text>
+            Damage type
+          </SortTh>
+          <SortTh k="base" sort={sort} onSort={click}>
+            Base
+          </SortTh>
+          <SortTh k="bonus" sort={sort} onSort={click}>
+            Bonus
+          </SortTh>
+          <SortTh k="total" sort={sort} onSort={click}>
+            Total
+          </SortTh>
+          <SortTh k="total" sort={sort} onSort={click}>
+            Share
+          </SortTh>
         </tr>
       </thead>
       <tbody>
-        {types.map((t) => (
+        {rows.map((t) => (
           <tr key={t.type}>
             <td className={typeClass(t.type)}>
               {TYPE_LABEL[t.type] ?? t.type}

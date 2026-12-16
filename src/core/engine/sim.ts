@@ -550,6 +550,8 @@ export function simulate(db: GameDB, build: Build): SimResult {
       if (pb) for (const l of recLines(pb, 1, source)) lines.push(`Pets: ${l}`);
       const skill = grantedSkill(db, rec, 1);
       if (skill) lines.push(`Grants skill: ${skill.name} (level ${skill.level})`);
+      // a plain item has no level of its own: its affixes set what is needed to wear it
+      if (role === 'base' || role === 'prefix' || role === 'suffix') view.level = Math.max(view.level, num(rec.levelRequirement));
       view.parts.push({ role, record: path, name: names[role] ?? role, lines, skill });
     }
     const setName = str(base.itemSetName);

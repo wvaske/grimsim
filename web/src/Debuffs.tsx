@@ -2,6 +2,8 @@ import { Fragment, useMemo, useState } from 'react';
 import type { DebuffSource, ResistReduction } from '../../src/core/engine/debuffs.ts';
 import type { GrantedSkill, SimResult } from '../../src/core/engine/sim.ts';
 import { n, typeClass } from './App.tsx';
+import { SortTh, useSort } from './SortTh.tsx';
+import { sortRows } from './sorting.ts';
 
 /** What a granted skill does, shown under the item part that grants it. */
 export function GrantedSkillView({ skill }: { skill: GrantedSkill }) {
@@ -73,6 +75,10 @@ export function Debuffs({ sim }: { sim: SimResult }) {
   const [who, setWho] = useState<'all' | 'you' | 'pets'>('all');
   const [onlyRes, setOnlyRes] = useState(false);
   const sources = useMemo(() => d.sources.filter((s) => (who === 'all' || (who === 'you') === (s.owner === 'You')) && (!onlyRes || isReduction(s))), [d, who, onlyRes]);
+  const res = useSort<'label' | 'stack' | 'flat' | 'percent' | 'count'>();
+  const src = useSort<'owner' | 'name' | 'via' | 'effects'>();
+  const resistRows = sortRows(d.resist, res.sort, (r, k) => (k === 'count' ? r.stackParts.length + (r.flat ? 1 : 0) + (r.percent ? 1 : 0) : r[k]));
+  const sourceRows = sortRows(sources, src.sort, (x, k) => (k === 'effects' ? x.effects.length : x[k]));
   if (!d.sources.length) return <div className="banner">Nothing this character or its pets do puts a debuff on enemies.</div>;
   return (
     <>
@@ -83,15 +89,25 @@ export function Debuffs({ sim }: { sim: SimResult }) {
         <table className="sortable">
           <thead>
             <tr>
-              <th>Resistance</th>
-              <th title="“−X% resistance” debuffs. Different skills add up; the same skill does not stack with itself.">Stacking</th>
-              <th title="“X reduced target's resistance”. Only the highest one applies.">Flat, highest</th>
-              <th title="“X% reduced target's resistance”. Only the highest one applies, and it scales what is left of the resistance.">Percent, highest</th>
-              <th>Sources</th>
+              <SortTh k="label" sort={res.sort} onSort={res.click} text>
+                Resistance
+              </SortTh>
+              <SortTh k="stack" sort={res.sort} onSort={res.click} title="“−X% resistance” debuffs. Different skills add up; the same skill does not stack with itself.">
+                Stacking
+              </SortTh>
+              <SortTh k="flat" sort={res.sort} onSort={res.click} title="“X reduced target's resistance”. Only the highest one applies.">
+                Flat, highest
+              </SortTh>
+              <SortTh k="percent" sort={res.sort} onSort={res.click} title="“X% reduced target's resistance”. Only the highest one applies, and it scales what is left of the resistance.">
+                Percent, highest
+              </SortTh>
+              <SortTh k="count" sort={res.sort} onSort={res.click}>
+                Sources
+              </SortTh>
             </tr>
           </thead>
           <tbody>
-            {d.resist.map((r) => (
+            {resistRows.map((r) => (
               <ResistRow key={r.type} r={r} />
             ))}
           </tbody>
@@ -115,14 +131,22 @@ export function Debuffs({ sim }: { sim: SimResult }) {
         <table className="sortable debufflist">
           <thead>
             <tr>
-              <th>Applied by</th>
-              <th>Source</th>
-              <th>From</th>
-              <th>Effects</th>
+              <SortTh k="owner" sort={src.sort} onSort={src.click} text>
+                Applied by
+              </SortTh>
+              <SortTh k="name" sort={src.sort} onSort={src.click} text>
+                Source
+              </SortTh>
+              <SortTh k="via" sort={src.sort} onSort={src.click} text>
+                From
+              </SortTh>
+              <SortTh k="effects" sort={src.sort} onSort={src.click} title="Sorted by how many effects">
+                Effects
+              </SortTh>
             </tr>
           </thead>
           <tbody>
-            {sources.map((s, i) => (
+            {sourceRows.map((s, i) => (
               <tr key={i} className="plainrow">
                 <td>{s.owner}</td>
                 <td>

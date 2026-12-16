@@ -10,6 +10,8 @@ import { AutoSaver } from './autosave.ts';
 import { FoundItems } from './FoundItems.tsx';
 import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 import { applyPick, type PartKey } from './itemdiff.ts';
+import { SortTh, useSort } from './SortTh.tsx';
+import { sortRows } from './sorting.ts';
 import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { Live } from './Live.tsx';
 import { SkillTree } from './SkillTree.tsx';
@@ -712,7 +714,10 @@ function SkillRow({ s, onToggle }: { s: SkillView; onToggle: (record: string, on
 
 export function Attack({ a }: { a: AttackView }) {
   const d = a.damage;
+  const { sort, click } = useSort<'type' | 'base' | 'converted' | 'pct' | 'result'>();
   if (!d.lines.length) return null;
+  const mid = (lo: number, hi: number) => (lo + hi) / 2;
+  const lines = sortRows(d.lines, sort, (l, k) => (k === 'type' ? (TYPE_LABEL[l.type] ?? l.type) : k === 'base' ? mid(l.baseMin, l.baseMax) : k === 'converted' ? mid(l.min, l.max) : k === 'pct' ? l.pct : mid(l.finalMin, l.finalMax)));
   return (
     <div className="attack">
       <div className="head">
@@ -726,15 +731,25 @@ export function Attack({ a }: { a: AttackView }) {
       <table>
         <thead>
           <tr>
-            <th>Type</th>
-            <th>Base</th>
-            <th>Converted</th>
-            <th>Bonus</th>
-            <th>Result</th>
+            <SortTh k="type" sort={sort} onSort={click} text>
+              Type
+            </SortTh>
+            <SortTh k="base" sort={sort} onSort={click}>
+              Base
+            </SortTh>
+            <SortTh k="converted" sort={sort} onSort={click}>
+              Converted
+            </SortTh>
+            <SortTh k="pct" sort={sort} onSort={click}>
+              Bonus
+            </SortTh>
+            <SortTh k="result" sort={sort} onSort={click}>
+              Result
+            </SortTh>
           </tr>
         </thead>
         <tbody>
-          {d.lines.map((l) => (
+          {lines.map((l) => (
             <tr key={l.type} className={l.finalMax < 0.5 ? 'gone' : ''}>
               <td className={typeClass(l.type)}>{TYPE_LABEL[l.type] ?? l.type}</td>
               <td>{range(l.baseMin, l.baseMax)}</td>
