@@ -380,3 +380,6 @@ table.sortable th button.sortbtn { padding: 5px 8px; }
 .item .modifier.wanted > .skillbonus { font-weight: 700; }
 .item .setbonus { margin-top: 6px; }
 .item .setbonus summary { cursor: pointer; color: var(--dim); font-size: 12px; }
+.found .verdict.gone { color: var(--warn); border-color: var(--warn); }
+.record tr.ev.gone td { opacity: 0.75; }
+.record td:first-child { white-space: nowrap; }

@@ -11,10 +11,12 @@ export { metricsOf, judge, skillPointChange, RESIST_ORDER, type Metrics, type Sk
 /** An item lying in a bag or a stash. */
 export interface FoundItem {
   /** `worn` is what the character has on in the game, both weapon sets included. */
-  where: 'bag' | 'stash' | 'shared' | 'worn';
+  where: 'bag' | 'stash' | 'shared' | 'worn' | 'gone';
   /** Bag or stash tab, from 1. */
   tab: number;
   ref: ItemRef;
+  /** What to call the place, for an item that is no longer anywhere. */
+  place?: string;
 }
 
 /** Every item the character has on, in the bags and private stash, and in the shared stash. */
@@ -62,7 +64,8 @@ function placements(cls: string, build: Build, db: GameDB): Partial<Record<Slot,
 }
 
 const sameRef = (a?: ItemRef, b?: ItemRef) => !!a && !!b && (['base', 'prefix', 'suffix', 'modifier', 'component', 'relicBonus', 'augment', 'ascendant', 'seed'] as const).every((k) => (a[k] ?? '') === (b[k] ?? ''));
-const refKey = (r: ItemRef) => [r.base, r.prefix, r.suffix, r.modifier, r.component, r.relicBonus, r.augment, r.ascendant, r.seed].join('|');
+/** The same for the same item: its records, attachments and seed. */
+export const refKey = (r: ItemRef) => [r.base, r.prefix, r.suffix, r.modifier, r.component, r.relicBonus, r.augment, r.ascendant, r.seed].join('|');
 
 export interface Candidate {
   /** The same for the same item (record, affixes, attachments and seed), whatever build it is tried on. */
@@ -98,7 +101,7 @@ export interface Candidates {
 }
 
 export const WORN_PLACE = 'Worn in the game';
-const placeName = (f: FoundItem) => (f.where === 'worn' ? WORN_PLACE : f.where === 'bag' ? `Bag ${f.tab}` : f.where === 'stash' ? `Your stash, tab ${f.tab}` : `Shared stash, tab ${f.tab}`);
+export const placeName = (f: FoundItem): string => f.place ?? (f.where === 'gone' ? 'Gone' : f.where === 'worn' ? WORN_PLACE : f.where === 'bag' ? `Bag ${f.tab}` : f.where === 'stash' ? `Your stash, tab ${f.tab}` : `Shared stash, tab ${f.tab}`);
 
 const PARTS = ['base', 'prefix', 'suffix', 'ascendant', 'modifier', 'component', 'relicBonus', 'augment'] as const;
 

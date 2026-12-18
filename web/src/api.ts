@@ -3,6 +3,7 @@ import type { AttrOption, ItemEntry, ItemQuery, SkillOption } from '../../src/co
 import type { DevotionLayout, MasteryLayout } from '../../src/core/layout.ts';
 import type { Build } from '../../src/core/engine/types.ts';
 import type { Candidates } from '../../src/core/candidates.ts';
+import type { LiveRecord } from '../../src/core/ledger.ts';
 
 export interface SshSource {
   host: string;
@@ -72,8 +73,9 @@ export const api = {
   compareColumns: () => call<{ columns: string[] }>('/api/compare'),
   setCompareColumns: (columns: string[]) => post('/api/compare', { columns }) as Promise<{ ok: boolean }>,
   deleteBuild: (id: string) => call<{ ok: boolean }>(`/api/builds?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  candidates: (build: Build, source: string, keepAttachments: boolean, slot?: string) => post('/api/candidates', { build, source, keepAttachments, slot }) as Promise<Candidates & { source: string; modified: number }>,
+  candidates: (build: Build, source: string, keepAttachments: boolean, slot?: string, gone?: number) => post('/api/candidates', { build, source, keepAttachments, slot, gone }) as Promise<Candidates & { source: string; modified: number }>,
   live: (id: string) => call<LiveState>(`/api/live?id=${encodeURIComponent(id)}`),
+  liveRecord: (id: string, since: number) => call<LiveRecord>(`/api/live/record?id=${encodeURIComponent(id)}&since=${Math.floor(since)}`),
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
 };
 
