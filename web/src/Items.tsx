@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useKept } from './kept.ts';
+import { readKept, useKept } from './kept.ts';
 import { SkillLine } from './SkillTip.tsx';
 import { SOURCE_KINDS, SOURCE_LABEL, type SourceKind } from '../../src/core/sources.ts';
 import { usePins } from './pins.ts';
@@ -28,7 +28,8 @@ interface SkillRow {
 const MODES: FilterMode[] = ['and', 'or', 'not'];
 const MODE_TITLE = 'AND: the item must match this. OR: it must match at least one of the OR filters. NOT: it must not match this.';
 /** A row as it was kept before each row had its own AND / OR / NOT. */
-const modeOf = (r: { mode?: FilterMode; not?: boolean }): FilterMode => (MODES.includes(r.mode as FilterMode) ? r.mode! : r.not ? 'not' : 'and');
+/** The mode of a kept row. Rows kept before each had a mode: "not" was a box, and "any one is enough" a switch over them all. */
+const modeOf = (r: { mode?: FilterMode; not?: boolean }, oldAny = false): FilterMode => (MODES.includes(r.mode as FilterMode) ? r.mode! : r.not ? 'not' : oldAny ? 'or' : 'and');
 
 function Mode({ value, onChange }: { value: FilterMode; onChange: (m: FilterMode) => void }) {
   return (
@@ -80,10 +81,11 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const [minLevel, setMinLevel] = useKept(k('minLevel'), '', (v) => typeof v === 'string');
   const [maxLevel, setMaxLevel] = useKept(k('maxLevel'), '', (v) => typeof v === 'string');
   const [keptRows, setRows] = useKept<AttrRow[]>(k('rows'), [], Array.isArray);
-  const rows = useMemo(() => keptRows.map((r) => ({ ...r, mode: modeOf(r) })), [keptRows]);
+  const oldAny = useMemo(() => ({ attr: !!keep && readKept<boolean>(`${keep}.anyAttr`, false) === true, skill: !!keep && readKept<boolean>(`${keep}.anySkill`, false) === true }), [keep]);
+  const rows = useMemo(() => keptRows.map((r) => ({ ...r, mode: modeOf(r, oldAny.attr) })), [keptRows, oldAny]);
   const [skillOpts, setSkillOpts] = useState<SkillOption[]>([]);
   const [keptSkills, setSkills] = useKept<SkillRow[]>(k('skills'), [], Array.isArray);
-  const skills = useMemo(() => keptSkills.map((r) => ({ ...r, mode: modeOf(r) })), [keptSkills]);
+  const skills = useMemo(() => keptSkills.map((r) => ({ ...r, mode: modeOf(r, oldAny.skill) })), [keptSkills, oldAny]);
   /** "" for the usual order, "level", "name", "skills" or "attr:<row number>". */
   const [sortBy, setSortBy] = useKept(k('sortBy'), '', (v) => typeof v === 'string');
   const [asc, setAsc] = useKept(k('asc'), false, (v) => typeof v === 'boolean');
