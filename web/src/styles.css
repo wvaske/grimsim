@@ -408,3 +408,7 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .skilltip .skillref { border-bottom: 1px dotted currentColor; }
 .skilltip .tip { position: absolute; z-index: 40; left: 0; top: 100%; margin-top: 4px; width: min(380px, 80vw); display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; padding: 6px; box-shadow: 0 6px 24px #000a; color: var(--text); font-weight: 400; font-size: 13px; white-space: normal; text-align: left; }
 .skilltip .tip .skillcard { border: 0; padding: 4px; }
+
+.basics { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.basics input { width: 64px; }
+.saveas .lvlbox { width: 52px; }

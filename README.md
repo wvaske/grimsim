@@ -94,6 +94,8 @@ What it sees is kept for good in `data/record/`, one file per character: every i
 
 Each item also says where it comes from, traced back through the game's loot tables: general loot ("random drop"), the monsters that carry it by name (bosses, nemeses and heroes marked), chests, vendors, factions, and blueprints with how the blueprint is come by. The search can be limited to any of these kinds, and the names are part of the searchable text (`"dropped by" salazar`). Quest rewards are not in the game database, so an item that is only a reward shows no source; drop chances are not worked out.
 
+"New…" beside the character list starts a character with nothing: a name and a level, kept as a saved build of its own. "Level and attributes" sets any build's level and the attribute points in physique, cunning and spirit; base health and energy follow as in the game.
+
 The Skills tab has a lookup over the skills of every class: by name, class, or what the skill does. Wherever an item's lines name a skill ("+2 to Doom Bolt", "Modifies Drain Essence") or a class, pointing at the line, or tapping it, shows the skill's class, what it needs, its description and what one point does.
 
 Any item, affix, component or augment in the item database can be pinned as something you are after (kept in `data/pins.json`). A pinned item is marked wherever the items you own are listed and in the Live tab's list of what happened.
