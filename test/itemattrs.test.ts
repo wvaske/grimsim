@@ -100,7 +100,7 @@ test('compare: what each column wears, its skills and its constellations', async
   const row = (label: string) => rows.find((r) => r.label === label)!;
   assert.deepEqual(row('Head').cells, [{ text: 'Crown', small: 'Runestone' }, { text: 'Crown', small: undefined }]);
   assert.equal(row('Head').differs, true);
-  assert.deepEqual(row('Ring').cells.map((c) => c.text), ['', 'Band']);
+  assert.deepEqual(row('Ring 2').cells.map((c) => c.text), ['', 'Band']);
   // the same skill lines up whatever the case of the record; devotion stars are not listed as skills
   assert.deepEqual(row('Doom Bolt').cells, [{ text: '12', small: '15 with bonuses' }, { text: '12', small: undefined }]);
   assert.equal(rows.some((r) => r.label === 'Star'), false);
