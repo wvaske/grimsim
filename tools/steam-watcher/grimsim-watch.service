@@ -1,0 +1,11 @@
+[Unit]
+Description=grimsim item watcher: a lasting record of the items in the Grim Dawn saves (read only)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/grimsim-watch/bin/grimsim_watch.py
+Restart=always
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=default.target
