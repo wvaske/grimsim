@@ -4,6 +4,7 @@ import type { DevotionLayout, MasteryLayout } from '../../src/core/layout.ts';
 import type { Build } from '../../src/core/engine/types.ts';
 import type { Candidates } from '../../src/core/candidates.ts';
 import type { LiveRecord } from '../../src/core/ledger.ts';
+import type { Pin } from '../../src/server/pins.ts';
 
 export interface SshSource {
   host: string;
@@ -76,6 +77,8 @@ export const api = {
   candidates: (build: Build, source: string, keepAttachments: boolean, slot?: string, gone?: number) => post('/api/candidates', { build, source, keepAttachments, slot, gone }) as Promise<Candidates & { source: string; modified: number }>,
   live: (id: string) => call<LiveState>(`/api/live?id=${encodeURIComponent(id)}`),
   liveRecord: (id: string, since: number) => call<LiveRecord>(`/api/live/record?id=${encodeURIComponent(id)}&since=${Math.floor(since)}`),
+  pins: () => call<{ pins: Pin[] }>('/api/pins'),
+  setPin: (record: string, on: boolean) => post('/api/pins', { record, on }) as Promise<{ pins: Pin[] }>,
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
 };
 

@@ -383,3 +383,13 @@ table.sortable th button.sortbtn { padding: 5px 8px; }
 .found .verdict.gone { color: var(--warn); border-color: var(--warn); }
 .record tr.ev.gone td { opacity: 0.75; }
 .record td:first-child { white-space: nowrap; }
+
+.pane { display: contents; }
+.pane[hidden] { display: none; }
+.found .verdict.pinned, .record .verdict.pinned { color: var(--accent); border-color: var(--accent); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; border-radius: 4px; padding: 1px 5px; margin-right: 6px; border: 1px solid var(--accent); }
+tr.wanted td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.panel.item.wanted { border-color: var(--accent); }
+.banner.wantedbanner { border-left-color: var(--accent); }
+button.pin.on { color: var(--accent); border-color: var(--accent); }
+.pinlist > div { display: flex; gap: 6px; align-items: baseline; font-size: 13px; padding: 2px 0; }
+.pinlist > div .meta { margin-left: auto; white-space: nowrap; }

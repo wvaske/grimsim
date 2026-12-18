@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useKept } from './kept.ts';
+import { usePins } from './pins.ts';
 import { GrantedSkillView } from './Debuffs.tsx';
 import type { AttrOption, ItemEntry, ItemQuery, SkillFilter, SkillOption } from '../../src/core/items.ts';
 import { attrAt, GROUPS, parseTerms, SCOPE_LABEL, SCOPES, type Scope } from '../../src/core/itemattrs.ts';
@@ -44,23 +46,27 @@ export interface ItemsProps {
   /** Show a second button on each result, for a closer look before picking. */
   onInspect?: (e: ItemEntry) => void;
   inspectLabel?: string;
+  /** Keep the search in the browser under this name, so a reload brings it back. */
+  keep?: string;
 }
 
-export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }: ItemsProps = {}) {
+export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep }: ItemsProps = {}) {
+  const k = (name: string) => (keep ? `${keep}.${name}` : undefined);
+  const pins = usePins();
   const [options, setOptions] = useState<AttrOption[]>([]);
-  const [text, setText] = useState('');
-  const [types, setTypes] = useState<string[]>([]);
-  const [rarities, setRarities] = useState<string[]>([]);
-  const [minLevel, setMinLevel] = useState('');
-  const [maxLevel, setMaxLevel] = useState('');
-  const [rows, setRows] = useState<AttrRow[]>([]);
-  const [anyAttr, setAnyAttr] = useState(false);
+  const [text, setText] = useKept(k('text'), '', (v) => typeof v === 'string');
+  const [types, setTypes] = useKept<string[]>(k('types'), [], Array.isArray);
+  const [rarities, setRarities] = useKept<string[]>(k('rarities'), [], Array.isArray);
+  const [minLevel, setMinLevel] = useKept(k('minLevel'), '', (v) => typeof v === 'string');
+  const [maxLevel, setMaxLevel] = useKept(k('maxLevel'), '', (v) => typeof v === 'string');
+  const [rows, setRows] = useKept<AttrRow[]>(k('rows'), [], Array.isArray);
+  const [anyAttr, setAnyAttr] = useKept(k('anyAttr'), false, (v) => typeof v === 'boolean');
   const [skillOpts, setSkillOpts] = useState<SkillOption[]>([]);
-  const [skills, setSkills] = useState<SkillRow[]>([]);
-  const [anySkill, setAnySkill] = useState(false);
+  const [skills, setSkills] = useKept<SkillRow[]>(k('skills'), [], Array.isArray);
+  const [anySkill, setAnySkill] = useKept(k('anySkill'), false, (v) => typeof v === 'boolean');
   /** "" for the usual order, "level", "name", "skills" or "attr:<row number>". */
-  const [sortBy, setSortBy] = useState('');
-  const [asc, setAsc] = useState(false);
+  const [sortBy, setSortBy] = useKept(k('sortBy'), '', (v) => typeof v === 'string');
+  const [asc, setAsc] = useKept(k('asc'), false, (v) => typeof v === 'boolean');
   const [result, setResult] = useState<{ total: number; items: ItemEntry[] }>();
   const [error, setError] = useState('');
 
@@ -290,6 +296,27 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
             {asc ? 'lowest first' : 'highest first'}
           </button>
         </div>
+        {pins.list.length > 0 && (
+          <>
+            <h4>Pinned ({pins.list.length})</h4>
+            <div className="pinlist">
+              {pins.list.map((p) => (
+                <div key={p.record}>
+                  <button className="link plain" title="Search for it" onClick={() => setText(`"${p.name.toLowerCase()}"`)}>
+                    <b className={'rarity-' + p.rarity.toLowerCase()}>{p.name || p.record}</b>
+                  </button>
+                  <span className="meta">
+                    {p.type}
+                    {p.level ? ` · ${p.level}` : ''}
+                  </span>
+                  <button className="link plain" aria-label={`Unpin ${p.name}`} title="Unpin" onClick={() => void pins.toggle(p.record).catch((x) => setError((x as Error).message))}>
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </aside>
       <div>
         {error && <div className="banner bad">{error}</div>}
@@ -300,7 +327,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
         )}
         <div className="grid items">
           {result?.items.map((e) => (
-            <section className="panel item" key={e.record}>
+            <section className={'panel item' + (pins.has(e.record) ? ' wanted' : '')} key={e.record}>
               <div className="slot">
                 {[e.subtype || e.type, e.armor, `level ${e.level}`, e.faction].filter(Boolean).join(' · ')}
               </div>
@@ -365,8 +392,11 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel }
               {e.fits && <div className="line note">Fits: {e.fits.join(', ')}</div>}
               {e.note && <div className={line('line note', e.note)}>{e.note}</div>}
               <div className="rec">{e.record}</div>
-              {(onPick || onInspect) && (
+              {(
                 <div className="actions">
+                  <button className={'ghost pin' + (pins.has(e.record) ? ' on' : '')} aria-pressed={pins.has(e.record)} title="Pinned items are marked when you find them: on the Live tab and among the items you own" onClick={() => void pins.toggle(e.record).catch((x) => setError((x as Error).message))}>
+                    {pins.has(e.record) ? '★ Pinned' : '☆ Pin'}
+                  </button>
                   {onInspect && (
                     <button className="pick" onClick={() => onInspect(e)}>
                       {inspectLabel ?? 'Look'}

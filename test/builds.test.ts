@@ -95,3 +95,19 @@ test('free names for copies and the compare columns', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('pins: pinning, unpinning whatever the case, newest first, kept in the file', async () => {
+  const { PinStore } = await import('../src/server/pins.ts');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const file = join(mkdtempSync(join(tmpdir(), 'grimsim-pins-')), 'deep', 'pins.json');
+  const s = new PinStore(file);
+  assert.deepEqual(s.list(), []);
+  const pin = (record: string) => ({ record, name: record, type: 'ring', rarity: 'Epic', level: 50 });
+  s.set(pin('records/a.dbr'), true);
+  s.set(pin('records/b.dbr'), true);
+  // pinned again: once in the list
+  assert.deepEqual(s.set(pin('Records/A.dbr'), true).map((p) => p.record), ['Records/A.dbr', 'records/b.dbr']);
+  assert.deepEqual(new PinStore(file).set(pin('RECORDS/B.DBR'), false).map((p) => p.record), ['Records/A.dbr']);
+});

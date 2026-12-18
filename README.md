@@ -91,4 +91,8 @@ The Live tab watches a game save while you play. Every five seconds it looks at 
 
 What it sees is kept for good in `data/record/`, one file per character: every item with the save's full entry for it, when it was first seen, and each time it moved, was put on, or left (with the change in money in the same save, which hints at a sale). The page reads from that record, so it shows the same after a reload: pick the current stretch of play, an earlier one, everything, or a time you set. Items that left are tried on the build as well. The server keeps looking by itself for half an hour after the last page asked or the save last changed. An item that comes and goes between two looks, or while nothing is watching, is not seen.
 
+Any item, affix, component or augment in the item database can be pinned as something you are after (kept in `data/pins.json`). A pinned item is marked wherever the items you own are listed and in the Live tab's list of what happened.
+
+Tabs keep what you were doing when you switch away and back: the item search, filters, open lists and how far you had scrolled. The open tab and the item search also survive a reload.
+
 The Compare tab puts any number of characters and saved builds side by side, measured against the first column. "Duplicate" copies a column into a new saved build and opens it for editing right there; the columns are remembered in `data/builds/compare.json`.

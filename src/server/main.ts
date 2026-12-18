@@ -17,6 +17,7 @@ import { pullFiles, pullSaves, remoteInfo } from './ssh.ts';
 import { sourcesChangeProblem } from './access.ts';
 import { BuildStore, buildProblem } from './builds.ts';
 import { LedgerStore } from './ledgers.ts';
+import { PinStore } from './pins.ts';
 import { goneItems, liveRecord, updateLedger } from '../core/ledger.ts';
 
 let config = loadConfig();
@@ -27,6 +28,8 @@ const REMOTE_MIRROR = resolve('.cache/remote-save');
 const builds = new BuildStore(resolve(process.env.GRIMSIM_BUILDS ?? 'data/builds'));
 /** What has been seen of each watched character's items, kept for good. Not in git either. */
 const ledgers = new LedgerStore(resolve(process.env.GRIMSIM_RECORD ?? 'data/record'));
+/** Items the player is after. */
+const pins = new PinStore(resolve(process.env.GRIMSIM_PINS ?? 'data/pins.json'));
 const MAX_BODY = 2 * 1024 * 1024;
 
 let itemIndex: ItemEntry[] | undefined;
@@ -308,6 +311,16 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     return { ok: true };
   }
   if (p === '/api/compare') return { columns: builds.columns() };
+  if (p === '/api/pins' && req.method === 'POST') {
+    const sent = (await body(req)) as { record?: unknown; on?: unknown } | null;
+    if (typeof sent?.record !== 'string' || typeof sent.on !== 'boolean') throw new HttpError(400, 'record must be an item record and on true or false');
+    const wanted = sent.record.toLowerCase();
+    // only what the item database knows; unpinning also works for a record a game update took away
+    const e = items().find((i) => i.record.toLowerCase() === wanted);
+    if (!e && sent.on) throw new HttpError(404, 'unknown item record');
+    return { pins: pins.set(e ? { record: e.record, name: e.name, type: e.subtype || e.type, rarity: e.rarity, level: e.level } : { record: sent.record.slice(0, 300), name: '', type: '', rarity: '', level: 0 }, sent.on) };
+  }
+  if (p === '/api/pins') return { pins: pins.list() };
   if (p === '/api/builds' && req.method === 'DELETE') {
     if (!builds.remove((url.searchParams.get('id') ?? '').replace(/^saved:/, ''))) throw new HttpError(404, 'unknown saved build');
     return { ok: true };
