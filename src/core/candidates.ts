@@ -3,6 +3,7 @@ import type { CharacterSave, SaveItem, StashSave } from './save/types.ts';
 import { itemRefFromSave } from './engine/build.ts';
 import { extractSkillBonuses, type SkillBonuses } from './engine/collect.ts';
 import { simulate, skillDisplayName, type ItemView } from './engine/sim.ts';
+import { rebalance, type SkillMove } from './priority.ts';
 import { judge, metricsOf, skillPointChange, type Metrics, type SkillPoints, type Verdict } from './metrics.ts';
 import type { Build, ItemRef, Slot } from './engine/types.ts';
 
@@ -81,19 +82,23 @@ export interface Candidate {
   replaced: ItemView[];
   /** Its bonuses that reach skills the build has points in, e.g. "+2 to Raise Skeletons", "+1 to all skills in Necromancer", "+1 to all skills". */
   skillBonuses: string[];
-  /** Levels gained and lost on skills the build has points in, from every kind of bonus. */
+  /** Levels gained and lost on skills the build has points in, from every kind of bonus, after any over-cap points have moved. */
   skillPoints: SkillPoints;
   /** Level needed is above the character's. */
   tooHigh: boolean;
-  /** The build's numbers with it worn. */
+  /** The build's numbers with it worn, after any over-cap skill points have moved down the build's priority list. */
   after: Metrics;
+  /** The skill points that moved for that, when wearing it takes a skill past its cap. */
+  moves?: SkillMove[];
   /** Overall change: % of all damage (own and pets together), % of health, and a quarter point per point of resistance. */
   score: number;
   verdict: Verdict;
 }
 
 export interface Candidates {
+  /** The build as it is; when it has a priority list and points past a cap already, with those moved (`moves`). */
   now: Metrics;
+  moves?: SkillMove[];
   items: Candidate[];
   /** Items looked at, and how many of them can be worn at all. */
   found: number;
@@ -136,7 +141,9 @@ export function skillBonusesFor(db: GameDB, build: Build, ref: ItemRef): string[
  */
 export async function candidates(db: GameDB, build: Build, found: FoundItem[], opts: { keepAttachments?: boolean; /** Only ways of wearing an item that put it in this slot. */ slot?: Slot } = {}): Promise<Candidates> {
   const base = simulate(db, build);
-  const now = metricsOf(base);
+  // like against like: the build as it is gets the same treatment of over-cap points as each item tried on it
+  const settled = rebalance(db, build, base);
+  const now = metricsOf(settled?.sim ?? base);
   const byRef = new Map<string, { ref: ItemRef; places: string[]; copies: number }>();
   for (const f of found) {
     const e = byRef.get(refKey(f.ref)) ?? { ref: f.ref, places: [], copies: 0 };
@@ -178,12 +185,13 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
       if (++sims % 12 === 0) await new Promise((r) => setImmediate(r));
       const item = sim.items.find((i) => i.slot === slot);
       if (!item) continue;
-      const after = metricsOf(sim);
-      const c: Candidate = { id: refKey(ref), places, item, equip, replaces: replaced.map((i) => i.name), replaced, skillBonuses: skillBonusesFor(db, build, worn), skillPoints: skillPointChange(base, sim), tooHigh: item.level > build.level, after, ...judge(now, after) };
+      const moved = rebalance(db, next, sim);
+      const after = metricsOf(moved?.sim ?? sim);
+      const c: Candidate = { moves: moved?.moves, id: refKey(ref), places, item, equip, replaces: replaced.map((i) => i.name), replaced, skillBonuses: skillBonusesFor(db, build, worn), skillPoints: skillPointChange(settled?.sim ?? base, moved?.sim ?? sim), tooHigh: item.level > build.level, after, ...judge(now, after) };
       if (!best || c.score > best.score) best = c;
     }
     if (best) items.push(best);
   }
   items.sort((a, b) => b.score - a.score);
-  return { now, items, found: found.length, wearable };
+  return { now, moves: settled?.moves, items, found: found.length, wearable };
 }

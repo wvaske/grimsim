@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { TabActive } from './pins.ts';
 import { SkillCard, SkillLine, useAllSkills } from './SkillTip.tsx';
 import { searchSkills } from './skillinfo.ts';
+import { SkillPriority } from './SkillPriority.tsx';
 import { clampLevel, MAX_LEVEL, newBuild, pointsOf, setAttributePoints } from '../../src/core/newbuild.ts';
 import { readKept, writeKept } from './kept.ts';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
@@ -386,6 +387,7 @@ export function App() {
             <>
               <SkillSearch />
               <SkillTree build={data.build} sim={sim} onChange={change} />
+              <SkillPriority build={data.build} onChange={change} />
               <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />
             </>
           ))}

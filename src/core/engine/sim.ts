@@ -269,6 +269,8 @@ export interface SimResult {
   allyBuffs: StatValue[];
   /** Everything the character and the pets can put on an enemy, and the resistance reduction it adds up to. */
   debuffs: DebuffSummary;
+  /** Levels the gear and constellations add to skills: by skill record, by mastery folder, and to every skill. All lower case. */
+  skillBonus: { skills: Record<string, number>; masteries: Record<string, number>; all: number };
   warnings: string[];
 }
 
@@ -746,8 +748,10 @@ export function simulate(db: GameDB, build: Build): SimResult {
       s.cap = s.level;
       continue;
     }
-    const max = num(s.rec.skillMaxLevel) || num(s.linked?.skillMaxLevel);
-    const ult = num(s.rec.skillUltimateLevel) || num(s.linked?.skillUltimateLevel);
+    // a pet modifier keeps its levels one record further on, in its pet skill's buff
+    const far = s.linked ? db.get(str(s.linked.buffSkillName)) : undefined;
+    const max = num(s.rec.skillMaxLevel) || num(s.linked?.skillMaxLevel) || num(far?.skillMaxLevel);
+    const ult = num(s.rec.skillUltimateLevel) || num(s.linked?.skillUltimateLevel) || num(far?.skillUltimateLevel);
     s.cap = ult || max || s.base;
     s.levelParts = [{ value: s.base, source: { kind: 'skill', name: 'Invested points' } }];
     if (s.cls === 'Skill_Mastery') {
@@ -1235,6 +1239,15 @@ export function simulate(db: GameDB, build: Build): SimResult {
       return stat(k, kl.label, kl.unit, allyBag.sum(k), allyBag.list(k));
     }),
     debuffs: summarizeDebuffs(debuffSources),
+    skillBonus: {
+      skills: bonuses.skills.reduce<Record<string, number>>((m, b) => ((m[b.skill.toLowerCase()] = (m[b.skill.toLowerCase()] ?? 0) + b.levels), m), {}),
+      masteries: bonuses.masteries.reduce<Record<string, number>>((m, b) => {
+        const dir = b.mastery.toLowerCase().replace(/\/[^/]+$/, '');
+        m[dir] = (m[dir] ?? 0) + b.levels;
+        return m;
+      }, {}),
+      all: bonuses.all.reduce((a, b) => a + b.levels, 0),
+    },
     warnings,
   };
 }

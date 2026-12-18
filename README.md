@@ -34,6 +34,7 @@ Equipment, skills and devotions can all be edited. The skill trees and the const
 
 - **Skills**: add and remove points on the tree. A lookup finds any skill of any class by name, class or what it does. A skill that summons something lists what the summon does (a seal's auras, a totem's attack), and a shape change lists the abilities it gives.
 - **Devotions**: take stars on the map, see affinities, and bind celestial powers to skills.
+- **Skill priority**: list the skills that points should go to when gear takes another skill past its cap. The Skills tab shows the points that are wasted now and moves them on request, and every item you own is judged with them moved. Only points past a cap move.
 - **New character**: "New…" starts an empty build from a name and a level. "Level and attributes" sets any build's level and attribute points.
 - **Saved builds**: changes save themselves. Changing a game save makes a saved build named "<character> (edited)"; "Save as…" makes a copy under a new name.
 
@@ -135,7 +136,7 @@ The formulas come from the game database where it has them (`combatformulas.dbr`
 - Item roll quality
 - Stash management and moving items between stashes
 - Editing saves (putting back an item you sold, for example)
-- A skill priority list that moves points when an item takes a skill past its cap
+- Skill priority beyond over-cap points: taking points from low-priority skills to feed higher ones
 
 ## Development
 

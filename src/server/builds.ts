@@ -31,6 +31,7 @@ export function buildProblem(b: unknown): string | undefined {
   }
   if (!isRecord(b.bindings) || Object.values(b.bindings).some((v) => typeof v !== 'string')) return 'build.bindings must map strings to strings';
   if (!isRecord(b.toggles) || Object.values(b.toggles).some((v) => typeof v !== 'boolean')) return 'build.toggles must map strings to true or false';
+  if (b.skillPriority !== undefined && (!Array.isArray(b.skillPriority) || b.skillPriority.length > 200 || b.skillPriority.some((v) => typeof v !== 'string'))) return 'build.skillPriority must be a list of skill records';
   if (!isRecord(b.equipment)) return 'build.equipment must be an object';
   for (const [slot, item] of Object.entries(b.equipment)) {
     if (!(SLOTS as readonly string[]).includes(slot)) return `unknown equipment slot ${slot}`;

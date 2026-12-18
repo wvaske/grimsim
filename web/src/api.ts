@@ -3,6 +3,7 @@ import type { AttrOption, ItemEntry, ItemQuery, SkillOption } from '../../src/co
 import type { DevotionLayout, MasteryLayout } from '../../src/core/layout.ts';
 import type { Build } from '../../src/core/engine/types.ts';
 import type { Candidates } from '../../src/core/candidates.ts';
+import type { OverCap, SkillMove } from '../../src/core/priority.ts';
 import type { LiveRecord } from '../../src/core/ledger.ts';
 import type { Pin } from '../../src/server/pins.ts';
 
@@ -63,6 +64,7 @@ export const api = {
   characters: () => call<CharEntry[]>('/api/characters'),
   character: (id: string, difficulty?: number) => call<CharacterResponse>(`/api/character?id=${encodeURIComponent(id)}${difficulty === undefined ? '' : `&difficulty=${difficulty}`}`),
   simulate: (build: Build) => post('/api/simulate', build) as Promise<SimResult>,
+  priority: (build: Build) => post('/api/priority', build) as Promise<{ over: OverCap[]; moves: SkillMove[]; left: number; skills?: Record<string, number> }>,
   masteries: () => call<MasteryLayout[]>('/api/layout/masteries'),
   devotions: () => call<DevotionLayout>('/api/layout/devotions'),
   itemSkills: () => call<SkillOption[]>('/api/items/skills'),

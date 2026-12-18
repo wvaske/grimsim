@@ -62,6 +62,11 @@ export interface Build {
   difficulty: number;
   /** Skill record -> forced on/off. Unset means the default for that kind of skill. */
   toggles: Record<string, boolean>;
+  /**
+   * Skill records in the order points should go to them when gear takes another skill past its cap.
+   * Unset or empty: points are left where they are.
+   */
+  skillPriority?: string[];
 }
 
 export const DAMAGE_TYPES = ['Physical', 'Pierce', 'Fire', 'Cold', 'Lightning', 'Poison', 'Life', 'Aether', 'Chaos'] as const;

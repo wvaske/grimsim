@@ -355,3 +355,51 @@ test('item sources: tables that lead back to each other, blueprints known from t
   }
   assert.deepEqual(itemSources(db as never)('made.dbr').lines, ['Crafted (the blueprint is known to the blacksmith from the start)']);
 });
+
+test('skill priority: points past a cap move down the list, and nothing else moves', { skip: !existsSync(`${GAME}/database/database.arz`) || !existsSync(roon) }, async () => {
+  const { rebalance, overCap } = await import('../src/core/priority.ts');
+  const { masteryLayouts } = await import('../src/core/layout.ts');
+  const db = new GameDB(GAME);
+  const build = buildFromSave(parseCharacter(readFileSync(roon)));
+  const sim = simulate(db, build);
+  const want = (s: (typeof sim.skills)[number]) => s.levelParts.reduce((a, p) => a + p.value, 0);
+  const spent = (b: typeof build) => Object.values(b.skills).reduce((a, n) => a + n, 0);
+  // no list: nothing happens, whatever the gear does
+  assert.equal(rebalance(db, build, sim), undefined);
+
+  // a skill the gear adds to, pushed three levels past its cap by hand
+  const layouts = masteryLayouts(db);
+  const nodes = layouts.flatMap((l) => l.skills.map((n) => ({ n, l })));
+  const nodeOf = (record: string) => nodes.find((x) => x.n.record.toLowerCase() === record.toLowerCase());
+  const src = sim.skills.find((s) => s.cls !== 'Skill_Mastery' && s.group !== 'Devotion' && s.base > 0 && want(s) > s.base && nodeOf(s.record) && !nodeOf(s.record)!.n.parent)!;
+  assert.ok(src, 'a skill with a bonus from gear');
+  const key = Object.keys(build.skills).find((k) => k.toLowerCase() === src.record.toLowerCase())!;
+  const over = { ...build, skills: { ...build.skills, [key]: src.cap - (want(src) - src.base) + 3 } };
+  const overSim = simulate(db, over);
+  assert.deepEqual(overCap(overSim).filter((o) => o.record === src.record).map((o) => o.points), [3]);
+
+  // somewhere for them to go: a skill of the same class that is open and has room for at least three
+  const home = nodeOf(src.record)!.l;
+  const bar = over.skills[Object.keys(over.skills).find((k) => k.toLowerCase() === home.record.toLowerCase())!];
+  const has = (r: string) => over.skills[Object.keys(over.skills).find((k) => k.toLowerCase() === r.toLowerCase()) ?? ''] ?? 0;
+  const bonus = (r: string) => (overSim.skillBonus.skills[r.toLowerCase()] ?? 0) + (overSim.skillBonus.masteries[r.toLowerCase().replace(/\/[^/]+$/, '')] ?? 0) + overSim.skillBonus.all;
+  const target = home.skills.find((n) => n.record.toLowerCase() !== src.record.toLowerCase() && !n.parent && n.masteryLevel <= bar && Math.min(n.maxLevel - has(n.record), n.ultimateLevel - has(n.record) - bonus(n.record)) >= 8)!;
+  assert.ok(target, 'a skill with room');
+  // the list also names a skill of a class the build does not have, and the target twice: both are passed over
+  const other = layouts.find((l) => has(l.record) === 0)!;
+  const listed = { ...over, skillPriority: [other.skills[0].record, target.record.toUpperCase(), target.record] };
+  const r = rebalance(db, listed)!;
+  const all = overCap(overSim);
+  const total = all.reduce((a, o) => a + o.points, 0);
+  assert.deepEqual(r.moves.filter((m) => m.from === src.record).map((m) => [m.fromName, m.toName, m.points]), [[src.name, target.name, 3]]);
+  assert.equal(r.freed, total);
+  assert.equal(r.left, 0);
+  assert.equal(spent(r.build), spent(listed));
+  const now = (rec: string) => r.sim.skills.find((s) => s.record.toLowerCase() === rec.toLowerCase())!;
+  // the skill it came from is still at its cap; the one it went to is three higher
+  assert.equal(now(src.record).level, src.cap);
+  assert.equal(now(target.record).base, has(target.record) + total);
+  assert.deepEqual(overCap(r.sim), []);
+  // nothing on the list has room: the points stay where they were
+  assert.equal(rebalance(db, { ...over, skillPriority: [other.skills[0].record] }), undefined);
+});

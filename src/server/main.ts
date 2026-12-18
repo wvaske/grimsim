@@ -1,3 +1,4 @@
+import { overCap, rebalance } from '../core/priority.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
@@ -360,6 +361,16 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const problem = buildProblem(b);
     if (problem) throw new HttpError(400, problem);
     return simulate(needDb(), b as Build);
+  }
+  if (p === '/api/priority' && req.method === 'POST') {
+    // what the build's priority list would do with the points gear has pushed past a cap
+    const b = await body(req);
+    const problem = buildProblem(b);
+    if (problem) throw new HttpError(400, problem);
+    const d = needDb();
+    const sim = simulate(d, b as Build);
+    const moved = rebalance(d, b as Build, sim);
+    return { over: overCap(sim), moves: moved?.moves ?? [], left: moved?.left ?? 0, skills: moved?.build.skills };
   }
   if (p === '/api/live') return live(url.searchParams.get('id') ?? '');
   if (p === '/api/live/record') {
