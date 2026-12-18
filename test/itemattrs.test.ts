@@ -61,3 +61,31 @@ test('an attribute is read from one place or the best of all', () => {
   assert.deepEqual(attrAt({ item: { x: -10 }, skill: { x: 5 }, set: { x: -20 } }, 'x'), { value: 5, where: 'skill' });
   assert.deepEqual(attrAt(attrs, 'toString'), { value: 0 });
 });
+
+test('skill lookup: lines that name a skill or a class, and the search over every class', async () => {
+  const { allSkills, searchSkills, skillInLine, skillsNamed } = await import('../web/src/skillinfo.ts');
+  // a bonus line is only a skill when the name is one: "+10 to Spirit" has the same shape
+  assert.deepEqual(skillInLine('+2 to Doom Bolt'), { skill: 'Doom Bolt', sure: false });
+  assert.deepEqual(skillInLine('+10 to Spirit'), { skill: 'Spirit', sure: false });
+  assert.deepEqual(skillInLine('Modifies Drain Essence'), { skill: 'Drain Essence', sure: true });
+  // a modifier finds the skill it changes whatever the case of the record names
+  const mixed = allSkills([{ name: 'Occultist', skills: [{ record: 'O/CURSE', name: 'Curse of Frailty' }, { record: 'O/VULN', name: 'Vulnerability', parent: 'O/CURSE' }] }] as never);
+  assert.equal(mixed[1].parentName, 'Curse of Frailty');
+  assert.deepEqual(skillsNamed(mixed, 'spirit'), []);
+  assert.deepEqual(skillInLine('+1 to all skills in Necromancer'), { mastery: 'Necromancer' });
+  assert.equal(skillInLine('+1 to all skills'), undefined);
+  assert.equal(skillInLine('+35% Chaos Damage'), undefined);
+  assert.equal(skillInLine('+12 to 20 Fire Damage'), undefined);
+  const node = (record: string, name: string, description: string, parent?: string) => ({ record, name, description, parent, preview: ['10 Fire Damage'], petPreview: [] });
+  const layouts = [
+    { name: 'Occultist', skills: [node('o/doom', 'Doom Bolt', 'Calls down doom.'), node('o/curse', 'Curse of Frailty', 'Weakens.'), node('o/vuln', 'Vulnerability', 'Lowers resistance.', 'O/CURSE')] },
+    { name: 'Necromancer', skills: [node('n/drain', 'Drain Essence', 'Drains life with doom-laden magic.')] },
+  ] as never;
+  const all = allSkills(layouts);
+  assert.equal(all.find((s) => s.skill.name === 'Vulnerability')!.parentName, 'Curse of Frailty');
+  // a name match comes before a match in the description
+  assert.deepEqual(searchSkills(all, 'doom').map((s) => s.skill.name), ['Doom Bolt', 'Drain Essence']);
+  assert.deepEqual(searchSkills(all, 'necromancer drain').map((s) => s.mastery), ['Necromancer']);
+  assert.deepEqual(searchSkills(all, '  '), []);
+  assert.equal(skillsNamed(all, 'doom bolt')[0].mastery, 'Occultist');
+});

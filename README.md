@@ -93,6 +93,8 @@ What it sees is kept for good in `data/record/`, one file per character: every i
 
 Each item also says where it comes from, traced back through the game's loot tables: general loot ("random drop"), the monsters that carry it by name (bosses, nemeses and heroes marked), chests, vendors, factions, and blueprints with how the blueprint is come by. The search can be limited to any of these kinds, and the names are part of the searchable text (`"dropped by" salazar`). Quest rewards are not in the game database, so an item that is only a reward shows no source; drop chances are not worked out.
 
+The Skills tab has a lookup over the skills of every class: by name, class, or what the skill does. Wherever an item's lines name a skill ("+2 to Doom Bolt", "Modifies Drain Essence") or a class, pointing at the line, or tapping it, shows the skill's class, what it needs, its description and what one point does.
+
 Any item, affix, component or augment in the item database can be pinned as something you are after (kept in `data/pins.json`). A pinned item is marked wherever the items you own are listed and in the Live tab's list of what happened.
 
 Tabs keep what you were doing when you switch away and back: the item search, filters, open lists and how far you had scrolled. The open tab and the item search also survive a reload. A hidden tab does not ask for items to be tried on the build again until it is opened; the Live tab is the exception and keeps looking at the save, so the record goes on while you are on another tab.
