@@ -23,7 +23,7 @@ import { Devotions } from './Devotions.tsx';
 
 import { Damage, DamageOverview } from './Damage.tsx';
 import { Debuffs, GrantedSkillView } from './Debuffs.tsx';
-import { PaperDoll, PetDamageTable, PetOverview } from './PetSummary.tsx';
+import { PaperDoll, PetConversions, PetDamageTable, PetOverview } from './PetSummary.tsx';
 export const TYPE_LABEL: Record<string, string> = {
   Physical: 'Physical',
   Pierce: 'Piercing',
@@ -841,17 +841,7 @@ function Pets({ sim }: { sim: SimResult }) {
           {sim.petBonuses.map((s) => (
             <Stat key={s.key} s={s} />
           ))}
-          {sim.petConversions.length > 0 && (
-            <div className="convlist">
-              <h4>Conversion</h4>
-              {sim.petConversions.map((c, i) => (
-                <div key={i} className="conv">
-                  {n(c.pct)}% <span className={typeClass(c.from)}>{TYPE_LABEL[c.from] ?? c.from}</span> → <span className={typeClass(c.to)}>{TYPE_LABEL[c.to] ?? c.to}</span>
-                  <i>{c.source.name}</i>
-                </div>
-              ))}
-            </div>
-          )}
+          <PetConversions summary={sim.petSummary} />
         </Panel>
         {sim.allyBuffs.length > 0 && (
           <Panel title="Your buffs on pets" aside="active buffs with a radius">

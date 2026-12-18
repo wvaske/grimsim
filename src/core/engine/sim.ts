@@ -175,6 +175,8 @@ export interface PetVariant {
   passives: { name: string; level: number; lines: string[] }[];
   /** What this pet's abilities put on enemies. */
   debuffs: DebuffSource[];
+  /** Every damage conversion that applies to this pet: its own, its owner's for all pets, or the player's when it scales with the player. */
+  conversions?: Conversion[];
 }
 
 export interface PetDamageType {
@@ -215,6 +217,20 @@ export interface PetSummary {
   health: number;
   /** Resistances averaged over all summoned pets, weighted by their health. */
   resistances: { type: string; label: string; value: number }[];
+  /** Damage conversions that reach the summoned pets, with which of them each one reaches. */
+  conversions: PetConversion[];
+}
+
+export interface PetConversion {
+  from: string;
+  to: string;
+  pct: number;
+  /** Where it comes from. */
+  source: string;
+  /** The summons it applies to, by name. */
+  pets: string[];
+  /** It applies to every summoned pet. */
+  all: boolean;
 }
 
 export interface PetView {
@@ -1208,6 +1224,26 @@ export function summarizePets(pets: PetView[]): PetSummary {
     const total = list.reduce((a, t) => a + t.total, 0);
     return { skill: p.skill, name: p.skillName, count: p.count, health: hp, base, total, bonusPct: bonusOf(base, total), types: list, attackSpeed, attacksPerSecond };
   });
+  // each conversion once, with the summons that have it (on any of their variants)
+  const conv = new Map<string, PetConversion & { count: number }>();
+  for (const p of pets) {
+    const mine = new Set<string>();
+    for (const v of p.variants) {
+      for (const c of v.conversions ?? []) {
+        if (!c.pct) continue;
+        // two sources of different kinds can share a name
+        const key = [c.from, c.to, c.pct, c.source.kind, c.source.name].join('|');
+        if (mine.has(key)) continue;
+        mine.add(key);
+        const e = conv.get(key) ?? { from: c.from, to: c.to, pct: c.pct, source: c.source.name, pets: [], all: false, count: 0 };
+        // counted by summon, named once: two summons can share a name
+        e.count++;
+        if (!e.pets.includes(p.skillName)) e.pets.push(p.skillName);
+        conv.set(key, e);
+      }
+    }
+  }
+  const conversions = [...conv.values()].map(({ count, ...c }) => ({ ...c, all: count === pets.length })).sort((a, b) => Number(b.all) - Number(a.all) || b.pct - a.pct);
   const types = sortedTypes(all);
   const base = types.reduce((a, t) => a + t.base, 0);
   const total = types.reduce((a, t) => a + t.total, 0);
@@ -1220,6 +1256,7 @@ export function summarizePets(pets: PetView[]): PetSummary {
     types,
     health,
     resistances: health > 0 ? [...res.values()].map((r) => ({ type: r.type, label: r.label, value: r.sum / health })) : [],
+    conversions,
   };
 }
 
@@ -1458,7 +1495,7 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
   }
   const damage = sortedTypes(perType);
   const dps = damage.reduce((a, t) => a + t.total, 0);
-  return { record: pr._path!, name, share, level: lvl, stats, resistances, attacks, dpsEstimate: dps, damage, attackSpeed: attackSpeed.value, attacksPerSecond, passives, debuffs };
+  return { record: pr._path!, name, share, level: lvl, stats, resistances, attacks, dpsEstimate: dps, damage, attackSpeed: attackSpeed.value, attacksPerSecond, passives, debuffs, conversions: bag.conversions.filter((c) => c.pct) };
 }
 
 /** Timing / targeting fields of a skill record (kept when its stats come from a linked buff record). */
