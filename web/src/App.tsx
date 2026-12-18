@@ -8,12 +8,12 @@ import { readKept, writeKept } from './kept.ts';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
 import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
-import { api, tex, type CharEntry, type CharacterResponse, type Status } from './api.ts';
+import { api, settled, tex, type CharEntry, type CharacterResponse, type Moved, type Status } from './api.ts';
 import { Settings } from './Settings.tsx';
 import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
 import { AutoSaver } from './autosave.ts';
-import { FoundItems } from './FoundItems.tsx';
+import { FoundItems, movesText } from './FoundItems.tsx';
 import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 import { applyPick, type PartKey } from './itemdiff.ts';
 import { SortTh, useSort } from './SortTh.tsx';
@@ -554,12 +554,15 @@ const ROLE_KEY: Record<string, keyof ItemRef> = {
   augment: 'augment',
 };
 
+/** For a list of moves: the points nothing on the priority list had room for. */
+const stillPast = (left: number) => (left > 0 ? ` (${left} more had nowhere to go)` : '');
+
 export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimResult; build: Build; onChange: (fn: (b: Build) => void) => void; chars: CharEntry[]; charId?: string }) {
   const [picking, setPicking] = useState<{ slot: Slot; part: PartKey }>();
   const bySlot = new Map(sim.items.map((it) => [it.slot, it]));
 
   // an item from the list tried on the build, to look at beside the worn one before taking it
-  const [trial, setTrial] = useState<{ entry: ItemEntry; sim?: SimResult; error?: string }>();
+  const [trial, setTrial] = useState<{ entry: ItemEntry; sim?: SimResult; moved?: Moved; now?: { sim: SimResult; moved?: Moved }; error?: string }>();
   const trialSeq = useRef(0);
   const closeTrial = () => {
     trialSeq.current++;
@@ -585,9 +588,10 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
     const next = structuredClone(build);
     applyPick(next, picking.slot, picking.part, e.record);
     setTrial({ entry: e });
-    api
-      .simulate(next)
-      .then((sim) => trialSeq.current === mine && setTrial({ entry: e, sim }))
+    // a build with a priority list is judged with its over-cap points moved, on both sides
+    const listed = !!build.skillPriority?.length;
+    Promise.all([api.simulateMoved(next), listed ? api.simulateMoved(build) : undefined])
+      .then(([after, now]) => trialSeq.current === mine && setTrial({ entry: e, sim: after.sim, moved: after.moved, now }))
       .catch((err) => trialSeq.current === mine && setTrial({ entry: e, error: (err as Error)?.message || String(err) || 'The simulation failed.' }));
   };
 
@@ -628,8 +632,15 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
               {!trial.sim && !trial.error && <div className="meta">Trying it on…</div>}
               {trial.sim && (
                 <>
-                  <Deltas now={metricsOf(sim)} after={metricsOf(trial.sim)} />
-                  <SkillPointsLine points={skillPointChange(sim, trial.sim)} />
+                  <Deltas now={metricsOf(settled(trial.now ?? { sim }))} after={metricsOf(settled({ sim: trial.sim, moved: trial.moved }))} />
+                  <SkillPointsLine points={skillPointChange(settled(trial.now ?? { sim }), settled({ sim: trial.sim, moved: trial.moved }))} />
+                  {(trial.now?.moved || trial.moved) && (
+                    <div className="meta">
+                      Measured with the points past a cap moved down your priority list.{' '}
+                      {trial.now?.moved ? `As worn now: ${movesText(trial.now.moved.moves)}${stillPast(trial.now.moved.left)}.` : 'As worn now, none are past a cap.'}{' '}
+                      {trial.moved ? `With this on: ${movesText(trial.moved.moves)}${stillPast(trial.moved.left)}.` : 'With this on, none are past a cap.'}
+                    </div>
+                  )}
                   <ItemCompare next={trial.sim.items.find((i) => i.slot === picking.slot)} current={sim.items.filter((i) => i.slot === picking.slot)} />
                 </>
               )}

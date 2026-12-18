@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import type { Build } from '../../src/core/engine/types.ts';
-import { api, type CharEntry, type CharacterResponse } from './api.ts';
+import { api, settled, type CharEntry, type CharacterResponse } from './api.ts';
+import { movesText } from './FoundItems.tsx';
 import { AutoSaver, withSuffix } from './autosave.ts';
 import { Equipment, Skills } from './App.tsx';
 import { SkillTree } from './SkillTree.tsx';
@@ -161,7 +162,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
         {
           onFork: (t) => {
             setCols(colsRef.current.map((c) => (c.key === key ? { ...c, id: t.id } : c)));
-            setData((cur) => (cur[key] ? { ...cur, [key]: { ...cur[key], build: { ...cur[key].build, name: t.name }, sim: { ...cur[key].sim, name: t.name } } } : cur));
+            setData((cur) => (cur[key] ? { ...cur, [key]: { ...cur[key], build: { ...cur[key].build, name: t.name }, sim: { ...cur[key].sim, name: t.name }, moved: cur[key].moved && { ...cur[key].moved!, sim: { ...cur[key].moved!.sim, name: t.name } } } } : cur));
             setNote(`Changes to the game save are kept as the saved build "${t.name}".`);
             onCharsChanged();
           },
@@ -184,10 +185,10 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
     seq.current.set(key, mine);
     saverOf(key).queue(build);
     api
-      .simulate(build)
-      .then((sim) => {
+      .simulateMoved(build)
+      .then(({ sim, moved }) => {
         if (seq.current.get(key) !== mine) return;
-        setData((cur) => (cur[key] ? { ...cur, [key]: { ...cur[key], build: { ...build, name: cur[key].build.name }, sim: { ...sim, name: cur[key].build.name } } } : cur));
+        setData((cur) => (cur[key] ? { ...cur, [key]: { ...cur[key], build: { ...build, name: cur[key].build.name }, sim: { ...sim, name: cur[key].build.name }, moved: moved && { ...moved, sim: { ...moved.sim, name: cur[key].build.name } } } } : cur));
       })
       .catch((e) => setError((e as Error).message));
   };
@@ -222,10 +223,10 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
       const e = entry(now.id);
       const r = await api.saveBuild(withSuffix(d.build.name, ' copy'), build, e?.source === 'saved' ? e.from : (e?.name ?? d.build.name), undefined, true);
       const named = { ...build, name: r.name };
-      const sim = await api.simulate(named);
+      const { sim, moved } = await api.simulateMoved(named);
       const copy = col(r.id);
       builds.current.set(copy.key, named);
-      setData((cur) => ({ ...cur, [copy.key]: { ...d, build: named, sim } }));
+      setData((cur) => ({ ...cur, [copy.key]: { ...d, build: named, sim, moved } }));
       const at = colsRef.current.findIndex((x) => x.key === c.key);
       setCols([...colsRef.current.slice(0, at + 1), copy, ...colsRef.current.slice(at + 1)]);
       setEditing(copy.key);
@@ -242,7 +243,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
     const seen = new Set<string>();
     const per = ready.map((c) => {
       const m = new Map<string, number>();
-      for (const r of rows(data[c.key].sim)) {
+      for (const r of rows(settled(data[c.key]))) {
         m.set(key(r), r.value);
         if (!seen.has(key(r))) {
           seen.add(key(r));
@@ -273,13 +274,13 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
   // the edited column's main numbers against the first column, kept in view while its long editor is open
   const headline: { label: string; value: number; unit: string; delta: number }[] = [];
   if (ed && editing) {
-    const mine = new Map(rows(ed.sim).map((r) => [r.label, r]));
-    const first = cols[0].key !== editing && data[cols[0].key] ? new Map(rows(data[cols[0].key].sim).map((r) => [r.label, r.value])) : undefined;
+    const mine = new Map(rows(settled(ed)).map((r) => [r.label, r]));
+    const first = cols[0].key !== editing && data[cols[0].key] ? new Map(rows(settled(data[cols[0].key])).map((r) => [r.label, r.value])) : undefined;
     for (const [label, short] of HEADLINE) {
       const r = mine.get(label);
       if (r) headline.push({ label: short, value: r.value, unit: r.unit, delta: first?.has(label) ? r.value - first.get(label)! : 0 });
     }
-    const low = ed.sim.resistances.filter((r) => MAIN_RESISTS.includes(r.type)).sort((a, b) => a.effective - b.effective)[0];
+    const low = settled(ed).resistances.filter((r) => MAIN_RESISTS.includes(r.type)).sort((a, b) => a.effective - b.effective)[0];
     if (low) headline.push({ label: `Lowest: ${low.label}`, value: low.effective, unit: '%', delta: 0 });
   }
   return (
@@ -373,6 +374,12 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
                         {i === 0 ? 'baseline · ' : ''}
                         {c.id.startsWith('saved:') ? `saved build${e?.from ? ` of ${e.from}` : ''}` : `game save${c.id.startsWith('ssh:') ? ' (remote)' : ''}`}
                       </div>
+                      {d?.moved && (
+                        <div className="colmeta moved" title="Gear pushes these skills past their cap. The numbers in this column are with the wasted points moved down the build's skill priority list; the skills listed below are the points as they are set.">
+                          points moved: {movesText(d.moved.moves)}
+                          {d.moved.left > 0 && `; ${d.moved.left} still past a cap`}
+                        </div>
+                      )}
                       <div className="colactions">
                         <button className="link" disabled={!d} onClick={() => setEditing(editing === c.key ? undefined : c.key)}>
                           {editing === c.key ? 'Done' : 'Edit'}

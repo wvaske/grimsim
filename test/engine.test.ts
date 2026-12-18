@@ -402,4 +402,11 @@ test('skill priority: points past a cap move down the list, and nothing else mov
   assert.deepEqual(overCap(r.sim), []);
   // nothing on the list has room: the points stay where they were
   assert.equal(rebalance(db, { ...over, skillPriority: [other.skills[0].record] }), undefined);
+  // what the pages are sent: the moved numbers and the moves, and nothing when no point moves
+  const { movedOf } = await import('../src/core/priority.ts');
+  const sent = movedOf(db, listed, simulate(db, listed))!;
+  assert.deepEqual(sent.moves, r.moves);
+  assert.equal(sent.left, 0);
+  assert.deepEqual(overCap(sent.sim), []);
+  assert.equal(movedOf(db, over, overSim), undefined);
 });

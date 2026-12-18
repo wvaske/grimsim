@@ -426,3 +426,4 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .priority li button { padding: 0 7px; margin-left: 4px; }
 .priority .banner { margin: 8px 0 0; }
 .points.moved { color: var(--warn); }
+.compare .colmeta.moved { color: var(--warn); font-weight: normal; white-space: normal; }
