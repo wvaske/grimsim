@@ -96,6 +96,8 @@ Each item also says where it comes from, traced back through the game's loot tab
 
 "New…" beside the character list starts a character with nothing: a name and a level, kept as a saved build of its own. "Level and attributes" sets any build's level and the attribute points in physique, cunning and spirit; base health and energy follow as in the game.
 
+A skill that summons something (a seal, totem, mine or creature) also lists what the summon does, each line under the ability's name and marked when it is an aura on allies or on enemies near it; a shape change lists the abilities it gives. These lines are for reading: a seal's or totem's aura is not yet added to the character's own numbers.
+
 The Skills tab has a lookup over the skills of every class: by name, class, or what the skill does. Wherever an item's lines name a skill ("+2 to Doom Bolt", "Modifies Drain Essence") or a class, pointing at the line, or tapping it, shows the skill's class, what it needs, its description and what one point does.
 
 Any item, affix, component or augment in the item database can be pinned as something you are after (kept in `data/pins.json`). A pinned item is marked wherever the items you own are listed and in the Live tab's list of what happened.

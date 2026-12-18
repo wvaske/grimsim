@@ -313,6 +313,11 @@ const NON_STAT_SKILL_FIELDS: [string, string][] = [
   ['skillChanceWeight', '% Chance to be Used'],
   ['damageAbsorptionPercent', '% Damage Absorption'],
   ['lifeMonitorPercent', '% Health activation threshold'],
+  ['skillLifePercent', '% Health Restored'],
+  ['skillLifeBonus', ' Health Restored'],
+  ['skillTargetAngle', '° Arc'],
+  ['projectileLaunchNumber', ' Projectile(s)'],
+  ['projectilePiercingChance', '% Chance to pass through Enemies'],
 ];
 
 /** Format the stats in a bag as tooltip-style lines. */
@@ -408,7 +413,7 @@ export function grantedSkill(db: GameDB, rec: Rec, level: number): GrantedSkill 
  * What a skill does at a level: its own lines and its bonuses to all pets. A pet modifier has no
  * numbers of its own; it is described by the pet ability it unlocks (and that ability's buff).
  */
-export function skillLines(db: GameDB, rec: Rec, level: number, src: Source): { lines: string[]; petLines: string[] } {
+export function skillLines(db: GameDB, rec: Rec, level: number, src: Source, playerLevel = 1): { lines: string[]; petLines: string[] } {
   const buff = db.get(str(rec.buffSkillName));
   const petSkill = db.get(str(rec.petSkillName));
   // a skill and its buff record can both carry numbers (the skill its recharge and cost, the buff its stats): show both
@@ -423,7 +428,60 @@ export function skillLines(db: GameDB, rec: Rec, level: number, src: Source): { 
     if (name) seen.add(name);
     if (pb) petLines.push(...recLines(pb, level, src));
   }
-  return { lines, petLines };
+  return { lines: [...lines, ...summonLines(db, rec, level, src, playerLevel), ...grantedLines(db, rec, level, src)], petLines };
+}
+
+/**
+ * What the thing a skill summons does itself: a seal's or totem's aura, a pet's own abilities.
+ * Each line carries the ability's name. Only what the game itself shows on the summon, at the
+ * level the summon has it; abilities that come from other skills of the player are those skills' lines.
+ */
+/** The abilities a shape-changing skill gives while it lasts, each line under the ability's name. */
+function grantedLines(db: GameDB, rec: Rec, level: number, src: Source): string[] {
+  const granted = Array.isArray(rec.grantedSkills) ? rec.grantedSkills : rec.grantedSkills ? [rec.grantedSkills] : [];
+  const out: string[] = [];
+  for (const g of granted) {
+    const gr = db.get(String(g));
+    const name = gr && db.tag(gr.skillDisplayName);
+    if (!gr || !name) continue;
+    const buff = db.get(str(gr.buffSkillName));
+    for (const l of new Set([...recLines(gr, level, src), ...(buff ? recLines(buff, level, src) : [])])) out.push(`${name}: ${l}`);
+  }
+  return out;
+}
+
+export function summonLines(db: GameDB, rec: Rec, level: number, src: Source, playerLevel = 1): string[] {
+  // a transmuter that swaps the summon for another: its numbers follow the level of the skill it changes, which is not known here
+  const swapped = db.get(str(rec.modSpawnObjects, level));
+  if (swapped && !rec.spawnObjects) {
+    const called = db.tag(swapped.description);
+    return called ? [`Changes what is summoned to: ${called}`] : [];
+  }
+  const path = str(rec.spawnObjects, level);
+  const pet = path ? db.get(path) : undefined;
+  if (!pet) return [];
+  const petLevel = Math.max(1, Math.round(evalEquation(pet.charLevel, { charLevel: playerLevel, averagePlayerLevel: playerLevel }) || playerLevel));
+  const vars = { charLevel: petLevel, averagePlayerLevel: playerLevel };
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 1; i <= 30; i++) {
+    const sp = str(pet['skillName' + i]).toLowerCase();
+    const sr = sp ? db.get(sp) : undefined;
+    if (!sr || seen.has(sp)) continue;
+    seen.add(sp);
+    const lvl = Math.round(evalEquation(pet['skillLevel' + i], vars));
+    if (lvl <= 0) continue;
+    const buff = db.get(str(sr.buffSkillName));
+    if (!num(sr.isPetDisplayable) && !num(buff?.isPetDisplayable)) continue;
+    const name = db.tag(sr.skillDisplayName) || db.tag(buff?.skillDisplayName);
+    if (!name) continue;
+    // an aura on enemies is told from one on allies by the game's own flag
+    const onEnemies = !!num(buff?.debufSkill) || /Debuf/.test(str(buff?.Class));
+    const who = buff ? (onEnemies ? ' (enemies near it)' : ' (allies near it)') : '';
+    const lines = buff ? [...new Set([...recLines(sr, lvl, src), ...recLines(buff, lvl, src)])] : recLines(sr, lvl, src);
+    for (const l of lines) out.push(`${name}${who}: ${l}`);
+  }
+  return out;
 }
 
 function stat(key: string, label: string, unit: string, value: number, parts: Contribution[], note?: string): StatValue {
@@ -1001,7 +1059,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
   const sorted = [...skills.values()].sort((a, b) => order(a) - order(b));
   for (const s of sorted) {
     const src: Source = { ...s.source, detail: `level ${s.level}` };
-    const { lines, petLines } = skillLines(db, s.rec, s.level, src);
+    const { lines, petLines } = skillLines(db, s.rec, s.level, src, build.level);
     const bound = [...bindings].find(([, to]) => to === s.path.toLowerCase())?.[0];
     const view: SkillView = {
       record: s.path,

@@ -312,3 +312,20 @@ test('item search: each filter is AND, OR or NOT; any skill of a class', { skip:
   // at least two levels to one skill of the class
   assert.ok(n({ skills: [{ name: any, min: 2 }] }).total < N.size);
 });
+
+test('a summoning skill lists what the summon does', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { skillLines } = await import('../src/core/engine/sim.ts');
+  const db = new GameDB(GAME);
+  const at = (path: string, level: number) => skillLines(db, db.get(path)!, level, { kind: 'skill', name: '' }, 100).lines;
+  const seal = at('records/skills/playerclass07/arcaneseal1.dbr', 12);
+  // the seal itself does nothing but stand there: its two auras are the skill
+  assert.ok(seal.some((l) => /\(allies near it\): \+\d+ Damage Absorption$/.test(l)), seal.join('\n'));
+  assert.ok(seal.some((l) => /\(enemies near it\): \d+ Fire Damage$/.test(l)), seal.join('\n'));
+  // more levels, more absorbed
+  const amount = (ls: string[]) => Number(ls.find((l) => /Damage Absorption$/.test(l))!.match(/\+(\d+) Damage/)![1]);
+  assert.ok(amount(at('records/skills/playerclass07/arcaneseal1.dbr', 22)) > amount(seal));
+  // a shape change lists the abilities it gives
+  assert.ok(at('records/skills/playerclass10/wereraven1.dbr', 16).filter((l) => /^[^:]+: .*Cold Damage$/.test(l)).length >= 2);
+  // a heal says how much
+  assert.ok(at('records/skills/playerclass03/summon_raven2_petmodifier.dbr', 16).some((l) => /% Health Restored$/.test(l)));
+});
