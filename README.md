@@ -131,6 +131,10 @@ The formulas come from the game database where it has them (`combatformulas.dbr`
 - Devotions: the order constellations would have to be taken in is not checked.
 - Item sources: quest rewards are not in the game database, and drop chances are not worked out.
 
+## Steam Machine item watcher
+
+[`tools/steam-watcher`](tools/steam-watcher/README.md) is a small Python program that runs beside the game and keeps a lasting, timestamped record of every item the saves have held, in a plain JSON-lines file any tool can read. It only reads the saves. The Live tab does not read that record yet; it keeps its own from the saves it pulls.
+
 ## Not built yet
 
 - Item roll quality
