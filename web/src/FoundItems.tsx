@@ -82,7 +82,7 @@ function Change({ after, before, percent }: { after: number; before: number; per
 }
 
 /** Items lying in the character's bags and stashes, each tried on the build: what would change if it were worn. */
-export function FoundItems({ build, chars, charId, onChange, only, title, fixedSource, stamp, onLoaded, forSlot, onWorn }: { build: Build; chars: CharEntry[]; charId?: string; onChange?: (fn: (b: Build) => void) => void; only?: (c: Candidate) => boolean; title?: string; /** Look through this game save, with no choice of another. */ fixedSource?: string; /** Changes when the save has been written again. */ stamp?: number; onLoaded?: (r: Candidates) => void; /** Only items that can go in this slot, each tried there; the list starts open and shows everything. */ forSlot?: Slot; /** Called after Wear. */ onWorn?: () => void }) {
+export function FoundItems({ build, chars, charId, onChange, only, title, fixedSource, stamp, onLoaded, forSlot, onWorn, gone }: { build: Build; chars: CharEntry[]; charId?: string; onChange?: (fn: (b: Build) => void) => void; only?: (c: Candidate) => boolean; title?: string; /** Look through this game save, with no choice of another. */ fixedSource?: string; /** Changes when the save has been written again. */ stamp?: number; onLoaded?: (r: Candidates) => void; /** Only items that can go in this slot, each tried there; the list starts open and shows everything. */ forSlot?: Slot; /** Called after Wear. */ onWorn?: () => void; /** Also show what the record saw leave since this time. */ gone?: number }) {
   const saves = chars.filter((c) => c.source !== 'saved');
   const [open, setOpen] = useState(!!only || !!forSlot);
   const [source, setSource] = useState<string | undefined>(() => fixedSource ?? sourceFor(charId, chars));
@@ -109,7 +109,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
     // wait for a pause in the changes: every answer tries each item on the build
     const t = setTimeout(() => {
       api
-        .candidates(build, source, keep, forSlot)
+        .candidates(build, source, keep, forSlot, gone)
         .then((r) => !stale && (setRes(r), setError(''), onLoaded?.(r)))
         .catch((e) => !stale && (setRes(undefined), setError((e as Error).message)))
         .finally(() => !stale && setBusy(false));
@@ -118,7 +118,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
       stale = true;
       clearTimeout(t);
     };
-  }, [open, source, keep, build, stamp, forSlot]);
+  }, [open, source, keep, build, stamp, forSlot, gone]);
 
   const list = useMemo(() => {
     if (!res) return [];
@@ -186,6 +186,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                 <option value="Bag">bags</option>
                 <option value="Your stash">your stash</option>
                 <option value="Shared stash">shared stash</option>
+                {gone !== undefined && <option value="Gone">no longer there</option>}
               </select>
             </label>
             <label className="picker">
@@ -266,6 +267,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                         <tr className={'cand ' + c.verdict} onClick={() => setShown(shown === k ? undefined : k)}>
                           <td>
                             <span className={'verdict ' + c.verdict}>{c.verdict}</span>
+                            {c.places.every((p) => p.startsWith('Gone')) && <span className="verdict gone">gone</span>}
                             <b className={'rarity-' + c.item.rarity.toLowerCase()}>{c.item.name}</b>
                             {c.tooHigh && <span className="warn"> needs level {c.item.level}</span>}
                             <div className="meta">

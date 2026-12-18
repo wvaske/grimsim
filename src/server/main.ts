@@ -4,7 +4,7 @@ import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { GameDB } from '../core/gamedb.ts';
 import { parseCharacter, parseStash } from '../core/save/parse.ts';
 import type { StashSave } from '../core/save/types.ts';
-import { candidates, foundItems } from '../core/candidates.ts';
+import { candidates, foundItems, type FoundItem } from '../core/candidates.ts';
 import { buildFromSave } from '../core/engine/build.ts';
 import { simulate } from '../core/engine/sim.ts';
 import { SLOTS, type Build, type Slot } from '../core/engine/types.ts';
@@ -16,6 +16,8 @@ import { loadConfig, saveConfig, type Config, type SshSource } from './config.ts
 import { pullFiles, pullSaves, remoteInfo } from './ssh.ts';
 import { sourcesChangeProblem } from './access.ts';
 import { BuildStore, buildProblem } from './builds.ts';
+import { LedgerStore } from './ledgers.ts';
+import { goneItems, liveRecord, updateLedger } from '../core/ledger.ts';
 
 let config = loadConfig();
 let db: GameDB | undefined;
@@ -23,6 +25,8 @@ let dbError = '';
 const REMOTE_MIRROR = resolve('.cache/remote-save');
 /** Builds saved from the app. `data/` is not in git, like the saves and game files. */
 const builds = new BuildStore(resolve(process.env.GRIMSIM_BUILDS ?? 'data/builds'));
+/** What has been seen of each watched character's items, kept for good. Not in git either. */
+const ledgers = new LedgerStore(resolve(process.env.GRIMSIM_RECORD ?? 'data/record'));
 const MAX_BODY = 2 * 1024 * 1024;
 
 let itemIndex: ItemEntry[] | undefined;
@@ -109,26 +113,59 @@ interface Watch {
   saves: number[];
   /** The file's time at the last look. */
   last?: number;
+  lastStash?: number;
   /** How often newer files were copied over from the other machine. */
   copies: number;
   running?: Promise<void>;
+  /** When a page last asked, and when the save was last seen to change: watching goes on by itself for a while after both. */
+  asked: number;
+  changed: number;
 }
 const watches = new Map<string, Watch>();
 const LIVE_EVERY = 5000;
+/** How long the server keeps looking at a save by itself after the last page asked and the last write. */
+const KEEP_WATCHING = 30 * 60 * 1000;
+
+/** Note in the character's item record what a newly written save holds. A save that cannot be read just now is tried again at the next look. */
+function record(id: string, file: string, stashFile: string, hardcore: boolean, modified: number, stashModified: number): void {
+  try {
+    const l = ledgers.get(id);
+    const read = `${modified}:${stashModified}`;
+    if (l.stamp === read) return;
+    const save = parseCharacter(readFileSync(file));
+    const stash = existsSync(stashFile) ? sharedStash(file, hardcore) : undefined;
+    const changes = updateLedger(l, save, stash, Math.max(modified, stashModified));
+    // a shared stash that is there but could not be read is tried again at every look, until it can
+    const stamp = existsSync(stashFile) && !stash ? `${read}:stash unread` : read;
+    if (changes === 0 && l.stamp === stamp) return;
+    l.stamp = stamp;
+    ledgers.save(id);
+  } catch (e) {
+    console.warn(`item record: cannot take in ${file}: ${(e as Error).message}`);
+  }
+}
+
+setInterval(() => {
+  for (const [id, w] of watches) {
+    if (Date.now() - Math.max(w.asked, w.changed) > KEEP_WATCHING) continue;
+    live(id, false).catch((e) => console.warn(`watching ${id}: ${(e as Error).message}`));
+  }
+}, LIVE_EVERY).unref();
 
 /**
  * The state of a game save for the Live page. For a save on another machine this looks there
  * (at most every few seconds, however many pages ask) and copies the character and the shared
  * stash over when they have been written.
  */
-async function live(id: string): Promise<{ id: string; modified: number; stashModified: number; checked: number; error: string; saves: number[]; copies: number; remote: boolean }> {
+async function live(id: string, asked = true): Promise<{ id: string; modified: number; stashModified: number; checked: number; error: string; saves: number[]; copies: number; remote: boolean }> {
   // only a character from the list: the id never reaches a path or a command otherwise
   const entry = listCharacters().find((c) => c.id === id);
   if (!entry) throw new HttpError(404, `unknown character ${id}`);
   const file = entry.file;
   const remote = entry.source === 'ssh';
-  const w = watches.get(id) ?? { checked: 0, error: '', saves: [], copies: 0 };
+  const w = watches.get(id) ?? { checked: 0, error: '', saves: [], copies: 0, asked: 0, changed: 0 };
   watches.set(id, w);
+  if (asked) w.asked = Date.now();
   const stashName = entry.hardcore ? 'transfer.gsh' : 'transfer.gst';
   const stashFile = join(dirname(dirname(dirname(file))), stashName);
   if (remote && config.ssh && Date.now() - w.checked >= LIVE_EVERY) {
@@ -157,9 +194,17 @@ async function live(id: string): Promise<{ id: string; modified: number; stashMo
   else if (!remote) w.checked = Date.now();
   const modified = statSync(file).mtimeMs;
   // the time it already had at the first look is not a write that was seen
-  if (w.last !== undefined && w.last !== modified) w.saves = [...w.saves, modified].slice(-200);
+  if (w.last !== undefined && w.last !== modified) {
+    w.saves = [...w.saves, modified].slice(-200);
+    w.changed = Date.now();
+  }
   w.last = modified;
-  return { id, modified, stashModified: existsSync(stashFile) ? statSync(stashFile).mtimeMs : 0, checked: w.checked, error: w.error, saves: w.saves, copies: w.copies, remote };
+  const stashModified = existsSync(stashFile) ? statSync(stashFile).mtimeMs : 0;
+  // a change to the shared stash alone also keeps the watching going
+  if (w.lastStash !== undefined && w.lastStash !== stashModified) w.changed = Date.now();
+  w.lastStash = stashModified;
+  record(id, file, stashFile, entry.hardcore, modified, stashModified);
+  return { id, modified, stashModified, checked: w.checked, error: w.error, saves: w.saves, copies: w.copies, remote };
 }
 
 /** The shared stash that goes with a character file (softcore or hardcore), when there is one. */
@@ -304,17 +349,27 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     return simulate(needDb(), b as Build);
   }
   if (p === '/api/live') return live(url.searchParams.get('id') ?? '');
+  if (p === '/api/live/record') {
+    const id = url.searchParams.get('id') ?? '';
+    characterFile(id);
+    const since = Number(url.searchParams.get('since') ?? 0);
+    if (!Number.isFinite(since)) throw new HttpError(400, 'since must be a time in ms');
+    return liveRecord(needDb(), ledgers.get(id), since);
+  }
   if (p === '/api/candidates' && req.method === 'POST') {
-    const sent = (await body(req)) as { build?: unknown; source?: unknown; keepAttachments?: unknown; slot?: unknown } | null;
+    const sent = (await body(req)) as { build?: unknown; source?: unknown; keepAttachments?: unknown; slot?: unknown; gone?: unknown } | null;
     const problem = buildProblem(sent?.build);
     if (problem) throw new HttpError(400, problem);
     if (typeof sent?.source !== 'string') throw new HttpError(400, 'source must be the id of a game save');
     if (sent.slot !== undefined && !(SLOTS as readonly unknown[]).includes(sent.slot)) throw new HttpError(400, 'slot must be an equipment slot');
+    if (sent.gone !== undefined && (typeof sent.gone !== 'number' || !Number.isFinite(sent.gone))) throw new HttpError(400, 'gone must be a time in ms');
     const file = characterFile(sent.source);
     // the time of the bytes that are read, taken before the long scan
     const modified = statSync(file).mtimeMs;
     const save = parseCharacter(readFileSync(file));
-    return { ...(await candidates(needDb(), sent.build as Build, foundItems(save, sharedStash(file, !!save.hardcore)), { keepAttachments: sent.keepAttachments === true, slot: sent.slot as Slot | undefined })), source: sent.source, modified };
+    // with `gone`, also what the record saw leave since then: found and sold again, or let go
+    const left: FoundItem[] = sent.gone === undefined ? [] : goneItems(ledgers.get(sent.source), sent.gone).map((g) => ({ where: 'gone', tab: 0, ref: g.ref, place: g.place }));
+    return { ...(await candidates(needDb(), sent.build as Build, [...foundItems(save, sharedStash(file, !!save.hardcore)), ...left], { keepAttachments: sent.keepAttachments === true, slot: sent.slot as Slot | undefined })), source: sent.source, modified };
   }
   if (p === '/api/items/search' && req.method === 'POST') {
     const q = await body(req);
