@@ -311,6 +311,11 @@ test('item search: each filter is AND, OR or NOT; any skill of a class', { skip:
   assert.ok(n({ skills: [{ name: any, how: 'modifier' }] }).items.every((e) => e.modifiers.some((m) => m.mastery === 'Necromancer')));
   // at least two levels to one skill of the class
   assert.ok(n({ skills: [{ name: any, min: 2 }] }).total < N.size);
+  // a bonus to all of the class's skills and one to a single skill of it add up on that skill
+  const wideKey = 'All skills in Necromancer';
+  const both = ix.filter((e) => e.skillLevels[wideKey] && e.skillLevels[any] > e.skillLevels[wideKey]);
+  assert.ok(both.length > 0);
+  assert.ok(ix.every((e) => !e.skillLevels[wideKey] || e.skillLevels[any] >= e.skillLevels[wideKey]));
 });
 
 test('item sources: tables that lead back to each other, blueprints known from the start', async () => {
