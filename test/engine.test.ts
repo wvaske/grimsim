@@ -329,3 +329,24 @@ test('a summoning skill lists what the summon does', { skip: !existsSync(`${GAME
   // a heal says how much
   assert.ok(at('records/skills/playerclass03/summon_raven2_petmodifier.dbr', 16).some((l) => /% Health Restored$/.test(l)));
 });
+
+test('item sources: tables that lead back to each other, blueprints known from the start', async () => {
+  const { itemSources } = await import('../src/core/sources.ts');
+  const recs: Record<string, Record<string, unknown>> = {
+    'm.dbr': { Class: 'Monster', description: 'Ogre', lootName1: 't1.dbr' },
+    't1.dbr': { Class: 'LootItemTable_DynWeight', lootName1: 'a.dbr', lootName2: 't2.dbr' },
+    't2.dbr': { Class: 'LootItemTable_DynWeight', lootName1: 'b.dbr', lootName2: 't1.dbr' },
+    'a.dbr': {},
+    'b.dbr': {},
+    'smith.dbr': { Class: 'NpcMerchant', description: 'Smith', defaultRecipes: 'recipes.dbr' },
+    'recipes.dbr': { Class: 'LootItemTable_DynWeight', lootName1: 'formula.dbr' },
+    'formula.dbr': { Class: 'ItemArtifactFormula', artifactName: 'made.dbr' },
+    'made.dbr': {},
+  };
+  const db = { names: () => Object.keys(recs), get: (p: string) => recs[p.toLowerCase()], tag: (t: unknown) => (typeof t === 'string' ? t : '') };
+  for (const order of [['a.dbr', 'b.dbr'], ['b.dbr', 'a.dbr']]) {
+    const of = itemSources(db as never);
+    for (const item of order) assert.deepEqual(of(item).lines, ['Dropped by: Ogre'], `${item} asked for in the order ${order}`);
+  }
+  assert.deepEqual(itemSources(db as never)('made.dbr').lines, ['Crafted (the blueprint is known to the blacksmith from the start)']);
+});
