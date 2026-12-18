@@ -6,13 +6,16 @@ import { newLedger, type Ledger } from '../core/ledger.ts';
 export class LedgerStore {
   dir: string;
   private open = new Map<string, Ledger>();
+  /** Records whose unreadable file could not be set aside: they are kept in memory only, so that file is never written over. */
+  private unsaved = new Set<string>();
   constructor(dir: string) {
     this.dir = dir;
   }
 
   private file(id: string): string {
     // a character id holds a colon and slashes: none of it reaches the file name as it is
-    return join(this.dir, `${encodeURIComponent(id).replace(/[^\w%.-]/g, '_')}.json`);
+    // every other character as its code, so two ids never share a file
+    return join(this.dir, `${encodeURIComponent(id).replace(/[^\w%.-]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))}.json`);
   }
 
   get(id: string): Ledger {
@@ -23,13 +26,18 @@ export class LedgerStore {
     if (existsSync(file)) {
       try {
         const j = JSON.parse(readFileSync(file, 'utf8')) as Ledger;
-        if (j.version !== 1 || typeof j.items !== 'object' || !Array.isArray(j.events) || !Array.isArray(j.sessions)) throw new Error('not an item record');
+        if (j.version !== 1 || typeof j.items !== 'object' || j.items === null || Array.isArray(j.items) || !Array.isArray(j.events) || !Array.isArray(j.sessions)) throw new Error('not an item record');
         l = j;
       } catch (e) {
         // never written over: it is set aside and a new record begins
         const aside = `${file}.unreadable-${Date.now()}`;
-        renameSync(file, aside);
-        console.warn(`item record ${file} could not be read (${(e as Error).message}); kept as ${aside}`);
+        try {
+          renameSync(file, aside);
+          console.warn(`item record ${file} could not be read (${(e as Error).message}); kept as ${aside}`);
+        } catch (x) {
+          this.unsaved.add(id);
+          console.warn(`item record ${file} could not be read (${(e as Error).message}) nor set aside (${(x as Error).message}); recording in memory only`);
+        }
       }
     }
     this.open.set(id, l);
@@ -38,7 +46,7 @@ export class LedgerStore {
 
   save(id: string): void {
     const l = this.open.get(id);
-    if (!l) return;
+    if (!l || this.unsaved.has(id)) return;
     mkdirSync(this.dir, { recursive: true });
     const file = this.file(id);
     writeFileSync(file + '.tmp', JSON.stringify(l));
