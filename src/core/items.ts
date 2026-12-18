@@ -1,4 +1,5 @@
 import type { Rec } from './arz.ts';
+import { itemSources, type SourceKind } from './sources.ts';
 import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
 import { extractSkillBonuses, extractStats, type SkillBonuses } from './engine/collect.ts';
@@ -24,6 +25,10 @@ export interface ItemEntry {
   armor?: string;
   /** The faction that sells it. */
   faction?: string;
+  /** How it can be come by (see `SOURCE_KINDS`); not set for affixes. */
+  sources?: SourceKind[];
+  /** The same in words: who drops it, who sells it, whether it is crafted. */
+  sourceLines?: string[];
   /** What a component can be attached to. */
   fits?: string[];
   /** The item's own text, such as what an augment can be applied to. */
@@ -360,6 +365,15 @@ export function buildItemIndex(db: GameDB): ItemEntry[] {
     const e = entry(db, path, rec, type, subtype, sets);
     if (e) out.push(e);
   }
+  const from = itemSources(db);
+  for (const e of out) {
+    if (e.type === 'prefix' || e.type === 'suffix') continue;
+    const s = from(e.record);
+    const kinds: SourceKind[] = [...s.kinds, ...(e.faction ? (['faction'] as const) : [])];
+    e.sources = kinds.length ? kinds : ['none'];
+    e.sourceLines = s.lines;
+    e.text.push(...s.lines.map((l) => l.toLowerCase()));
+  }
   return out;
 }
 
@@ -388,6 +402,8 @@ export interface ItemQuery {
   text?: string;
   types?: string[];
   rarities?: string[];
+  /** Ways of coming by the item (see `SOURCE_KINDS`); any one is enough. */
+  sources?: string[];
   minLevel?: number;
   maxLevel?: number;
   /** Attributes the item must have; all of them, or any one with `anyAttr`. Excluded ones always apply. */
@@ -412,6 +428,7 @@ export function queryProblem(q: unknown): string | undefined {
   if (o.text !== undefined && typeof o.text !== 'string') return 'text must be a string';
   if (o.types !== undefined && !strings(o.types)) return 'types must be a list of strings';
   if (o.rarities !== undefined && !strings(o.rarities)) return 'rarities must be a list of strings';
+  if (o.sources !== undefined && !strings(o.sources)) return 'sources must be a list of strings';
   if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
   if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where)))) return 'attrs must be a list of { id, where?, min?, max?, not? }';
   if (o.skills !== undefined && !(Array.isArray(o.skills) && o.skills.every((s) => s && typeof s === 'object' && typeof s.name === 'string' && number(s.min) && (s.how === undefined || ['levels', 'modifier', 'either'].includes(s.how))))) return 'skills must be a list of { name, min?, how? }';
@@ -442,6 +459,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; 
   const hits = index.filter((e) => {
     if (q.types?.length && !q.types.includes(e.type)) return false;
     if (q.rarities?.length && !q.rarities.includes(e.rarity)) return false;
+    if (q.sources?.length && !(e.sources ?? []).some((k) => q.sources!.includes(k))) return false;
     if (q.minLevel != null && e.level < q.minLevel) return false;
     if (q.maxLevel != null && e.level > q.maxLevel) return false;
     if (banned.some((f) => has(e, f))) return false;

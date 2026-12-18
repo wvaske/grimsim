@@ -238,3 +238,29 @@ test('weapon and skill damage rows match their attacks', { skip: !existsSync(`${
   assert.equal(row.bonusPct, (45 / 20 - 1) * 100);
   assert.equal(attackRow('k', 'g', { name: 'x', weaponPct: 0, notes: [], damage: { lines: [], flows: [], totalMin: 0, totalMax: 0, dotPerSecond: 0 } }).bonusPct, 0);
 });
+
+test('item sources are traced through the loot tables', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { buildItemIndex, searchItems, queryProblem } = await import('../src/core/items.ts');
+  const ix = buildItemIndex(new GameDB(GAME));
+  const named = (n: string) => ix.find((e) => e.name === n)!;
+  // a monster's own weapon: its droppers by name, bosses first
+  const blade = named("Salazar's Sovereign Blade");
+  assert.ok(blade.sources!.includes('boss'));
+  assert.match(blade.sourceLines!.join('\n'), /Dropped by: Salazar, Blade of Ch'thon \(quest boss\)/);
+  // found by the dropper's name, and by the kind of source
+  assert.ok(searchItems(ix, { text: '"dropped by" salazar', limit: 5000 }).items.some((e) => e.record === blade.record));
+  assert.ok(searchItems(ix, { sources: ['boss'], text: 'sovereign blade' }).items.some((e) => e.record === blade.record));
+  assert.ok(!searchItems(ix, { sources: ['crafted'], text: 'sovereign blade' }).items.some((e) => e.record === blade.record));
+  // a faction's blueprint item is crafted, an augment is sold
+  assert.ok(named('Mark of the Shadow Queen').sources!.includes('crafted'));
+  assert.deepEqual(named("Kymon's Will").sources!.filter((k) => k === 'vendor' || k === 'faction').sort(), ['faction', 'vendor']);
+  // general loot is not listed monster by monster
+  const random = searchItems(ix, { sources: ['random'], limit: 20000 });
+  assert.ok(random.total > 2000);
+  assert.ok(random.items.every((e) => e.sourceLines!.some((l) => l.startsWith('Random drop'))));
+  // affixes have no source and never pass a source filter; everything else has at least one kind
+  assert.equal(searchItems(ix, { sources: ['random', 'none'], types: ['prefix'] }).total, 0);
+  assert.ok(ix.every((e) => e.type === 'prefix' || e.type === 'suffix' || e.sources!.length > 0));
+  assert.equal(queryProblem({ sources: 'boss' }), 'sources must be a list of strings');
+});

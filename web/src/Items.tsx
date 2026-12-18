@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useKept } from './kept.ts';
+import { SOURCE_KINDS, SOURCE_LABEL, type SourceKind } from '../../src/core/sources.ts';
 import { usePins } from './pins.ts';
 import { GrantedSkillView } from './Debuffs.tsx';
 import type { AttrOption, ItemEntry, ItemQuery, SkillFilter, SkillOption } from '../../src/core/items.ts';
@@ -57,6 +58,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const [text, setText] = useKept(k('text'), '', (v) => typeof v === 'string');
   const [types, setTypes] = useKept<string[]>(k('types'), [], Array.isArray);
   const [rarities, setRarities] = useKept<string[]>(k('rarities'), [], Array.isArray);
+  const [sources, setSources] = useKept<string[]>(k('sources'), [], Array.isArray);
   const [minLevel, setMinLevel] = useKept(k('minLevel'), '', (v) => typeof v === 'string');
   const [maxLevel, setMaxLevel] = useKept(k('maxLevel'), '', (v) => typeof v === 'string');
   const [rows, setRows] = useKept<AttrRow[]>(k('rows'), [], Array.isArray);
@@ -89,6 +91,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       text,
       types: fixedTypes ?? types,
       rarities,
+      sources,
       minLevel: number(minLevel),
       maxLevel: number(maxLevel),
       attrs,
@@ -98,7 +101,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       sort,
       limit: 150,
     };
-  }, [text, types, fixedTypes, rarities, minLevel, maxLevel, rows, anyAttr, byName, skills, anySkill, skillByName, sortBy, asc]);
+  }, [text, types, fixedTypes, rarities, sources, minLevel, maxLevel, rows, anyAttr, byName, skills, anySkill, skillByName, sortBy, asc]);
   useEffect(() => {
     let stale = false;
     const t = setTimeout(() => {
@@ -127,6 +130,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setText('');
     setTypes([]);
     setRarities([]);
+    setSources([]);
     setMinLevel('');
     setMaxLevel('');
     setRows([]);
@@ -136,7 +140,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setSortBy('');
     setAsc(false);
   };
-  const filtered = !!(text || types.length || rarities.length || minLevel || maxLevel || rows.length || skills.length);
+  const filtered = !!(text || types.length || rarities.length || sources.length || minLevel || maxLevel || rows.length || skills.length);
 
   const shown = (query.attrs ?? []).filter((f) => !f.not);
   const wanted = (query.skills ?? []).map((f) => f.name);
@@ -166,6 +170,14 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
         )}
         <h4>Rarity</h4>
         <Chips all={RARITIES} value={rarities} onChange={setRarities} />
+        <h4 title="Traced through the game's loot tables. Quest rewards are not in them.">Where it comes from</h4>
+        <div className="chips">
+          {SOURCE_KINDS.map((s) => (
+            <button key={s} className={sources.includes(s) ? 'on' : ''} aria-pressed={sources.includes(s)} onClick={() => setSources(sources.includes(s) ? sources.filter((x) => x !== s) : [...sources, s])}>
+              {SOURCE_LABEL[s].toLowerCase()}
+            </button>
+          ))}
+        </div>
         <h4>Required level</h4>
         <div className="lvl">
           <input inputMode="numeric" placeholder="min" aria-label="Lowest level" value={minLevel} onChange={(e) => setMinLevel(e.target.value.replace(/\D/g, ''))} />
@@ -390,6 +402,12 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                 </details>
               )}
               {e.fits && <div className="line note">Fits: {e.fits.join(', ')}</div>}
+              {e.sourceLines?.map((l, i) => (
+                <div key={'src' + i} className={line('line source', l)}>
+                  {l}
+                </div>
+              ))}
+              {e.sources?.includes('none' satisfies SourceKind) && <div className="line source">No source in the loot tables: a quest reward, or not obtainable</div>}
               {e.note && <div className={line('line note', e.note)}>{e.note}</div>}
               <div className="rec">{e.record}</div>
               {(
