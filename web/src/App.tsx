@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { TabActive } from './pins.ts';
 import { SkillCard, SkillLine, useAllSkills } from './SkillTip.tsx';
 import { searchSkills } from './skillinfo.ts';
-import { applyPoints, clampLevel, MAX_LEVEL, newBuild, pointsOf } from '../../src/core/newbuild.ts';
+import { clampLevel, MAX_LEVEL, newBuild, pointsOf, setAttributePoints } from '../../src/core/newbuild.ts';
 import { readKept, writeKept } from './kept.ts';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
 import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
@@ -75,6 +75,7 @@ export function App() {
   /** The name and level being typed for a new character, or undefined when the box is closed. */
   const [fresh, setFresh] = useState<{ name: string; level: string }>();
   const [showBasics, setShowBasics] = useState(false);
+  const creating = useRef(false);
   const [note, setNote] = useState('');
   /** The character the data on screen belongs to; differs from `id` while another one is loading. */
   const [loadedId, setLoadedId] = useState<string>();
@@ -222,6 +223,9 @@ export function App() {
   };
   /** Start a character with nothing: it is kept as a saved build of its own and opened. */
   const createCharacter = async (name: string, level: number) => {
+    // one at a time: a second press while the first is being saved makes nothing
+    if (creating.current) return;
+    creating.current = true;
     try {
       if (!(await flushAll())) return;
       const r = await api.saveBuild(name.trim(), newBuild(name.trim(), level), undefined, undefined, true);
@@ -232,6 +236,8 @@ export function App() {
       setNote(`Made "${r.name}": choose its classes on the Skills tab`);
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      creating.current = false;
     }
   };
   const deleteBuild = async () => {
@@ -710,21 +716,38 @@ export function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart?: (r
 
 // ---------- skills ----------
 
+/** A box for a whole number. What is typed stays as typed (it can be emptied on the way to a new number); it is put right when the box is left. */
+function NumberBox({ label, value, onSet }: { label: string; value: number; onSet: (n: number) => void }) {
+  const [draft, setDraft] = useState<string>();
+  return (
+    <input
+      inputMode="numeric"
+      aria-label={label}
+      value={draft ?? String(value)}
+      onChange={(e) => {
+        const t = e.target.value.replace(/\D/g, '').slice(0, 4);
+        setDraft(t);
+        if (t) onSet(Number(t));
+      }}
+      onBlur={() => setDraft(undefined)}
+    />
+  );
+}
+
 /** The character's level and where its attribute points went. */
 function Basics({ build, onChange }: { build: Build; onChange: (fn: (b: Build) => void) => void }) {
   const points = pointsOf(build);
   const spent = points.physique + points.cunning + points.spirit;
-  const set = (key: keyof typeof points, v: string) => onChange((b) => applyPoints(b, { ...pointsOf(b), [key]: Number(v) || 0 }));
   return (
     <section className="panel basics">
       <label className="picker">
         <span>Level</span>
-        <input inputMode="numeric" aria-label="Level" value={build.level} onChange={(e) => onChange((b) => void (b.level = clampLevel(Number(e.target.value.replace(/\D/g, '')))))} />
+        <NumberBox label="Level" value={build.level} onSet={(n) => onChange((b) => void (b.level = clampLevel(n)))} />
       </label>
       {(['physique', 'cunning', 'spirit'] as const).map((k) => (
         <label className="picker" key={k}>
           <span>Points in {k}</span>
-          <input inputMode="numeric" aria-label={`Attribute points in ${k}`} value={points[k]} onChange={(e) => set(k, e.target.value.replace(/\D/g, ''))} />
+          <NumberBox label={`Attribute points in ${k}`} value={points[k]} onSet={(n) => onChange((b) => setAttributePoints(b, k, n))} />
         </label>
       ))}
       <span className="meta">

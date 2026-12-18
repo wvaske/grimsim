@@ -132,4 +132,11 @@ test('a new character, and attribute points as the game counts them', async () =
   applyPoints(b, { physique: -3, cunning: NaN, spirit: 1.9 });
   assert.deepEqual(pointsOf(b), { physique: 0, cunning: 0, spirit: 1 });
   assert.deepEqual([clampLevel(0), clampLevel(NaN), clampLevel(57.8)], [1, 1, 57]);
+  // one attribute changed on values that are not whole points: the others, and what health was there, stay
+  const { setAttributePoints } = await import('../src/core/newbuild.ts');
+  const odd = { ...newBuild('Odd', 10), physique: 54, baseHealth: 300 };
+  setAttributePoints(odd, 'spirit', 1);
+  assert.deepEqual([odd.physique, odd.cunning, odd.spirit, odd.baseHealth, odd.baseEnergy], [54, 50, 58, 312, 266]);
+  setAttributePoints(odd, 'spirit', 0);
+  assert.deepEqual([odd.spirit, odd.baseHealth, odd.baseEnergy], [50, 300, 250]);
 });
