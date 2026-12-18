@@ -1283,21 +1283,25 @@ export function summarizePets(pets: PetView[]): PetSummary {
     return { skill: p.skill, name: p.skillName, count: p.count, health: hp, base, total, bonusPct: bonusOf(base, total), types: list, attackSpeed, attacksPerSecond };
   });
   // each conversion once, with the summons that have it (on any of their variants)
-  const conv = new Map<string, PetConversion>();
+  const conv = new Map<string, PetConversion & { count: number }>();
   for (const p of pets) {
     const mine = new Set<string>();
     for (const v of p.variants) {
       for (const c of v.conversions ?? []) {
-        const key = [c.from, c.to, c.pct, c.source.name].join('|');
+        if (!c.pct) continue;
+        // two sources of different kinds can share a name
+        const key = [c.from, c.to, c.pct, c.source.kind, c.source.name].join('|');
         if (mine.has(key)) continue;
         mine.add(key);
-        const e = conv.get(key) ?? { from: c.from, to: c.to, pct: c.pct, source: c.source.name, pets: [], all: false };
-        e.pets.push(p.skillName);
+        const e = conv.get(key) ?? { from: c.from, to: c.to, pct: c.pct, source: c.source.name, pets: [], all: false, count: 0 };
+        // counted by summon, named once: two summons can share a name
+        e.count++;
+        if (!e.pets.includes(p.skillName)) e.pets.push(p.skillName);
         conv.set(key, e);
       }
     }
   }
-  const conversions = [...conv.values()].map((c) => ({ ...c, all: c.pets.length === pets.length })).sort((a, b) => Number(b.all) - Number(a.all) || b.pct - a.pct);
+  const conversions = [...conv.values()].map(({ count, ...c }) => ({ ...c, all: count === pets.length })).sort((a, b) => Number(b.all) - Number(a.all) || b.pct - a.pct);
   const types = sortedTypes(all);
   const base = types.reduce((a, t) => a + t.base, 0);
   const total = types.reduce((a, t) => a + t.total, 0);
