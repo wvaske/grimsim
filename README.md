@@ -95,6 +95,6 @@ Each item also says where it comes from, traced back through the game's loot tab
 
 Any item, affix, component or augment in the item database can be pinned as something you are after (kept in `data/pins.json`). A pinned item is marked wherever the items you own are listed and in the Live tab's list of what happened.
 
-Tabs keep what you were doing when you switch away and back: the item search, filters, open lists and how far you had scrolled. The open tab and the item search also survive a reload.
+Tabs keep what you were doing when you switch away and back: the item search, filters, open lists and how far you had scrolled. The open tab and the item search also survive a reload. A hidden tab does not ask for items to be tried on the build again until it is opened; the Live tab is the exception and keeps looking at the save, so the record goes on while you are on another tab.
 
 The Compare tab puts any number of characters and saved builds side by side, measured against the first column. "Duplicate" copies a column into a new saved build and opens it for editing right there; the columns are remembered in `data/builds/compare.json`.
