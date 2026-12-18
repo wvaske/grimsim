@@ -162,7 +162,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
         {
           onFork: (t) => {
             setCols(colsRef.current.map((c) => (c.key === key ? { ...c, id: t.id } : c)));
-            setData((cur) => (cur[key] ? { ...cur, [key]: { ...cur[key], build: { ...cur[key].build, name: t.name }, sim: { ...cur[key].sim, name: t.name } } } : cur));
+            setData((cur) => (cur[key] ? { ...cur, [key]: { ...cur[key], build: { ...cur[key].build, name: t.name }, sim: { ...cur[key].sim, name: t.name }, moved: cur[key].moved && { ...cur[key].moved!, sim: { ...cur[key].moved!.sim, name: t.name } } } } : cur));
             setNote(`Changes to the game save are kept as the saved build "${t.name}".`);
             onCharsChanged();
           },
@@ -188,7 +188,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
       .simulateMoved(build)
       .then(({ sim, moved }) => {
         if (seq.current.get(key) !== mine) return;
-        setData((cur) => (cur[key] ? { ...cur, [key]: { ...cur[key], build: { ...build, name: cur[key].build.name }, sim: { ...sim, name: cur[key].build.name }, moved } } : cur));
+        setData((cur) => (cur[key] ? { ...cur, [key]: { ...cur[key], build: { ...build, name: cur[key].build.name }, sim: { ...sim, name: cur[key].build.name }, moved: moved && { ...moved, sim: { ...moved.sim, name: cur[key].build.name } } } } : cur));
       })
       .catch((e) => setError((e as Error).message));
   };
@@ -377,6 +377,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
                       {d?.moved && (
                         <div className="colmeta moved" title="Gear pushes these skills past their cap. The numbers in this column are with the wasted points moved down the build's skill priority list; the skills listed below are the points as they are set.">
                           points moved: {movesText(d.moved.moves)}
+                          {d.moved.left > 0 && `; ${d.moved.left} still past a cap`}
                         </div>
                       )}
                       <div className="colactions">

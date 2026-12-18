@@ -554,6 +554,9 @@ const ROLE_KEY: Record<string, keyof ItemRef> = {
   augment: 'augment',
 };
 
+/** For a list of moves: the points nothing on the priority list had room for. */
+const stillPast = (left: number) => (left > 0 ? ` (${left} more had nowhere to go)` : '');
+
 export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimResult; build: Build; onChange: (fn: (b: Build) => void) => void; chars: CharEntry[]; charId?: string }) {
   const [picking, setPicking] = useState<{ slot: Slot; part: PartKey }>();
   const bySlot = new Map(sim.items.map((it) => [it.slot, it]));
@@ -634,8 +637,8 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
                   {(trial.now?.moved || trial.moved) && (
                     <div className="meta">
                       Measured with the points past a cap moved down your priority list.{' '}
-                      {trial.now?.moved ? `As worn now: ${movesText(trial.now.moved.moves)}.` : 'As worn now, none are past a cap.'}{' '}
-                      {trial.moved ? `With this on: ${movesText(trial.moved.moves)}.` : 'With this on, none are past a cap.'}
+                      {trial.now?.moved ? `As worn now: ${movesText(trial.now.moved.moves)}${stillPast(trial.now.moved.left)}.` : 'As worn now, none are past a cap.'}{' '}
+                      {trial.moved ? `With this on: ${movesText(trial.moved.moves)}${stillPast(trial.moved.left)}.` : 'With this on, none are past a cap.'}
                     </div>
                   )}
                   <ItemCompare next={trial.sim.items.find((i) => i.slot === picking.slot)} current={sim.items.filter((i) => i.slot === picking.slot)} />
