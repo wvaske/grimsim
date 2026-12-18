@@ -126,3 +126,9 @@ export function rebalance(db: GameDB, build: Build, sim: SimResult = simulate(db
   const next: Build = { ...build, skills };
   return { build: next, sim: simulate(db, next), moves, freed, left };
 }
+
+/** What a page needs of a rebalance: the numbers with the points moved, and what moved. Undefined when nothing does. */
+export function movedOf(db: GameDB, build: Build, sim: SimResult): { sim: SimResult; moves: SkillMove[]; left: number } | undefined {
+  const m = rebalance(db, build, sim);
+  return m && { sim: m.sim, moves: m.moves, left: m.left };
+}

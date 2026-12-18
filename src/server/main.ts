@@ -1,4 +1,4 @@
-import { overCap, rebalance } from '../core/priority.ts';
+import { movedOf, overCap, rebalance } from '../core/priority.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
@@ -354,13 +354,17 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
       if (![0, 1, 2].includes(d)) throw new HttpError(400, 'difficulty must be 0, 1 or 2');
       build.difficulty = d;
     }
-    return { build, sim: simulate(d, build), saveWarnings };
+    const sim = simulate(d, build);
+    return { build, sim, moved: movedOf(d, build, sim), saveWarnings };
   }
   if (p === '/api/simulate' && req.method === 'POST') {
     const b = await body(req);
     const problem = buildProblem(b);
     if (problem) throw new HttpError(400, problem);
-    return simulate(needDb(), b as Build);
+    const d = needDb();
+    const sim = simulate(d, b as Build);
+    // with `moved`, also the numbers after the build's priority list has taken the points past a cap
+    return url.searchParams.get('moved') === '1' ? { sim, moved: movedOf(d, b as Build, sim) } : sim;
   }
   if (p === '/api/priority' && req.method === 'POST') {
     // what the build's priority list would do with the points gear has pushed past a cap

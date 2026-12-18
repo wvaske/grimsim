@@ -48,8 +48,18 @@ export interface LiveState {
 export interface CharacterResponse {
   build: Build;
   sim: SimResult;
+  /** The numbers after the build's skill priority list has taken the points gear pushed past a cap; absent when nothing moves. */
+  moved?: Moved;
   saveWarnings: string[];
 }
+export interface Moved {
+  sim: SimResult;
+  moves: SkillMove[];
+  /** Points past a cap that nothing on the list had room for. */
+  left: number;
+}
+/** The numbers to judge a build by: with its over-cap points moved, when any are. */
+export const settled = (d: { sim: SimResult; moved?: Moved }): SimResult => d.moved?.sim ?? d.sim;
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, init);
@@ -64,6 +74,7 @@ export const api = {
   characters: () => call<CharEntry[]>('/api/characters'),
   character: (id: string, difficulty?: number) => call<CharacterResponse>(`/api/character?id=${encodeURIComponent(id)}${difficulty === undefined ? '' : `&difficulty=${difficulty}`}`),
   simulate: (build: Build) => post('/api/simulate', build) as Promise<SimResult>,
+  simulateMoved: (build: Build) => post('/api/simulate?moved=1', build) as Promise<{ sim: SimResult; moved?: Moved }>,
   priority: (build: Build) => post('/api/priority', build) as Promise<{ over: OverCap[]; moves: SkillMove[]; left: number; skills?: Record<string, number> }>,
   masteries: () => call<MasteryLayout[]>('/api/layout/masteries'),
   devotions: () => call<DevotionLayout>('/api/layout/devotions'),
