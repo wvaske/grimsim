@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { TabActive } from './pins.ts';
 import { SkillCard, SkillLine, useAllSkills } from './SkillTip.tsx';
 import { searchSkills } from './skillinfo.ts';
+import { applyPoints, clampLevel, MAX_LEVEL, newBuild, pointsOf } from '../../src/core/newbuild.ts';
 import { readKept, writeKept } from './kept.ts';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
 import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
@@ -71,6 +72,9 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   /** The name being typed for "Save as", or undefined when the box is closed. */
   const [saveAs, setSaveAs] = useState<string>();
+  /** The name and level being typed for a new character, or undefined when the box is closed. */
+  const [fresh, setFresh] = useState<{ name: string; level: string }>();
+  const [showBasics, setShowBasics] = useState(false);
   const [note, setNote] = useState('');
   /** The character the data on screen belongs to; differs from `id` while another one is loading. */
   const [loadedId, setLoadedId] = useState<string>();
@@ -216,6 +220,20 @@ export function App() {
       setError((e as Error).message);
     }
   };
+  /** Start a character with nothing: it is kept as a saved build of its own and opened. */
+  const createCharacter = async (name: string, level: number) => {
+    try {
+      if (!(await flushAll())) return;
+      const r = await api.saveBuild(name.trim(), newBuild(name.trim(), level), undefined, undefined, true);
+      setFresh(undefined);
+      setChars(await api.characters());
+      setId(r.id);
+      setShowBasics(true);
+      setNote(`Made "${r.name}": choose its classes on the Skills tab`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const deleteBuild = async () => {
     if (!id || !isSaved || !window.confirm(`Delete the saved build "${data?.sim.name}"? This cannot be undone.`)) return;
     try {
@@ -261,6 +279,28 @@ export function App() {
             </optgroup>
           </select>
         </label>
+        {fresh === undefined ? (
+          <button className="ghost" title="Start a character with no classes, skills or gear" onClick={() => setFresh({ name: '', level: String(MAX_LEVEL) })}>
+            New…
+          </button>
+        ) : (
+          <form
+            className="saveas"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createCharacter(fresh.name, clampLevel(Number(fresh.level)));
+            }}
+          >
+            <input autoFocus placeholder="Name of the new character" aria-label="Name of the new character" maxLength={80} value={fresh.name} onChange={(e) => setFresh({ ...fresh, name: e.target.value })} />
+            <input className="lvlbox" inputMode="numeric" aria-label="Level" title="Level" value={fresh.level} onChange={(e) => setFresh({ ...fresh, level: e.target.value.replace(/\D/g, '') })} />
+            <button className="ghost" type="submit" disabled={!fresh.name.trim()}>
+              Create
+            </button>
+            <button className="ghost" type="button" onClick={() => setFresh(undefined)}>
+              Cancel
+            </button>
+          </form>
+        )}
         {sim && (
           <label className="picker">
             <span>Difficulty</span>
@@ -315,6 +355,9 @@ export function App() {
                 </button>
               </form>
             )}
+            <button className="ghost" aria-expanded={showBasics} disabled={!loaded} onClick={() => setShowBasics((v) => !v)}>
+              Level and attributes
+            </button>
             {isSaved && (
               <button className="ghost" onClick={() => void deleteBuild()}>
                 Delete saved build
@@ -322,6 +365,7 @@ export function App() {
             )}
             {note ? <span className="saved-note">{note}</span> : <span className="meta">{isSaved ? 'Changes are saved as you make them.' : 'Change anything and a saved build of this character is made for you; the game save is not touched.'}</span>}
           </div>
+          {showBasics && data && loaded && <Basics build={data.build} onChange={change} />}
           {[...sim.warnings, ...(data?.saveWarnings.filter((w) => !/block (1|8) /.test(w)) ?? [])].map((w) => (
             <div className="banner" key={w}>
               {w}
@@ -665,6 +709,30 @@ export function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart?: (r
 }
 
 // ---------- skills ----------
+
+/** The character's level and where its attribute points went. */
+function Basics({ build, onChange }: { build: Build; onChange: (fn: (b: Build) => void) => void }) {
+  const points = pointsOf(build);
+  const spent = points.physique + points.cunning + points.spirit;
+  const set = (key: keyof typeof points, v: string) => onChange((b) => applyPoints(b, { ...pointsOf(b), [key]: Number(v) || 0 }));
+  return (
+    <section className="panel basics">
+      <label className="picker">
+        <span>Level</span>
+        <input inputMode="numeric" aria-label="Level" value={build.level} onChange={(e) => onChange((b) => void (b.level = clampLevel(Number(e.target.value.replace(/\D/g, '')))))} />
+      </label>
+      {(['physique', 'cunning', 'spirit'] as const).map((k) => (
+        <label className="picker" key={k}>
+          <span>Points in {k}</span>
+          <input inputMode="numeric" aria-label={`Attribute points in ${k}`} value={points[k]} onChange={(e) => set(k, e.target.value.replace(/\D/g, ''))} />
+        </label>
+      ))}
+      <span className="meta">
+        {spent} attribute {spent === 1 ? 'point' : 'points'} spent; levels give {build.level - 1}, and some quests give more.
+      </span>
+    </section>
+  );
+}
 
 /** Look up any skill of any class: what it is and who has it. */
 function SkillSearch() {

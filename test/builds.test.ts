@@ -111,3 +111,18 @@ test('pins: pinning, unpinning whatever the case, newest first, kept in the file
   assert.deepEqual(s.set(pin('Records/A.dbr'), true).map((p) => p.record), ['Records/A.dbr', 'records/b.dbr']);
   assert.deepEqual(new PinStore(file).set(pin('RECORDS/B.DBR'), false).map((p) => p.record), ['Records/A.dbr']);
 });
+
+test('a new character, and attribute points as the game counts them', async () => {
+  const { newBuild, applyPoints, pointsOf, clampLevel } = await import('../src/core/newbuild.ts');
+  const b = newBuild('Fresh', 250);
+  assert.equal(b.level, 100);
+  assert.equal(buildProblem(b), undefined);
+  assert.deepEqual([b.physique, b.cunning, b.spirit, b.baseHealth, b.baseEnergy], [50, 50, 50, 250, 250]);
+  // a level 65 character of the user's: 35, 13 and 15 points give 330/154/170, 1234 health and 490 energy
+  applyPoints(b, { physique: 35, cunning: 13, spirit: 15 });
+  assert.deepEqual([b.physique, b.cunning, b.spirit, b.baseHealth, b.baseEnergy], [330, 154, 170, 1234, 490]);
+  assert.deepEqual(pointsOf(b), { physique: 35, cunning: 13, spirit: 15 });
+  applyPoints(b, { physique: -3, cunning: NaN, spirit: 1.9 });
+  assert.deepEqual(pointsOf(b), { physique: 0, cunning: 0, spirit: 1 });
+  assert.deepEqual([clampLevel(0), clampLevel(NaN), clampLevel(57.8)], [1, 1, 57]);
+});
