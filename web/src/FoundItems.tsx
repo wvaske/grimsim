@@ -39,6 +39,13 @@ type SortKey = keyof typeof SORTS;
 const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
 const resistSum = (m: Metrics) => RESISTS.reduce((a, t) => a + (m.resist[t] ?? 0), 0);
 const TEXT_SORTS: SortKey[] = ['name', 'slot'];
+/** "3 Seal → Word of Pain, 1 …": moves between the same two skills added together. */
+export function movesText(moves: { fromName: string; toName: string; points: number }[]): string {
+  const m = new Map<string, number>();
+  for (const x of moves) m.set(`${x.fromName} → ${x.toName}`, (m.get(`${x.fromName} → ${x.toName}`) ?? 0) + x.points);
+  return [...m].map(([k, n]) => `${n} ${k}`).join(', ');
+}
+
 const slotName = (c: Candidate) => c.item.slot.replace(/\d$/, '');
 function sortValue(c: Candidate, now: Metrics, k: SortKey): number | string {
   switch (k) {
@@ -224,6 +231,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
           {!source && <div className="meta">Choose the game save whose bags and stash to look through.</div>}
           {res && (
             <div className="meta">
+              {res.moves && res.moves.length > 0 && <>Your build has points past a cap already; everything here is measured with them moved down your priority list ({movesText(res.moves)}). </>}
               {res.found} items found, {res.wearable} can be worn, {list.length > 200 ? `the first 200 of ${list.length}` : list.length} shown. Damage is the simulator's estimate; your damage is your best attack per second.
             </div>
           )}
@@ -301,6 +309,12 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                                     <SkillLine text={b} />
                                   </Fragment>
                                 ))}
+                              </div>
+                            )}
+                            {/* only when the item changes what moves: the build's own over-cap points are said once, above the list */}
+                            {c.moves && c.moves.length > 0 && movesText(c.moves) !== movesText(res.moves ?? []) && (
+                              <div className="points moved" title="Wearing this takes a skill past its cap. The points that wastes are moved down your priority list, and the numbers here are with them moved.">
+                                Moves points: {movesText(c.moves)}
                               </div>
                             )}
                             {c.skillPoints.changes.length > 0 && (
