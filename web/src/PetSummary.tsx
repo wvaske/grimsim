@@ -166,6 +166,24 @@ export function PetDamageTable({ summary }: { summary: PetSummary }) {
 const resClass = (v: number) => (v >= 80 ? 'res-ok' : v >= 40 ? 'res-mid' : 'res-low');
 
 /** Overview panel: all pets together. */
+/** The damage conversions that reach pets: those every summon gets first, then the ones only some get, with their names. */
+export function PetConversions({ summary }: { summary: PetSummary }) {
+  if (!summary.conversions.length) return null;
+  return (
+    <div className="convlist">
+      <h4>Conversion</h4>
+      {summary.conversions.map((c, i) => (
+        <div key={i} className="conv">
+          {n(c.pct)}% <span className={typeClass(c.from)}>{TYPE_LABEL[c.from] ?? c.from}</span> → <span className={typeClass(c.to)}>{TYPE_LABEL[c.to] ?? c.to}</span>
+          <i>
+            {c.source} · {c.all ? 'all pets' : `only ${c.pets.join(', ')}`}
+          </i>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function PetOverview({ sim, onOpen }: { sim: SimResult; onOpen: () => void }) {
   const s = sim.petSummary;
   const [showTypes, setShowTypes] = useState(false);
@@ -187,6 +205,7 @@ export function PetOverview({ sim, onOpen }: { sim: SimResult; onOpen: () => voi
         </button>
       </div>
       {showTypes && <TypeBreakdown types={s.types} total={s.total} />}
+      <PetConversions summary={s} />
       <table className="mini">
         <tbody>
           {[...s.rows]

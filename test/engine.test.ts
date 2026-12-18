@@ -207,6 +207,17 @@ test('pet summary of made-up pets', async () => {
   assert.equal(s.rows[1].bonusPct, 100);
   assert.equal(s.total, 2 * 20 + 400);
   assert.equal(s.health, 8000);
+  assert.deepEqual(s.conversions, []);
+  // conversions: the one every summon has first, then the one only some have, each once however many variants carry it
+  const conv = (from: string, to: string, pct: number, name: string) => ({ from, to, pct, source: { kind: 'item' as const, name } });
+  const shared = conv('Physical', 'Life', 50, 'Ring');
+  const own = conv('Fire', 'Chaos', 100, 'Transmuter');
+  const withConv = (v: ReturnType<typeof variant>, conversions: ReturnType<typeof conv>[]) => ({ ...v, conversions }) as ReturnType<typeof variant>;
+  const c = summarizePets([pet('a', 2, [withConv(variant(1, 1000, 80, 10), [shared])]), pet('b', 1, [withConv(variant(0.5, 6000, 20, 100), [shared, own]), withConv(variant(0.5, 6000, 20, 300), [shared, own])])]).conversions;
+  assert.deepEqual(c, [
+    { from: 'Physical', to: 'Life', pct: 50, source: 'Ring', pets: ['a', 'b'], all: true },
+    { from: 'Fire', to: 'Chaos', pct: 100, source: 'Transmuter', pets: ['b'], all: false },
+  ]);
   // attack figures: share-weighted per pet, times the number summoned for everyone
   assert.equal(s.rows[0].attackSpeed, 110);
   assert.equal(s.rows[1].attackSpeed, 300);
