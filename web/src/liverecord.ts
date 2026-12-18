@@ -27,7 +27,9 @@ export function sinceOptions(sessions: Session[], started: number, current: Sinc
 const list = (places: string[]) => places.join(' and ');
 
 /** A change in words. */
-export function whatHappened(e: Pick<RecordEvent, 'what' | 'from' | 'to' | 'money'>): string {
+export function whatHappened(e: Pick<RecordEvent, 'what' | 'from' | 'to' | 'money' | 'copies'>): string {
+  const n = Math.abs(e.copies ?? 1);
+  if (e.what === 'more') return `${n === 1 ? 'Another copy' : `${n} more copies`} found: now in ${list(e.to)}`;
   if (e.what === 'found') return `Found: ${list(e.to)}`;
   if (e.what === 'back') return `Back: ${list(e.to)}`;
   if (e.what === 'moved') {
@@ -37,5 +39,6 @@ export function whatHappened(e: Pick<RecordEvent, 'what' | 'from' | 'to' | 'mone
     return `Moved from ${list(e.from)} to ${list(e.to)}`;
   }
   const sold = e.money !== undefined && e.money > 0;
-  return `Gone from ${list(e.from)}${sold ? `: money went up by ${e.money!.toLocaleString()} in the same save, so probably sold` : ': dropped, sold, used up or taken by another character'}`;
+  const start = e.what === 'fewer' ? `${n === 1 ? 'One copy' : `${n} copies`} gone (was in ${list(e.from)}, still in ${list(e.to)})` : `Gone from ${list(e.from)}`;
+  return `${start}${sold ? `: money went up by ${e.money!.toLocaleString()} in the same save, so probably sold` : ': dropped, sold, used up or taken by another character'}`;
 }

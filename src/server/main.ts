@@ -113,6 +113,7 @@ interface Watch {
   saves: number[];
   /** The file's time at the last look. */
   last?: number;
+  lastStash?: number;
   /** How often newer files were copied over from the other machine. */
   copies: number;
   running?: Promise<void>;
@@ -127,12 +128,16 @@ const KEEP_WATCHING = 30 * 60 * 1000;
 
 /** Note in the character's item record what a newly written save holds. A save that cannot be read just now is tried again at the next look. */
 function record(id: string, file: string, stashFile: string, hardcore: boolean, modified: number, stashModified: number): void {
-  const l = ledgers.get(id);
-  const stamp = `${modified}:${stashModified}`;
-  if (l.stamp === stamp) return;
   try {
+    const l = ledgers.get(id);
+    const read = `${modified}:${stashModified}`;
+    if (l.stamp === read) return;
     const save = parseCharacter(readFileSync(file));
-    updateLedger(l, save, existsSync(stashFile) ? sharedStash(file, hardcore) : undefined, Math.max(modified, stashModified));
+    const stash = existsSync(stashFile) ? sharedStash(file, hardcore) : undefined;
+    const changes = updateLedger(l, save, stash, Math.max(modified, stashModified));
+    // a shared stash that is there but could not be read is tried again at every look, until it can
+    const stamp = existsSync(stashFile) && !stash ? `${read}:stash unread` : read;
+    if (changes === 0 && l.stamp === stamp) return;
     l.stamp = stamp;
     ledgers.save(id);
   } catch (e) {
@@ -195,6 +200,9 @@ async function live(id: string, asked = true): Promise<{ id: string; modified: n
   }
   w.last = modified;
   const stashModified = existsSync(stashFile) ? statSync(stashFile).mtimeMs : 0;
+  // a change to the shared stash alone also keeps the watching going
+  if (w.lastStash !== undefined && w.lastStash !== stashModified) w.changed = Date.now();
+  w.lastStash = stashModified;
   record(id, file, stashFile, entry.hardcore, modified, stashModified);
   return { id, modified, stashModified, checked: w.checked, error: w.error, saves: w.saves, copies: w.copies, remote };
 }
