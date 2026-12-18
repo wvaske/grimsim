@@ -110,6 +110,13 @@ test('pins: pinning, unpinning whatever the case, newest first, kept in the file
   // pinned again: once in the list
   assert.deepEqual(s.set(pin('Records/A.dbr'), true).map((p) => p.record), ['Records/A.dbr', 'records/b.dbr']);
   assert.deepEqual(new PinStore(file).set(pin('RECORDS/B.DBR'), false).map((p) => p.record), ['Records/A.dbr']);
+  // a file written by hand with fields missing or of the wrong kind: read with safe values, never as it is
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(file, JSON.stringify({ pins: [{ record: 'records/c.dbr', name: 'C' }, { record: 5 }, null, { record: 'records/d.dbr', type: {}, level: 'x' }] }));
+  assert.deepEqual(new PinStore(file).list(), [
+    { record: 'records/c.dbr', name: 'C', type: '', rarity: '', level: 0, added: 0 },
+    { record: 'records/d.dbr', name: '', type: '', rarity: '', level: 0, added: 0 },
+  ]);
 });
 
 test('a new character, and attribute points as the game counts them', async () => {
