@@ -1,5 +1,6 @@
 import { Fragment, useContext, useEffect, useMemo, useState } from 'react';
 import { TabActive, usePins } from './pins.ts';
+import { SkillLine } from './SkillTip.tsx';
 import type { Candidate, Candidates, Metrics } from '../../src/core/candidates.ts';
 import type { Build, Slot } from '../../src/core/engine/types.ts';
 import { api, type CharEntry } from './api.ts';
@@ -292,7 +293,16 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                               {c.places.join(', ')}
                               {c.replaces.length > 0 && ` · replaces ${c.replaces.join(' and ')}`}
                             </div>
-                            {c.skillBonuses.length > 0 && <div className="skillbonus">{c.skillBonuses.join(' · ')}</div>}
+                            {c.skillBonuses.length > 0 && (
+                              <div className="skillbonus">
+                                {c.skillBonuses.map((b, i) => (
+                                  <Fragment key={b}>
+                                    {i > 0 && ' · '}
+                                    <SkillLine text={b} />
+                                  </Fragment>
+                                ))}
+                              </div>
+                            )}
                             {c.skillPoints.changes.length > 0 && (
                               <div className="points" title={c.skillPoints.changes.map((x) => `${x.name} ${x.from} → ${x.to}`).join('\n')}>
                                 Skill points: <span className="up">+{c.skillPoints.gained}</span> <span className="down">−{c.skillPoints.lost}</span>

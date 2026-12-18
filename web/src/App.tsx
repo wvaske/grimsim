@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TabActive } from './pins.ts';
+import { SkillCard, SkillLine, useAllSkills } from './SkillTip.tsx';
+import { searchSkills } from './skillinfo.ts';
 import { readKept, writeKept } from './kept.ts';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
 import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
@@ -332,6 +334,7 @@ export function App() {
           {pane('Compare', () => <Compare chars={chars} currentId={id} onCharsChanged={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} flushRef={compareFlush} />)}
           {data && pane('Skills', () => (
             <>
+              <SkillSearch />
               <SkillTree build={data.build} sim={sim} onChange={change} />
               <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />
             </>
@@ -651,7 +654,7 @@ export function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart?: (r
           )}
           {p.lines.map((l, i) => (
             <div key={i} className={'line' + (l.startsWith('Pets:') ? ' pet' : '')}>
-              {l}
+              <SkillLine text={l} />
             </div>
           ))}
           {p.skill && <GrantedSkillView skill={p.skill} />}
@@ -662,6 +665,30 @@ export function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart?: (r
 }
 
 // ---------- skills ----------
+
+/** Look up any skill of any class: what it is and who has it. */
+function SkillSearch() {
+  const all = useAllSkills();
+  const [text, setText] = useState('');
+  const found = useMemo(() => searchSkills(all, text), [all, text]);
+  return (
+    <section className="panel skillsearch">
+      <input className="search" type="search" placeholder="Look up a skill of any class: by name, class, or what it does…" aria-label="Look up a skill of any class" value={text} onChange={(e) => setText(e.target.value)} />
+      {text.trim() !== '' && (
+        <>
+          <div className="meta">
+            {found.length === 0 ? 'No class skill matches.' : `${found.length} ${found.length === 1 ? 'skill' : 'skills'}${found.length > 30 ? ', the first 30 shown' : ''}`}
+          </div>
+          <div className="skillcards">
+            {found.slice(0, 30).map((s) => (
+              <SkillCard key={s.skill.record} s={s} />
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
 
 export function Skills({ sim, onToggle }: { sim: SimResult; onToggle: (record: string, on: boolean) => void }) {
   const groups = useMemo(() => {

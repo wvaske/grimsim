@@ -4,6 +4,7 @@ import { RESIST_ORDER, type Metrics, type SkillPoints } from '../../src/core/met
 import { tex } from './api.ts';
 import { n, TYPE_LABEL } from './App.tsx';
 import { GrantedSkillView } from './Debuffs.tsx';
+import { SkillLine } from './SkillTip.tsx';
 import { diffCount, diffItems, type DiffRow } from './itemdiff.ts';
 
 const pct = (after: number, before: number) => (before > 0 ? (after / before - 1) * 100 : after > 0 ? 100 : 0);
@@ -130,7 +131,7 @@ export function ItemCompare({ next, current }: { next?: ItemView; current: ItemV
                 {[a, b].map((c, side) => (
                   <div key={side} className={c ? `line ${c.status}` + (c.line.startsWith('Pets:') ? ' pet' : '') : 'line'} title={c && SAID[c.status]}>
                     {c && <i aria-hidden>{MARK[c.status][side]}</i>}
-                    {c?.line}
+                    {c && <SkillLine text={c.line} />}
                   </div>
                 ))}
               </Fragment>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useKept } from './kept.ts';
+import { SkillLine } from './SkillTip.tsx';
 import { SOURCE_KINDS, SOURCE_LABEL, type SourceKind } from '../../src/core/sources.ts';
 import { usePins } from './pins.ts';
 import { GrantedSkillView } from './Debuffs.tsx';
@@ -369,7 +370,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
               ))}
               {e.skills.map((l, i) => (
                 <div key={'s' + i} className={line('line skillbonus' + (wanted.some((w) => l.toLowerCase().endsWith(' to ' + w.toLowerCase())) ? ' wanted' : ''), l)}>
-                  {l}
+                  <SkillLine text={l} />
                 </div>
               ))}
               {e.petLines.map((l, i) => (
@@ -379,7 +380,9 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
               ))}
               {e.modifiers.map((m, i) => (
                 <div key={'m' + i} className={'modifier' + (wanted.includes(m.skill) ? ' wanted' : '')}>
-                  <div className="line skillbonus">Modifies {m.skill}</div>
+                  <div className="line skillbonus">
+                    <SkillLine text={`Modifies ${m.skill}`} />
+                  </div>
                   {m.lines.map((l, j) => (
                     <div key={j} className={line('line sub', `${m.skill}: ${l}`)}>
                       {l}

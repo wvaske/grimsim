@@ -394,3 +394,14 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .pinlist > div { display: flex; gap: 6px; align-items: baseline; font-size: 13px; padding: 2px 0; }
 .pinlist > div .meta { margin-left: auto; white-space: nowrap; }
 .line.source { color: var(--dim); font-size: 12px; }
+
+.skillsearch .search { width: 100%; max-width: 520px; }
+.skillcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; margin-top: 8px; }
+.skillcard { display: flex; gap: 10px; align-items: flex-start; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
+.skillcard img { width: 36px; height: 36px; flex: none; }
+.skillcard .cls { color: var(--accent); font-size: 12px; margin-left: 4px; }
+.skillcard .desc { display: block; color: var(--dim); font-style: italic; margin: 3px 0; white-space: normal; }
+.skilltip { position: relative; cursor: help; outline: none; }
+.skilltip .skillref { border-bottom: 1px dotted currentColor; }
+.skilltip .tip { position: absolute; z-index: 40; left: 0; top: 100%; margin-top: 4px; width: min(380px, 80vw); display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; padding: 6px; box-shadow: 0 6px 24px #000a; color: var(--text); font-weight: 400; font-size: 13px; white-space: normal; text-align: left; }
+.skilltip .tip .skillcard { border: 0; padding: 4px; }
