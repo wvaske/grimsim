@@ -3,6 +3,7 @@ import type { Build } from '../../src/core/engine/types.ts';
 import type { LiveRecord, RecordEvent } from '../../src/core/ledger.ts';
 import { api, type CharEntry, type LiveState } from './api.ts';
 import { FoundItems, sourceFor } from './FoundItems.tsx';
+import { usePins } from './pins.ts';
 import { sinceOf, sinceOptions, whatHappened, type Since } from './liverecord.ts';
 
 const time = (ms: number) => new Date(ms).toLocaleTimeString();
@@ -41,6 +42,7 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
   const [since, setSinceState] = useState<Since>(() => (source ? readSince(source) : { mode: 'session' }));
   const [rec, setRec] = useState<{ id: string; record: LiveRecord }>();
   const [gearOnly, setGearOnly] = useState(true);
+  const pins = usePins();
 
   const setSince = (s: Since) => {
     setSinceState(s);
@@ -128,7 +130,7 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
   const build = loaded && loaded.id === (against || source) ? loaded.build : undefined;
   const gaps = (state?.saves ?? []).slice(1).map((t, i) => (t - state!.saves[i]) / 1000);
   const options = sessions ? sinceOptions(sessions, started, since) : [];
-  const events = (record?.events ?? []).filter((e) => !gearOnly || e.gear);
+  const events = (record?.events ?? []).filter((e) => !gearOnly || e.gear || pins.has(...e.records));
   return (
     <>
       <section className="panel live">
@@ -214,7 +216,7 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
           <div className="controls">
             <label className="picker">
               <input type="checkbox" checked={gearOnly} onChange={(e) => setGearOnly(e.target.checked)} />
-              <span>Only things that can be worn</span>
+              <span>Only things that can be worn (and anything pinned)</span>
             </label>
             <span className="meta">
               {events.length} {events.length === 1 ? 'change' : 'changes'}
@@ -236,9 +238,10 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
                 </thead>
                 <tbody>
                   {events.map((e: RecordEvent, i) => (
-                    <tr key={e.at + e.key + i} className={'ev ' + e.what}>
+                    <tr key={e.at + e.key + i} className={'ev ' + e.what + (pins.has(...e.records) ? ' wanted' : '')}>
                       <td title={new Date(e.at).toLocaleString()}>{new Date(e.at).toDateString() === new Date(now).toDateString() ? time(e.at) : new Date(e.at).toLocaleString()}</td>
                       <td>
+                        {pins.has(...e.records) && <span className="verdict pinned">★ pinned</span>}
                         <b className={'rarity-' + e.rarity.toLowerCase()}>{e.name}</b>
                       </td>
                       <td>{e.level || ''}</td>

@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useContext, useEffect, useMemo, useState } from 'react';
+import { TabActive, usePins } from './pins.ts';
 import type { Candidate, Candidates, Metrics } from '../../src/core/candidates.ts';
 import type { Build, Slot } from '../../src/core/engine/types.ts';
 import { api, type CharEntry } from './api.ts';
@@ -97,6 +98,10 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
   const [mySkills, setMySkills] = useState(false);
   const [text, setText] = useState('');
   const [shown, setShown] = useState<string>();
+  /** A hidden tab keeps its list but does not ask for a new one until it is opened again. */
+  const active = useContext(TabActive);
+  const pins = usePins();
+  const pinned = (c: Candidate) => pins.has(...c.item.parts.map((p) => p.record));
 
   useEffect(() => setSource(fixedSource ?? sourceFor(charId, chars)), [charId, chars.length, fixedSource]);
   useEffect(() => {
@@ -104,6 +109,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
       setRes(undefined);
       return;
     }
+    if (!active) return;
     let stale = false;
     setBusy(true);
     // wait for a pause in the changes: every answer tries each item on the build
@@ -118,7 +124,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
       stale = true;
       clearTimeout(t);
     };
-  }, [open, source, keep, build, stamp, forSlot, gone]);
+  }, [open, source, keep, build, stamp, forSlot, gone, active]);
 
   const list = useMemo(() => {
     if (!res) return [];
@@ -220,6 +226,17 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               {res.found} items found, {res.wearable} can be worn, {list.length > 200 ? `the first 200 of ${list.length}` : list.length} shown. Damage is the simulator's estimate; your damage is your best attack per second.
             </div>
           )}
+          {res && res.items.some(pinned) && (
+            <div className="banner wantedbanner">
+              ★ Pinned items you have:{' '}
+              {res.items.filter(pinned).map((c, i) => (
+                <span key={c.id}>
+                  {i > 0 && ', '}
+                  <b className={'rarity-' + c.item.rarity.toLowerCase()}>{c.item.name}</b> ({c.places.join(', ')})
+                </span>
+              ))}
+            </div>
+          )}
           {res && list.length > 0 && (
             <div className="scroll">
               <table>
@@ -264,8 +281,9 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                     const res_ = RESISTS.map((t) => ({ t, d: (c.after.resist[t] ?? 0) - (res.now.resist[t] ?? 0), v: c.after.resist[t] ?? 0 })).filter((r) => Math.abs(r.d) > 0.05);
                     return (
                       <Fragment key={k}>
-                        <tr className={'cand ' + c.verdict} onClick={() => setShown(shown === k ? undefined : k)}>
+                        <tr className={'cand ' + c.verdict + (pinned(c) ? ' wanted' : '')} onClick={() => setShown(shown === k ? undefined : k)}>
                           <td>
+                            {pinned(c) && <span className="verdict pinned" title="You pinned this item, or one of its affixes">★ pinned</span>}
                             <span className={'verdict ' + c.verdict}>{c.verdict}</span>
                             {c.places.every((p) => p.startsWith('Gone')) && <span className="verdict gone">gone</span>}
                             <b className={'rarity-' + c.item.rarity.toLowerCase()}>{c.item.name}</b>

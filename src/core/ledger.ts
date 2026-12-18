@@ -204,6 +204,8 @@ export interface RecordEvent extends ItemSummary {
   money?: number;
   /** For `more` and `fewer`: by how many copies. */
   copies?: number;
+  /** The database records the item is made of (base, affixes, component, augment), lower case: for telling a pinned one. */
+  records: string[];
 }
 
 export interface LiveRecord {
@@ -231,7 +233,8 @@ export function liveRecord(db: GameDB, l: Ledger, since: number): LiveRecord {
     if (!ref) return [];
     if (!names.has(e.key)) names.set(e.key, itemSummary(db, ref));
     const what = e.to.length === 0 ? 'gone' : e.from.length === 0 ? (firstFind.get(e.key) === e ? 'found' : 'back') : (e.copies ?? 0) > 0 ? 'more' : (e.copies ?? 0) < 0 ? 'fewer' : 'moved';
-    return [{ ...names.get(e.key)!, at: e.at, key: e.key, what, from: e.from, to: e.to, money: e.money, copies: e.copies }];
+    const records = [ref.base, ref.prefix, ref.suffix, ref.component, ref.augment].filter((r): r is string => !!r).map((r) => r.toLowerCase());
+    return [{ ...names.get(e.key)!, at: e.at, key: e.key, what, from: e.from, to: e.to, money: e.money, copies: e.copies, records }];
   });
   return { started: l.started, sessions: l.sessions.slice(-30), fresh: freshKeys(l, since), events, more: Math.max(0, mine.length - MAX_EVENTS) };
 }

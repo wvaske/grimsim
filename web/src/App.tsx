@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { TabActive } from './pins.ts';
+import { readKept, writeKept } from './kept.ts';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
 import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
@@ -54,7 +56,15 @@ export function App() {
   const [chars, setChars] = useState<CharEntry[]>([]);
   const [id, setId] = useState<string>();
   const [data, setData] = useState<CharacterResponse>();
-  const [tab, setTabNow] = useState<Tab>('Overview');
+  const [tab, setTabNow] = useState<Tab>(() => readKept<Tab>('grimsim.tab', 'Overview', (v) => (TABS as readonly unknown[]).includes(v)));
+  /** Tabs that have been opened: they stay as they were left, hidden, until they are opened again. */
+  const [seen, setSeen] = useState<Set<Tab>>(() => new Set([tab]));
+  /** How far down each tab was scrolled when it was left. */
+  const scrolls = useRef<Partial<Record<Tab, number>>>({});
+  useLayoutEffect(() => {
+    writeKept('grimsim.tab', tab);
+    window.scrollTo(0, scrolls.current[tab] ?? 0);
+  }, [tab]);
   const [error, setError] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   /** The name being typed for "Save as", or undefined when the box is closed. */
@@ -175,8 +185,17 @@ export function App() {
       api.characters().then(setChars).catch((e) => setError((e as Error).message));
       setReload((r) => r + 1);
     }
+    scrolls.current[tab] = window.scrollY;
+    setSeen((s) => new Set(s).add(t));
     setTabNow(t);
   };
+  // Compare reads the builds afresh each time it is opened, so it is not kept
+  const pane = (t: Tab, node: () => ReactNode) =>
+    (t === tab || (seen.has(t) && t !== 'Compare')) && (
+      <div className="pane" key={t} hidden={t !== tab}>
+        <TabActive.Provider value={t === tab}>{node()}</TabActive.Provider>
+      </div>
+    );
 
   const loaded = loadedId === id;
   const isSaved = loaded && !!id?.startsWith('saved:');
@@ -308,22 +327,22 @@ export function App() {
           ))}
             </>
           )}
-          {tab === 'Overview' && <Overview sim={sim} onPets={() => void setTab('Pets')} onDamage={() => void setTab('Damage')} />}
-          {tab === 'Equipment' && data && <Equipment sim={sim} build={data.build} onChange={change} chars={chars} charId={id} />}
-          {tab === 'Compare' && <Compare chars={chars} currentId={id} onCharsChanged={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} flushRef={compareFlush} />}
-          {tab === 'Skills' && data && (
+          {pane('Overview', () => <Overview sim={sim} onPets={() => void setTab('Pets')} onDamage={() => void setTab('Damage')} />)}
+          {data && pane('Equipment', () => <Equipment sim={sim} build={data.build} onChange={change} chars={chars} charId={id} />)}
+          {pane('Compare', () => <Compare chars={chars} currentId={id} onCharsChanged={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} flushRef={compareFlush} />)}
+          {data && pane('Skills', () => (
             <>
               <SkillTree build={data.build} sim={sim} onChange={change} />
               <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />
             </>
-          )}
-          {tab === 'Devotions' && data && <Devotions build={data.build} sim={sim} onChange={change} />}
-          {tab === 'Pets' && <Pets sim={sim} />}
-          {tab === 'Damage' && <Damage sim={sim} />}
-          {tab === 'Debuffs' && <Debuffs sim={sim} />}
-          {tab === 'All stats' && <AllStats sim={sim} />}
-          {tab === 'Live' && <Live chars={chars} currentId={id} />}
-          {tab === 'Item database' && <Items />}
+          ))}
+          {data && pane('Devotions', () => <Devotions build={data.build} sim={sim} onChange={change} />)}
+          {pane('Pets', () => <Pets sim={sim} />)}
+          {pane('Damage', () => <Damage sim={sim} />)}
+          {pane('Debuffs', () => <Debuffs sim={sim} />)}
+          {pane('All stats', () => <AllStats sim={sim} />)}
+          {pane('Live', () => <Live chars={chars} currentId={id} />)}
+          {pane('Item database', () => <Items keep="grimsim.items" />)}
         </main>
       )}
     </div>
