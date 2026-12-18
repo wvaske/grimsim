@@ -72,19 +72,34 @@ export function SkillLine({ text, children }: { text: string; children?: ReactNo
   const ref = skillInLine(text);
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState<SkillInfo[] | undefined>(known);
+  const [failed, setFailed] = useState(false);
+  // "+N to X" lines need the skill names before they can be told from "+10 to Spirit"
+  const unsure = !!ref?.skill && !ref.sure;
+  useEffect(() => {
+    let gone = false;
+    if (unsure && !all) load().then((a) => !gone && setAll(a)).catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [unsure, all]);
   if (!ref) return <>{children ?? text}</>;
   const show = () => {
     setOpen(true);
-    if (!all) load().then(setAll).catch(() => undefined);
+    if (!all) {
+      setFailed(false);
+      load().then(setAll).catch(() => setFailed(true));
+    }
   };
   const found = all && ref.skill ? skillsNamed(all, ref.skill) : [];
   const mastery = all && ref.mastery ? layoutsKnown?.find((l) => l.name.toLowerCase() === ref.mastery!.toLowerCase()) : undefined;
+  if (unsure && !found.length) return <>{children ?? text}</>;
   return (
-    <span className="skilltip" tabIndex={0} onMouseEnter={show} onMouseLeave={() => setOpen(false)} onFocus={show} onBlur={() => setOpen(false)} onClick={(e) => (e.stopPropagation(), open ? setOpen(false) : show())}>
+    // a tap opens it (the pointer arriving and the focus have usually opened it already); leaving or tapping elsewhere closes it
+    <span className="skilltip" tabIndex={0} onMouseEnter={show} onMouseLeave={() => setOpen(false)} onFocus={show} onBlur={() => setOpen(false)} onClick={(e) => (e.stopPropagation(), show())}>
       <span className="skillref">{children ?? text}</span>
       {open && (
         <span className="tip" role="tooltip">
-          {!all && 'Reading the skills…'}
+          {!all && (failed ? 'The skills could not be read.' : 'Reading the skills…')}
           {found.map((s) => (
             <SkillCard key={s.skill.record} s={s} />
           ))}
