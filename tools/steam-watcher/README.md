@@ -25,7 +25,7 @@ With more than one Steam user on the machine, add `--save <folder>` to `ExecStar
 | `t`, `at` | when the save that showed the change was written (ms since 1970, and UTC text) |
 | `what` | `initial` (there when the record began), `found`, `back`, `moved`, `more`, `fewer`, `gone` |
 | `key` | the same for the same item: records, attachments and seed, as grimsim keys items |
-| `from`, `to` | where its copies lay before and after, e.g. `{"Roon: Bag 1": 1}` |
+| `from`, `to` | how many lay where before and after, e.g. `{"Roon: Bag 1": 1}`; a stack counts as its size |
 | `item` | everything the save holds about the item |
 | `money` | on `gone` and `fewer`: how each character's money changed in the same look |
 

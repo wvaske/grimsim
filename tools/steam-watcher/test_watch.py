@@ -31,7 +31,7 @@ class Record(unittest.TestCase):
             for place, it in placed:
                 k = w.item_key(it)
                 items.setdefault(k, {})
-                items[k][place] = items[k].get(place, 0) + 1
+                items[k][place] = items[k].get(place, 0) + max(1, it['stack'])
                 catalog[k] = it
             return {'items': items, 'catalog': catalog, 'money': money, 'who': 'Ann' if name.startswith('char:') else None}
 
@@ -103,6 +103,58 @@ class Record(unittest.TestCase):
         again = w.load_state(os.path.join(self.dir, 'state.json'))
         self.assertEqual(w.look(again, self.dir), ([], False))
         self.assertEqual(w.load_state(os.path.join(self.dir, 'none.json'))['started'], 0)
+
+    def test_a_stack_counts_as_its_size(self):
+        potion = item('records/potion.dbr')
+        potion['stack'] = 5
+        self.write('char:_Ann', [('Ann: Bag 1', potion)])
+        self.look()
+        self.write('char:_Ann', [('Ann: Bag 1', dict(potion, stack=4))])
+        self.assertEqual(self.look()[0], [('fewer', 'records/potion.dbr', {'Ann: Bag 1': 5}, {'Ann: Bag 1': 4})])
+
+    def test_the_record_does_not_begin_on_a_half_written_file(self):
+        self.write('char:_Ann', [('Ann: Bag 1', item('records/sword.dbr'))])
+        self.write('shared', [('Shared stash, tab 1', item('records/ring.dbr'))])
+        self.broken.add('shared')
+        self.assertEqual(self.look()[:2], ([], True))
+        self.assertEqual(self.state['started'], 0)
+        self.broken.clear()
+        self.assertEqual([g[0] for g in self.look()[0]], ['start', 'initial', 'initial'])
+
+    def test_a_state_from_before_stacks_were_counted(self):
+        potion, sword = item('records/potion.dbr'), item('records/sword.dbr')
+        potion['stack'] = 5
+        self.write('char:_Ann', [('Ann: Bag 1', potion), ('Ann: Bag 1', sword)])
+        self.look()
+        # as version 1 kept it: one entry, whatever the stack
+        k = w.item_key(potion)
+        self.state['sources']['char:_Ann']['items'][k] = {'Ann: Bag 1': 1}
+        self.state['version'] = 1
+        path = os.path.join(self.dir, 'state.json')
+        w.save_state(path, self.state)
+        self.state = w.load_state(path)
+        self.held['char:_Ann'] = ([('Ann: Bag 1', potion), ('Ann: Bag 2', sword)], None)
+        # the potion's count is put right without a line; the sword's move is still noted
+        self.assertEqual(self.look()[0], [('moved', 'records/sword.dbr', {'Ann: Bag 1': 1}, {'Ann: Bag 2': 1})])
+        self.assertEqual(self.state['sources']['char:_Ann']['items'][k], {'Ann: Bag 1': 5})
+        self.assertNotIn('recount', self.state)
+
+    def test_damaged_files(self):
+        state = os.path.join(self.dir, 'state.json')
+        for text in ('{', '{"version": 99}', '[]'):
+            with open(state, 'w') as fh:
+                fh.write(text)
+            self.assertEqual(w.load_state(state)['started'], 0)
+            self.assertFalse(os.path.exists(state))
+        # a line cut short by a crash does not swallow the next one
+        record = os.path.join(self.dir, 'items.jsonl')
+        with open(record, 'w') as fh:
+            fh.write('{"t":1,"what":"st')
+        w.append(record, [{'t': 2, 'at': 'x', 'what': 'found', 'key': 'k', 'from': {}, 'to': {'Ann: Bag 1': 1}, 'item': None}])
+        with open(record) as fh:
+            self.assertEqual(fh.read().split('\n')[1][:7], '{"t":2,')
+        w.show(record, 5)
+        w.show(record, 0)
 
     def test_key_is_grimsims(self):
         it = item('records/a.dbr', 7)

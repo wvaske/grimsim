@@ -20,7 +20,8 @@ A line of items.jsonl:
           "more" / "fewer"   more or fewer copies, still somewhere
           "gone"     no save holds it any more (sold, dropped, used, taken apart)
   key     the same for the same item: its records, attachments and seed (as grimsim keys items)
-  from, to   where its copies lay before and after: {"Roon: Bag 1": 1, "Shared stash, tab 2": 1}
+  from, to   how many lay where before and after: {"Roon: Bag 1": 1, "Shared stash, tab 2": 1}
+             (a stack counts as its size, so using a potion shows as "fewer")
   item    everything the save holds about the item, enough to write it back one day
   money   on "gone"/"fewer": how each character's money changed in the same look (a rise suggests a sale)
 The first line of a record is {"what": "start", ...}.
@@ -41,7 +42,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-VERSION = 1
+VERSION = 2  # 2: a stack counts as its size
 POLL = 2.0  # seconds between looks at the folder
 SETTLE = 2.0  # a changed folder is read once nothing in it has changed for this long
 GAME_ID = '219990'
@@ -308,7 +309,8 @@ def read_source(name: str, path: str) -> dict:
             continue
         key = item_key(it)
         items.setdefault(key, {})
-        items[key][place] = items[key].get(place, 0) + 1
+        # a stack counts as its size
+        items[key][place] = items[key].get(place, 0) + max(1, it.get('stack') or 0)
         catalog[key] = it
     return {'items': items, 'catalog': catalog, 'money': money, 'who': who}
 
@@ -341,8 +343,20 @@ def look(state: dict, save_dir: str, log=lambda m: None) -> tuple[list[dict], bo
         return [], False
     failed = False
     first = not state['started']
+    # a state from before stacks were counted by size: everything is read again, and a count that
+    # differs only because of that is not a change
+    recount = bool(state.get('recount')) and not first
     before = merged(state['sources'])
     money: dict[str, int] = {}
+    if first or recount:
+        # the record begins with everything readable: what a half-written file holds must not turn up later as found
+        try:
+            for name in changed:
+                read_source(name, files[name])
+        except (ValueError, IndexError, struct.error, OSError) as e:
+            log(f'waiting, cannot read {files[name]}: {e}')
+            return [], True
+        state.pop('recount', None)
     for name in changed:
         try:
             src = read_source(name, files[name])
@@ -370,7 +384,7 @@ def look(state: dict, save_dir: str, log=lambda m: None) -> tuple[list[dict], bo
     total = lambda p: sum(p.values())
     for key in sorted(set(before) | set(after)):
         a, b = before.get(key, {}), after.get(key, {})
-        if a == b:
+        if a == b or (recount and set(a) == set(b)):
             continue
         if not a:
             what = 'initial' if first else 'back' if key in state['known'] else 'found'
@@ -394,8 +408,20 @@ def load_state(path: str) -> dict:
             s = json.load(fh)
         if s.get('version') == VERSION:
             return s
+        if s.get('version') == 1:
+            s.update(version=VERSION, stamps={}, recount=True)
+            return s
         raise ValueError(f'state version {s.get("version")}')
     except FileNotFoundError:
+        return new_state()
+    except (ValueError, AttributeError, OSError) as e:
+        # damaged, or from another version: set aside, and the record begins again (a new "start" line and "initial" items)
+        aside = f'{path}.bad-{int(time.time())}'
+        print(f'cannot use {path} ({e}); kept as {aside}, starting again', file=sys.stderr, flush=True)
+        try:
+            os.replace(path, aside)
+        except OSError:
+            pass
         return new_state()
 
 
@@ -409,7 +435,16 @@ def save_state(path: str, state: dict) -> None:
 
 
 def append(path: str, lines: list[dict]) -> None:
+    # a line cut short by a crash is closed, so the next one stands by itself
+    try:
+        with open(path, 'rb') as fh:
+            fh.seek(-1, os.SEEK_END)
+            torn = fh.read(1) != b'\n'
+    except OSError:
+        torn = False
     with open(path, 'a', encoding='utf-8') as fh:
+        if torn:
+            fh.write('\n')
         for line in lines:
             fh.write(json.dumps(line, separators=(',', ':'), ensure_ascii=False) + '\n')
         fh.flush()
@@ -426,11 +461,16 @@ def find_save_dir() -> str:
 def show(path: str, count: int) -> None:
     try:
         with open(path, encoding='utf-8') as fh:
-            rows = [json.loads(line) for line in fh if line.strip()]
+            rows = []
+            for line in fh:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    pass  # blank, or cut short by a crash
     except FileNotFoundError:
         raise SystemExit(f'No record yet at {path}')
-    rows = [r for r in rows if r['what'] not in ('start', 'initial')]
-    for r in rows[-count:]:
+    rows = [r for r in rows if isinstance(r, dict) and r.get('what') not in ('start', 'initial', None)]
+    for r in rows[-count:] if count > 0 else []:
         it = r.get('item') or {}
         name = it.get('base', r.get('key', '')).rsplit('/', 1)[-1].replace('.dbr', '')
         where = ', '.join(r['to']) if r['to'] else 'was in ' + ', '.join(r['from'])
