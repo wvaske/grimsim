@@ -312,9 +312,9 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                               </div>
                             )}
                             {/* only when the item changes what moves: the build's own over-cap points are said once, above the list */}
-                            {c.moves && c.moves.length > 0 && movesText(c.moves) !== movesText(res.moves ?? []) && (
-                              <div className="points moved" title="Wearing this takes a skill past its cap. The points that wastes are moved down your priority list, and the numbers here are with them moved.">
-                                Moves points: {movesText(c.moves)}
+                            {movesText(c.moves ?? []) !== movesText(res.moves ?? []) && (
+                              <div className="points moved" title="Wearing this changes which skills are past their cap. The points that wastes are moved down your priority list, and the numbers here are with them moved.">
+                                {c.moves?.length ? `With this on, points moved: ${movesText(c.moves)}` : 'With this on, no points are past a cap'}
                               </div>
                             )}
                             {c.skillPoints.changes.length > 0 && (

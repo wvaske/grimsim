@@ -31,6 +31,8 @@ export function SkillPriority({ build, onChange }: { build: Build; onChange: (fn
   }, []);
   useEffect(() => {
     let gone = false;
+    // what was worked out for the build as it was is no longer true: nothing is offered until the new answer is in
+    setState(undefined);
     api
       .priority(build)
       .then((s) => !gone && setState(s))

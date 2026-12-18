@@ -82,7 +82,7 @@ export interface Candidate {
   replaced: ItemView[];
   /** Its bonuses that reach skills the build has points in, e.g. "+2 to Raise Skeletons", "+1 to all skills in Necromancer", "+1 to all skills". */
   skillBonuses: string[];
-  /** Levels gained and lost on skills the build has points in, from every kind of bonus. */
+  /** Levels gained and lost on skills the build has points in, from every kind of bonus, after any over-cap points have moved. */
   skillPoints: SkillPoints;
   /** Level needed is above the character's. */
   tooHigh: boolean;
@@ -187,7 +187,7 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
       if (!item) continue;
       const moved = rebalance(db, next, sim);
       const after = metricsOf(moved?.sim ?? sim);
-      const c: Candidate = { moves: moved?.moves, id: refKey(ref), places, item, equip, replaces: replaced.map((i) => i.name), replaced, skillBonuses: skillBonusesFor(db, build, worn), skillPoints: skillPointChange(base, sim), tooHigh: item.level > build.level, after, ...judge(now, after) };
+      const c: Candidate = { moves: moved?.moves, id: refKey(ref), places, item, equip, replaces: replaced.map((i) => i.name), replaced, skillBonuses: skillBonusesFor(db, build, worn), skillPoints: skillPointChange(settled?.sim ?? base, moved?.sim ?? sim), tooHigh: item.level > build.level, after, ...judge(now, after) };
       if (!best || c.score > best.score) best = c;
     }
     if (best) items.push(best);
