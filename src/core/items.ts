@@ -274,16 +274,24 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
   const skills = [...sb.skills.map((s) => `+${s.levels} to ${skillName(db, s.skill)}`), ...sb.masteries.map((s) => `+${s.levels} to all skills in ${skillName(db, s.mastery)}`), ...sb.all.map((s) => `+${s.levels} to all skills`)];
   const skillLevels: Record<string, number> = {};
   const give = (to: string, levels: number) => (skillLevels[to] = (skillLevels[to] ?? 0) + levels);
-  // "any skill in a class": the most levels the item gives to one skill of the class, a bonus to all of its skills included
-  const most = (cls: string | undefined, levels: number) => cls && (skillLevels[ANY_SKILL_IN + cls] = Math.max(skillLevels[ANY_SKILL_IN + cls] ?? 0, levels));
+  // "any skill in a class": the most levels the item gives to one skill of the class. Bonuses to the
+  // same skill add up, and so does a bonus to all of the class's skills. A bonus to all skills of every
+  // class is left out: it says nothing about this class, and "All skills" is there to ask for it.
+  const perSkill = new Map<string, { cls: string; levels: number }>();
+  const wide = new Map<string, number>();
   for (const b of sb.skills) {
     give(skillName(db, b.skill), b.levels);
-    most(classOfSkill(db, b.skill), b.levels);
+    const cls = classOfSkill(db, b.skill);
+    const k = b.skill.toLowerCase();
+    if (cls) perSkill.set(k, { cls, levels: (perSkill.get(k)?.levels ?? 0) + b.levels });
   }
   for (const b of sb.masteries) {
-    give(`${ALL_SKILLS} in ${skillName(db, b.mastery)}`, b.levels);
-    most(skillName(db, b.mastery), b.levels);
+    const cls = skillName(db, b.mastery);
+    give(`${ALL_SKILLS} in ${cls}`, b.levels);
+    wide.set(cls, (wide.get(cls) ?? 0) + b.levels);
   }
+  for (const [cls, levels] of wide) skillLevels[ANY_SKILL_IN + cls] = levels;
+  for (const { cls, levels } of perSkill.values()) skillLevels[ANY_SKILL_IN + cls] = Math.max(skillLevels[ANY_SKILL_IN + cls] ?? 0, levels + (wide.get(cls) ?? 0));
   for (const b of sb.all) give(ALL_SKILLS, b.levels);
 
   // the skill it grants
