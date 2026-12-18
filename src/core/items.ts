@@ -45,7 +45,7 @@ export interface ItemEntry {
   /** Details of the granted skill. */
   skill?: GrantedSkill;
   /** Changes the item makes to the character's skills. */
-  modifiers: { skill: string; lines: string[] }[];
+  modifiers: { skill: string; /** The class the skill belongs to. */ mastery?: string; lines: string[] }[];
   /** What the item's set gives, each line with the number of pieces it needs. */
   setBonus?: { pieces: number; lines: string[] };
   lines: string[];
@@ -85,6 +85,24 @@ const CLASS_TYPE: Record<string, [ItemType, string]> = {
 const SKIP_DIR = /^records\/items\/(enemygear|loottables|lootchests|loreobjects|questitems|transmutes|lootsets|crafting|misc|bonusitems|rewards)\//;
 
 export const ALL_SKILLS = 'All skills';
+/** "Any skill in <class>": the item helps at least one skill of the class, whichever it is. */
+export const ANY_SKILL_IN = 'Any skill in ';
+/** How a filter counts: the item must match it, must match at least one of the `or` filters, or must not match it. */
+export type FilterMode = 'and' | 'or' | 'not';
+export const FILTER_MODES: readonly FilterMode[] = ['and', 'or', 'not'];
+
+const classNames = new WeakMap<GameDB, Map<string, string>>();
+/** The class a skill belongs to, by its mastery's name; undefined for a skill that is not a class skill. */
+function classOfSkill(db: GameDB, path: string): string | undefined {
+  let m = classNames.get(db);
+  if (!m) {
+    m = new Map();
+    // each class keeps its skills in one folder, beside its mastery bar
+    for (const p of db.names()) if (/\/_classtraining_[^/]*$/.test(p)) m.set(p.replace(/[^/]+$/, ''), skillName(db, p));
+    classNames.set(db, m);
+  }
+  return m.get(path.toLowerCase().replace(/[^/]+$/, ''));
+}
 
 function skillName(db: GameDB, path: string): string {
   const r = db.get(path);
@@ -256,8 +274,16 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
   const skills = [...sb.skills.map((s) => `+${s.levels} to ${skillName(db, s.skill)}`), ...sb.masteries.map((s) => `+${s.levels} to all skills in ${skillName(db, s.mastery)}`), ...sb.all.map((s) => `+${s.levels} to all skills`)];
   const skillLevels: Record<string, number> = {};
   const give = (to: string, levels: number) => (skillLevels[to] = (skillLevels[to] ?? 0) + levels);
-  for (const b of sb.skills) give(skillName(db, b.skill), b.levels);
-  for (const b of sb.masteries) give(`${ALL_SKILLS} in ${skillName(db, b.mastery)}`, b.levels);
+  // "any skill in a class": the most levels the item gives to one skill of the class, a bonus to all of its skills included
+  const most = (cls: string | undefined, levels: number) => cls && (skillLevels[ANY_SKILL_IN + cls] = Math.max(skillLevels[ANY_SKILL_IN + cls] ?? 0, levels));
+  for (const b of sb.skills) {
+    give(skillName(db, b.skill), b.levels);
+    most(classOfSkill(db, b.skill), b.levels);
+  }
+  for (const b of sb.masteries) {
+    give(`${ALL_SKILLS} in ${skillName(db, b.mastery)}`, b.levels);
+    most(skillName(db, b.mastery), b.levels);
+  }
   for (const b of sb.all) give(ALL_SKILLS, b.levels);
 
   // the skill it grants
@@ -275,7 +301,7 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
     const mod = db.get(str(rec['modifierSkillName' + i]));
     if (!target || !mod) continue;
     const { lines: own, petLines } = skillLines(db, mod, 1, SRC);
-    modifiers.push({ skill: skillName(db, str(rec['modifiedSkillName' + i])), lines: [...own, ...petLines.map((l) => `Pets: ${l}`)] });
+    modifiers.push({ skill: skillName(db, str(rec['modifiedSkillName' + i])), mastery: classOfSkill(db, str(rec['modifiedSkillName' + i])), lines: [...own, ...petLines.map((l) => `Pets: ${l}`)] });
     skillAttrs(db, mod, 1, ofMods, targetsEnemy(target) || targetsEnemy(db.get(str(target.buffSkillName))));
   }
 
@@ -384,8 +410,10 @@ export interface AttrFilter {
   where?: Scope;
   min?: number;
   max?: number;
-  /** The item must not have it (within the range, when one is given). */
+  /** The item must not have it (within the range, when one is given). The same as mode `not`. */
   not?: boolean;
+  /** How this filter counts; `and` when not given. */
+  mode?: FilterMode;
 }
 
 export interface SkillFilter {
@@ -395,6 +423,8 @@ export interface SkillFilter {
   min?: number;
   /** Count items that give levels to the skill (the default), that modify it, or either. */
   how?: 'levels' | 'modifier' | 'either';
+  /** How this filter counts; `and` when not given. */
+  mode?: FilterMode;
 }
 
 export interface ItemQuery {
@@ -424,14 +454,15 @@ export function queryProblem(q: unknown): string | undefined {
   const strings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
   const number = (v: unknown) => v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v));
   const flag = (v: unknown) => v === undefined || typeof v === 'boolean';
+  const mode = (v: unknown) => v === undefined || (FILTER_MODES as readonly unknown[]).includes(v);
   const scope = (v: unknown) => v === undefined || (SCOPES as readonly unknown[]).includes(v);
   if (o.text !== undefined && typeof o.text !== 'string') return 'text must be a string';
   if (o.types !== undefined && !strings(o.types)) return 'types must be a list of strings';
   if (o.rarities !== undefined && !strings(o.rarities)) return 'rarities must be a list of strings';
   if (o.sources !== undefined && !strings(o.sources)) return 'sources must be a list of strings';
   if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
-  if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where)))) return 'attrs must be a list of { id, where?, min?, max?, not? }';
-  if (o.skills !== undefined && !(Array.isArray(o.skills) && o.skills.every((s) => s && typeof s === 'object' && typeof s.name === 'string' && number(s.min) && (s.how === undefined || ['levels', 'modifier', 'either'].includes(s.how))))) return 'skills must be a list of { name, min?, how? }';
+  if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where) && mode(s.mode)))) return 'attrs must be a list of { id, where?, min?, max?, not?, mode? }';
+  if (o.skills !== undefined && !(Array.isArray(o.skills) && o.skills.every((s) => s && typeof s === 'object' && typeof s.name === 'string' && number(s.min) && (s.how === undefined || ['levels', 'modifier', 'either'].includes(s.how)) && mode(s.mode)))) return 'skills must be a list of { name, min?, how?, mode? }';
   if (!flag(o.anySkill) || !flag(o.anyAttr)) return 'anySkill and anyAttr must be true or false';
   if (o.sort !== undefined) {
     const s = o.sort as { by?: unknown; id?: unknown; where?: unknown; asc?: unknown };
@@ -445,30 +476,49 @@ const given = (e: ItemEntry, name: string) => (Object.hasOwn(e.skillLevels, name
 
 export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; items: ItemEntry[] } {
   const terms = parseTerms(q.text ?? '');
-  const wanted = (q.attrs ?? []).filter((f) => !f.not);
-  const banned = (q.attrs ?? []).filter((f) => f.not);
+  const modeOf = (f: { mode?: FilterMode; not?: boolean }): FilterMode => f.mode ?? (f.not ? 'not' : 'and');
+  const wanted = (q.attrs ?? []).filter((f) => modeOf(f) !== 'not');
   const has = (e: ItemEntry, f: AttrFilter) => {
     const v = attrAt(e.attrs, f.id, f.where).value;
     return v !== 0 && (f.min == null || v >= f.min) && (f.max == null || v <= f.max);
   };
   const helps = (e: ItemEntry, s: SkillFilter) => {
     const levels = given(e, s.name) >= Math.max(s.min ?? 0, Number.MIN_VALUE);
-    const modifies = e.modifiers.some((m) => m.skill === s.name);
+    const modifies = s.name.startsWith(ANY_SKILL_IN) ? e.modifiers.some((m) => m.mastery === s.name.slice(ANY_SKILL_IN.length)) : e.modifiers.some((m) => m.skill === s.name);
     return s.how === 'modifier' ? modifies : s.how === 'either' ? levels || modifies : levels;
   };
+  type Test = (e: ItemEntry) => boolean;
+  const must: Test[] = [];
+  const either: Test[] = [];
+  const never: Test[] = [];
+  const anyAttrs: Test[] = [];
+  const anySkills: Test[] = [];
+  for (const f of q.attrs ?? []) {
+    const t: Test = (e) => has(e, f);
+    const m = modeOf(f);
+    (m === 'not' ? never : m === 'or' ? either : f.mode === undefined && q.anyAttr ? anyAttrs : must).push(t);
+  }
+  for (const s of q.skills ?? []) {
+    const t: Test = (e) => helps(e, s);
+    const m = modeOf(s);
+    (m === 'not' ? never : m === 'or' ? either : s.mode === undefined && q.anySkill ? anySkills : must).push(t);
+  }
   const hits = index.filter((e) => {
     if (q.types?.length && !q.types.includes(e.type)) return false;
     if (q.rarities?.length && !q.rarities.includes(e.rarity)) return false;
     if (q.sources?.length && !(e.sources ?? []).some((k) => q.sources!.includes(k))) return false;
     if (q.minLevel != null && e.level < q.minLevel) return false;
     if (q.maxLevel != null && e.level > q.maxLevel) return false;
-    if (banned.some((f) => has(e, f))) return false;
-    if (wanted.length && !(q.anyAttr ? wanted.some((f) => has(e, f)) : wanted.every((f) => has(e, f)))) return false;
-    if (q.skills?.length && !(q.anySkill ? q.skills.some((s) => helps(e, s)) : q.skills.every((s) => helps(e, s)))) return false;
+    if (must.some((t) => !t(e)) || never.some((t) => t(e))) return false;
+    // at least one of the `or` filters, attributes and skills together
+    if (either.length && !either.some((t) => t(e))) return false;
+    // the older switches: any one of the attributes, any one of the skills
+    if (anyAttrs.length && !anyAttrs.some((t) => t(e))) return false;
+    if (anySkills.length && !anySkills.some((t) => t(e))) return false;
     return matchTerms(e.text, terms);
   });
   // the most levels of the skills asked for
-  const asked = [...new Set((q.skills ?? []).map((s) => s.name))];
+  const asked = [...new Set((q.skills ?? []).filter((s) => modeOf(s) !== 'not').map((s) => s.name))];
   const levels = (e: ItemEntry) => asked.reduce((a, name) => a + given(e, name), 0);
   const sort = q.sort ?? (wanted.length ? { by: 'attr' as const, id: wanted[0].id, where: wanted[0].where } : asked.length ? { by: 'skills' as const } : { by: 'level' as const });
   const dir = sort.asc ? -1 : 1;
@@ -493,9 +543,9 @@ export function skillOptions(index: ItemEntry[]): SkillOption[] {
   const at = (k: string) => count.get(k) ?? (count.set(k, { count: 0, modified: 0 }), count.get(k)!);
   for (const e of index) {
     for (const k of Object.keys(e.skillLevels)) at(k).count++;
-    for (const k of new Set(e.modifiers.map((m) => m.skill))) at(k).modified++;
+    for (const k of new Set(e.modifiers.flatMap((m) => (m.mastery ? [m.skill, ANY_SKILL_IN + m.mastery] : [m.skill])))) at(k).modified++;
   }
-  return [...count].map(([name, n]) => ({ name, ...n, wide: name.startsWith(ALL_SKILLS) })).sort((a, b) => Number(a.wide) - Number(b.wide) || a.name.localeCompare(b.name));
+  return [...count].map(([name, n]) => ({ name, ...n, wide: name.startsWith(ALL_SKILLS) || name.startsWith(ANY_SKILL_IN) })).sort((a, b) => Number(a.wide) - Number(b.wide) || a.name.localeCompare(b.name));
 }
 
 export interface AttrOption {
