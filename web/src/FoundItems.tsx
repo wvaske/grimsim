@@ -296,7 +296,7 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                             {c.skillBonuses.length > 0 && (
                               <div className="skillbonus">
                                 {c.skillBonuses.map((b, i) => (
-                                  <Fragment key={b}>
+                                  <Fragment key={`${i}-${b}`}>
                                     {i > 0 && ' · '}
                                     <SkillLine text={b} />
                                   </Fragment>

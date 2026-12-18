@@ -12,7 +12,7 @@ export interface SkillInfo {
 export function allSkills(layouts: MasteryLayout[]): SkillInfo[] {
   const out: SkillInfo[] = [];
   for (const l of layouts) {
-    const byRecord = new Map(l.skills.map((s) => [s.record, s]));
+    const byRecord = new Map(l.skills.map((s) => [s.record.toLowerCase(), s]));
     for (const s of l.skills) out.push({ skill: s, mastery: l.name, parentName: s.parent ? byRecord.get(s.parent.toLowerCase())?.name : undefined });
   }
   return out;
@@ -35,14 +35,16 @@ export function searchSkills(all: SkillInfo[], text: string): SkillInfo[] {
 
 /**
  * What a line about a skill refers to: "+2 to Doom Bolt" and "Modifies Doom Bolt" name a skill,
- * "+1 to all skills in Necromancer" a class. Undefined for any other line.
+ * "+1 to all skills in Necromancer" a class. Undefined for any other line. A "+N to X" line
+ * is only a skill when X is the name of one (`sure` is false): the caller checks.
  */
-export function skillInLine(line: string): { skill?: string; mastery?: string } | undefined {
+export function skillInLine(line: string): { skill?: string; mastery?: string; sure?: boolean } | undefined {
   const all = /^\+\d+ to all skills in (.+)$/i.exec(line);
   if (all) return { mastery: all[1].trim() };
   if (/^\+\d+ to all skills$/i.test(line)) return undefined;
-  const m = /^(?:\+\d+ to|Modifies) (?!\d)(.+)$/i.exec(line);
-  return m ? { skill: m[1].trim() } : undefined;
+  const m = /^(\+\d+ to|Modifies) (?!\d)(.+)$/i.exec(line);
+  // "+10 to Spirit" has the same shape as a skill bonus: only a known skill name makes it one
+  return m ? { skill: m[2].trim(), sure: /^modifies$/i.test(m[1]) } : undefined;
 }
 
 /** The class skills with this name (the same name can be in more than one class). */
