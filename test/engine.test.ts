@@ -276,6 +276,48 @@ test('item sources are traced through the loot tables', { skip: !existsSync(`${G
   assert.equal(queryProblem({ sources: 'boss' }), 'sources must be a list of strings');
 });
 
+test('item search: each filter is AND, OR or NOT; any skill of a class', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { buildItemIndex, searchItems, skillOptions, queryProblem, ANY_SKILL_IN } = await import('../src/core/items.ts');
+  const ix = buildItemIndex(new GameDB(GAME));
+  const n = (q: Parameters<typeof searchItems>[1]) => searchItems(ix, { ...q, limit: 50000 });
+  const ids = (q: Parameters<typeof searchItems>[1]) => new Set(n(q).items.map((e) => e.record));
+  const fire = { id: 'offensiveFireModifier' };
+  const cold = { id: 'offensiveColdModifier' };
+  const skel = { name: 'Raise Skeletons' };
+  const A = ids({ attrs: [fire] });
+  const B = ids({ attrs: [cold] });
+  const S = ids({ skills: [skel] });
+  assert.ok(A.size > 0 && B.size > 0 && S.size > 0);
+  const size = (f: (r: string) => boolean) => ix.filter((e) => f(e.record)).length;
+  // two ORs: either; an OR across an attribute and a skill counts together
+  assert.equal(n({ attrs: [{ ...fire, mode: 'or' }, { ...cold, mode: 'or' }] }).total, size((r) => A.has(r) || B.has(r)));
+  assert.equal(n({ attrs: [{ ...fire, mode: 'or' }], skills: [{ ...skel, mode: 'or' }] }).total, size((r) => A.has(r) || S.has(r)));
+  // AND with ORs and a NOT
+  assert.equal(n({ attrs: [{ ...fire, mode: 'and' }, { ...cold, mode: 'not' }], skills: [{ ...skel, mode: 'or' }] }).total, size((r) => A.has(r) && !B.has(r) && S.has(r)));
+  assert.equal(n({ skills: [{ ...skel, mode: 'not' }], attrs: [fire] }).total, size((r) => A.has(r) && !S.has(r)));
+  // the older switches still mean what they did
+  assert.equal(n({ attrs: [fire, cold], anyAttr: true }).total, size((r) => A.has(r) || B.has(r)));
+  assert.equal(n({ attrs: [fire, { ...cold, not: true }] }).total, size((r) => A.has(r) && !B.has(r)));
+  assert.match(queryProblem({ attrs: [{ id: 'x', mode: 'xor' }] }) ?? '', /attrs must be/);
+  // any skill of a class: every item that gives levels to one Necromancer skill, or to all of them, and nothing else
+  const any = ANY_SKILL_IN + 'Necromancer';
+  const opt = skillOptions(ix).find((o) => o.name === any)!;
+  assert.ok(opt && opt.wide && opt.count > S.size && opt.modified > 0);
+  const N = ids({ skills: [{ name: any }] });
+  assert.ok([...S].every((r) => N.has(r)));
+  assert.ok([...ids({ skills: [{ name: 'All skills in Necromancer' }] })].every((r) => N.has(r)));
+  assert.ok(n({ skills: [{ name: any }] }).items.every((e) => e.skills.some((l) => / to /.test(l))));
+  assert.ok(n({ skills: [{ name: any, how: 'modifier' }] }).items.every((e) => e.modifiers.some((m) => m.mastery === 'Necromancer')));
+  // at least two levels to one skill of the class
+  assert.ok(n({ skills: [{ name: any, min: 2 }] }).total < N.size);
+  // a bonus to all of the class's skills and one to a single skill of it add up on that skill
+  const wideKey = 'All skills in Necromancer';
+  const both = ix.filter((e) => e.skillLevels[wideKey] && e.skillLevels[any] > e.skillLevels[wideKey]);
+  assert.ok(both.length > 0);
+  assert.ok(ix.every((e) => !e.skillLevels[wideKey] || e.skillLevels[any] >= e.skillLevels[wideKey]));
+});
+
 test('item sources: tables that lead back to each other, blueprints known from the start', async () => {
   const { itemSources } = await import('../src/core/sources.ts');
   const recs: Record<string, Record<string, unknown>> = {

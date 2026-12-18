@@ -17,14 +17,15 @@ project: you point it at a Grim Dawn install (or a copy of its `database/` and
   "x Physical -> y Vitality, converted by <item>"
 - Saves from another machine over SSH (copied read-only into `.cache/remote-save`)
 - Item database: search every item, affix, component and augment by text, slot, rarity
-  and level, and by any attribute with a least and a most, in any combination (all, any
-  one, or "not"). Attributes are indexed where they sit: on the item, on the skill it
+  and level, and by any attribute with a least and a most, each filter marked AND, OR or NOT
+  (every AND, at least one OR, no NOT; attribute and skill filters count together). Attributes are indexed where they sit: on the item, on the skill it
   grants, on a modifier it gives to one of your skills, or on its full set bonus; bonuses
   to pets, conversions by type, bonuses against kinds of enemy, and resistance reduction
   (its three kinds, by damage type) are attributes of their own, so "Fire Resistance"
   never finds "-% Fire Resistance on enemies". Text search takes several terms that must
   all be found: `"quoted words"` stay together, `a|b` takes either, `-word` leaves out.
-  Also by the skills, masteries or "all skills" an item gives levels to or modifies.
+  Also by the skills, masteries or "all skills" an item gives levels to or modifies, and
+  by "Any skill in <class>": at least one skill of that class, whichever it is.
   Results show skill modifiers, set bonuses by piece count, and sort by any chosen attribute
 
 Not built yet: item roll quality, stash management and save editing.

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useKept } from './kept.ts';
+import { readKept, useKept } from './kept.ts';
 import { SkillLine } from './SkillTip.tsx';
 import { SOURCE_KINDS, SOURCE_LABEL, type SourceKind } from '../../src/core/sources.ts';
 import { usePins } from './pins.ts';
 import { GrantedSkillView } from './Debuffs.tsx';
-import type { AttrOption, ItemEntry, ItemQuery, SkillFilter, SkillOption } from '../../src/core/items.ts';
+import type { AttrOption, FilterMode, ItemEntry, ItemQuery, SkillFilter, SkillOption } from '../../src/core/items.ts';
 import { attrAt, GROUPS, parseTerms, SCOPE_LABEL, SCOPES, type Scope } from '../../src/core/itemattrs.ts';
 import { api, tex } from './api.ts';
 
@@ -17,12 +17,30 @@ interface AttrRow {
   where: Scope | '';
   min: string;
   max: string;
-  not: boolean;
+  mode: FilterMode;
 }
 interface SkillRow {
   name: string;
   min: string;
   how: NonNullable<SkillFilter['how']>;
+  mode: FilterMode;
+}
+const MODES: FilterMode[] = ['and', 'or', 'not'];
+const MODE_TITLE = 'AND: the item must match this. OR: it must match at least one of the OR filters. NOT: it must not match this.';
+/** A row as it was kept before each row had its own AND / OR / NOT. */
+/** The mode of a kept row. Rows kept before each had a mode: "not" was a box, and "any one is enough" a switch over them all. */
+const modeOf = (r: { mode?: FilterMode; not?: boolean }, oldAny = false): FilterMode => (MODES.includes(r.mode as FilterMode) ? r.mode! : r.not ? 'not' : oldAny ? 'or' : 'and');
+
+function Mode({ value, onChange }: { value: FilterMode; onChange: (m: FilterMode) => void }) {
+  return (
+    <select className={'mode ' + value} aria-label="How this filter counts" title={MODE_TITLE} value={value} onChange={(e) => onChange(e.target.value as FilterMode)}>
+      {MODES.map((m) => (
+        <option key={m} value={m}>
+          {m.toUpperCase()}
+        </option>
+      ))}
+    </select>
+  );
 }
 const number = (s: string) => (s !== '' && Number.isFinite(Number(s)) ? Number(s) : undefined);
 const fmt = (v: number) => String(Math.round(v * 100) / 100);
@@ -62,11 +80,12 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const [sources, setSources] = useKept<string[]>(k('sources'), [], Array.isArray);
   const [minLevel, setMinLevel] = useKept(k('minLevel'), '', (v) => typeof v === 'string');
   const [maxLevel, setMaxLevel] = useKept(k('maxLevel'), '', (v) => typeof v === 'string');
-  const [rows, setRows] = useKept<AttrRow[]>(k('rows'), [], Array.isArray);
-  const [anyAttr, setAnyAttr] = useKept(k('anyAttr'), false, (v) => typeof v === 'boolean');
+  const [keptRows, setRows] = useKept<AttrRow[]>(k('rows'), [], Array.isArray);
+  const oldAny = useMemo(() => ({ attr: !!keep && readKept<boolean>(`${keep}.anyAttr`, false) === true, skill: !!keep && readKept<boolean>(`${keep}.anySkill`, false) === true }), [keep]);
+  const rows = useMemo(() => keptRows.map((r) => ({ ...r, mode: modeOf(r, oldAny.attr) })), [keptRows, oldAny]);
   const [skillOpts, setSkillOpts] = useState<SkillOption[]>([]);
-  const [skills, setSkills] = useKept<SkillRow[]>(k('skills'), [], Array.isArray);
-  const [anySkill, setAnySkill] = useKept(k('anySkill'), false, (v) => typeof v === 'boolean');
+  const [keptSkills, setSkills] = useKept<SkillRow[]>(k('skills'), [], Array.isArray);
+  const skills = useMemo(() => keptSkills.map((r) => ({ ...r, mode: modeOf(r, oldAny.skill) })), [keptSkills, oldAny]);
   /** "" for the usual order, "level", "name", "skills" or "attr:<row number>". */
   const [sortBy, setSortBy] = useKept(k('sortBy'), '', (v) => typeof v === 'string');
   const [asc, setAsc] = useKept(k('asc'), false, (v) => typeof v === 'boolean');
@@ -84,7 +103,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const known = (r: AttrRow) => byName.get(r.name.trim().toLowerCase());
 
   const query = useMemo<ItemQuery>(() => {
-    const attrs = rows.filter(known).map((r) => ({ id: known(r)!.id, where: r.where || undefined, min: number(r.min), max: number(r.max), not: r.not || undefined }));
+    const attrs = rows.filter(known).map((r) => ({ id: known(r)!.id, where: r.where || undefined, min: number(r.min), max: number(r.max), mode: r.mode }));
     const picked = sortBy.startsWith('attr:') ? rows[Number(sortBy.slice(5))] : undefined;
     const sort: ItemQuery['sort'] =
       picked && known(picked) ? { by: 'attr', id: known(picked)!.id, where: picked.where || undefined, asc } : sortBy === 'level' || sortBy === 'name' || sortBy === 'skills' ? { by: sortBy, asc: sortBy === 'name' ? !asc : asc } : undefined;
@@ -96,13 +115,11 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       minLevel: number(minLevel),
       maxLevel: number(maxLevel),
       attrs,
-      anyAttr,
-      skills: skills.filter((f) => skillByName.has(f.name.trim().toLowerCase())).map((f) => ({ name: skillByName.get(f.name.trim().toLowerCase())!, min: number(f.min), how: f.how })),
-      anySkill,
+      skills: skills.filter((f) => skillByName.has(f.name.trim().toLowerCase())).map((f) => ({ name: skillByName.get(f.name.trim().toLowerCase())!, min: number(f.min), how: f.how, mode: f.mode })),
       sort,
       limit: 150,
     };
-  }, [text, types, fixedTypes, rarities, sources, minLevel, maxLevel, rows, anyAttr, byName, skills, anySkill, skillByName, sortBy, asc]);
+  }, [text, types, fixedTypes, rarities, sources, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
   useEffect(() => {
     let stale = false;
     const t = setTimeout(() => {
@@ -136,15 +153,13 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setMaxLevel('');
     setRows([]);
     setSkills([]);
-    setAnyAttr(false);
-    setAnySkill(false);
     setSortBy('');
     setAsc(false);
   };
   const filtered = !!(text || types.length || rarities.length || sources.length || minLevel || maxLevel || rows.length || skills.length);
 
-  const shown = (query.attrs ?? []).filter((f) => !f.not);
-  const wanted = (query.skills ?? []).map((f) => f.name);
+  const shown = (query.attrs ?? []).filter((f) => f.mode !== 'not');
+  const wanted = (query.skills ?? []).filter((f) => f.mode !== 'not').map((f) => f.name);
   const terms = useMemo(() => parseTerms(text).filter((t) => !t.not).flatMap((t) => t.any), [text]);
   /** Class of a line of item text: marked when it holds one of the words searched for. */
   const line = (base: string, l: string) => base + (terms.some((t) => l.toLowerCase().includes(t)) ? ' found' : '');
@@ -196,7 +211,8 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
         {rows.map((r, i) => {
           const o = known(r);
           return (
-            <div className={'attrfilter' + (r.not ? ' not' : '')} key={i}>
+            <div className={'attrfilter' + (r.mode === 'not' ? ' not' : '')} key={i}>
+              <Mode value={r.mode} onChange={(mode) => setRow(i, { mode })} />
               <input list="attr-options" className={r.name && !o ? 'unknown' : ''} placeholder="type an attribute…" aria-label="Attribute" title={r.name && !o ? 'No item has an attribute of this name; pick one from the list' : undefined} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} />
               <button className="ghost" aria-label="Remove attribute filter" onClick={() => removeRow(i)}>
                 ×
@@ -213,16 +229,12 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                 </select>
                 <input inputMode="decimal" placeholder="min" aria-label="At least" value={r.min} onChange={(e) => setRow(i, { min: e.target.value.replace(/[^\d.-]/g, '') })} />
                 <input inputMode="decimal" placeholder="max" aria-label="At most" value={r.max} onChange={(e) => setRow(i, { max: e.target.value.replace(/[^\d.-]/g, '') })} />
-                <label title="Leave out items that have this">
-                  <input type="checkbox" checked={r.not} onChange={(e) => setRow(i, { not: e.target.checked })} />
-                  not
-                </label>
               </div>
             </div>
           );
         })}
         <div className="addattr">
-          <button className="ghost" onClick={() => setRows([...rows, { name: '', where: '', min: '', max: '', not: false }])}>
+          <button className="ghost" onClick={() => setRows([...rows, { name: '', where: '', min: '', max: '', mode: 'and' }])}>
             + attribute
           </button>
           <select
@@ -230,7 +242,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
             value=""
             onChange={(e) => {
               const o = byId.get(e.target.value);
-              if (o) setRows([...rows, { name: o.label, where: '', min: '', max: '', not: false }]);
+              if (o) setRows([...rows, { name: o.label, where: '', min: '', max: '', mode: 'and' }]);
             }}
           >
             <option value="">or pick from all {options.length}…</option>
@@ -247,12 +259,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
             ))}
           </select>
         </div>
-        {rows.filter((r) => !r.not).length > 1 && (
-          <label className="picker anyskill">
-            <input type="checkbox" checked={anyAttr} onChange={(e) => setAnyAttr(e.target.checked)} />
-            <span>Any one of these is enough</span>
-          </label>
-        )}
+        {rows.length + skills.length > 1 && <div className="hint">An item must match every AND filter, at least one of the OR filters when there are any, and no NOT filter. Attributes and skills count together.</div>}
         <h4>Skills</h4>
         <datalist id="skill-options">
           {skillOpts.map((o) => (
@@ -264,7 +271,8 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
         {skills.map((f, i) => {
           const ok = skillByName.has(f.name.trim().toLowerCase());
           return (
-            <div className="attrfilter" key={i}>
+            <div className={'attrfilter' + (f.mode === 'not' ? ' not' : '')} key={i}>
+              <Mode value={f.mode} onChange={(mode) => setSkill(i, { mode })} />
               <input list="skill-options" className={f.name && !ok ? 'unknown' : ''} placeholder="type a skill or mastery…" aria-label="Skill" title={f.name && !ok ? 'No item gives levels to or modifies a skill of this name; pick one from the list' : undefined} value={f.name} onChange={(e) => setSkill(i, { name: e.target.value })} />
               <button className="ghost" aria-label="Remove skill filter" onClick={() => setSkills(skills.filter((_, j) => j !== i))}>
                 ×
@@ -280,15 +288,9 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
             </div>
           );
         })}
-        <button className="ghost" onClick={() => setSkills([...skills, { name: '', min: '', how: 'levels' }])}>
+        <button className="ghost" onClick={() => setSkills([...skills, { name: '', min: '', how: 'levels', mode: 'and' }])}>
           + skill
         </button>
-        {skills.length > 1 && (
-          <label className="picker anyskill">
-            <input type="checkbox" checked={anySkill} onChange={(e) => setAnySkill(e.target.checked)} />
-            <span>Any one of these is enough</span>
-          </label>
-        )}
         <h4>Order</h4>
         <div className="order">
           <select aria-label="Order of the results" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
@@ -297,7 +299,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
             <option value="name">name</option>
             {skills.length > 0 && <option value="skills">skill levels</option>}
             {rows.map((r, i) =>
-              known(r) && !r.not ? (
+              known(r) && r.mode !== 'not' ? (
                 <option key={i} value={`attr:${i}`}>
                   {known(r)!.label}
                   {r.where ? `, ${SCOPE_LABEL[r.where]}` : ''}
