@@ -27,6 +27,8 @@ export interface LedgerEvent {
   to: string[];
   /** How the character's money changed in the same save, on an item that left: a rise suggests a sale. */
   money?: number;
+  /** Copies more (positive) or fewer (negative) when the item is still somewhere before and after. */
+  copies?: number;
 }
 
 export interface Session {
@@ -41,7 +43,7 @@ export interface Ledger {
   /** The files the last look was at, so the same save is not read twice. */
   stamp: string;
   money?: number;
-  /** Stretches of play: saves less than half an hour apart. */
+  /** Stretches of play: saves at most half an hour apart. */
   sessions: Session[];
   items: Record<string, LedgerItem>;
   events: LedgerEvent[];
@@ -87,7 +89,8 @@ const same = (a: Record<string, number>, b: Record<string, number>) => Object.ke
  */
 export function updateLedger(l: Ledger, save: CharacterSave, shared: StashSave | undefined, at: number): number {
   const snap = snapshot(save, shared);
-  const first = l.started === 0;
+  // by the sessions, not the time: a record may begin at time 0
+  const first = l.sessions.length === 0;
   if (first) l.started = at;
   const lastSession = l.sessions[l.sessions.length - 1];
   if (lastSession && at - lastSession.end <= SESSION_GAP) lastSession.end = Math.max(lastSession.end, at);
@@ -105,10 +108,15 @@ export function updateLedger(l: Ledger, save: CharacterSave, shared: StashSave |
       last.to = Object.keys(to);
       last.at = at;
       delete last.money;
+      // it happened now: the list stays in the order of time
+      l.events.splice(l.events.lastIndexOf(last), 1);
+      l.events.push(last);
       return;
     }
-    const gone = Object.keys(to).length === 0;
-    l.events.push({ at, key, from: Object.keys(from), to: Object.keys(to), ...(gone && earned ? { money: earned } : {}) });
+    const total = (p: Record<string, number>) => Object.values(p).reduce((a, n) => a + n, 0);
+    const copies = total(from) > 0 && total(to) > 0 ? total(to) - total(from) : 0;
+    const fewer = Object.keys(to).length === 0 || copies < 0;
+    l.events.push({ at, key, from: Object.keys(from), to: Object.keys(to), ...(copies ? { copies } : {}), ...(fewer && earned ? { money: earned } : {}) });
   };
 
   for (const [key, s] of snap) {
@@ -190,10 +198,12 @@ export function itemSummary(db: GameDB, ref: ItemRef): ItemSummary {
 export interface RecordEvent extends ItemSummary {
   at: number;
   key: string;
-  what: 'found' | 'back' | 'moved' | 'gone';
+  what: 'found' | 'back' | 'moved' | 'gone' | 'more' | 'fewer';
   from: string[];
   to: string[];
   money?: number;
+  /** For `more` and `fewer`: by how many copies. */
+  copies?: number;
   /** The database records the item is made of (base, affixes, component, augment), lower case: for telling a pinned one. */
   records: string[];
 }
@@ -222,9 +232,9 @@ export function liveRecord(db: GameDB, l: Ledger, since: number): LiveRecord {
     const ref = it && itemRefFromSave(it.item);
     if (!ref) return [];
     if (!names.has(e.key)) names.set(e.key, itemSummary(db, ref));
-    const what = e.to.length === 0 ? 'gone' : e.from.length === 0 ? (firstFind.get(e.key) === e ? 'found' : 'back') : 'moved';
+    const what = e.to.length === 0 ? 'gone' : e.from.length === 0 ? (firstFind.get(e.key) === e ? 'found' : 'back') : (e.copies ?? 0) > 0 ? 'more' : (e.copies ?? 0) < 0 ? 'fewer' : 'moved';
     const records = [ref.base, ref.prefix, ref.suffix, ref.component, ref.augment].filter((r): r is string => !!r).map((r) => r.toLowerCase());
-    return [{ ...names.get(e.key)!, at: e.at, key: e.key, what, from: e.from, to: e.to, money: e.money, records }];
+    return [{ ...names.get(e.key)!, at: e.at, key: e.key, what, from: e.from, to: e.to, money: e.money, copies: e.copies, records }];
   });
   return { started: l.started, sessions: l.sessions.slice(-30), fresh: freshKeys(l, since), events, more: Math.max(0, mine.length - MAX_EVENTS) };
 }

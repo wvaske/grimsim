@@ -103,18 +103,26 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
   // the time itself: a session that is still going keeps its start, so nothing is asked again for no reason
   const from = sessions ? sinceOf(since, sessions) : undefined;
   const [asked, setAsked] = useState<number>();
+  /** Counts failed reads of the record: each one is tried again a little later. */
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!source || stamp === undefined) return;
     let stale = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
     // the first answer tells the sessions; with them the time to ask from is known
     api
       .liveRecord(source, from ?? Number.MAX_SAFE_INTEGER)
       .then((r) => !stale && (setRec({ id: source, record: r }), setAsked(from)))
-      .catch((e) => !stale && setError((e as Error).message));
+      .catch((e) => {
+        if (stale) return;
+        setError((e as Error).message);
+        again = setTimeout(() => setRetry((n) => n + 1), POLL);
+      });
     return () => {
       stale = true;
+      clearTimeout(again);
     };
-  }, [source, stamp, from]);
+  }, [source, stamp, from, retry]);
 
   const record = rec && rec.id === source && asked === from && from !== undefined ? rec.record : undefined;
   const fresh = useMemo(() => new Set(record?.fresh ?? []), [record]);

@@ -70,6 +70,19 @@ test('item record: a quick trip through nowhere is a move; an unread shared stas
   updateLedger(l2, save({ bags: [[ring]] }), shared(), MIN);
   assert.equal(l2.events.length, 1);
   assert.deepEqual(Object.values(l2.items)[0].places, { 'Bag 1': 1 });
+  // one copy fewer in the same place is a loss of one, not a move
+  assert.equal(l2.events[0].copies, -1);
+  assert.match(whatHappened({ what: 'fewer', from: l2.events[0].from, to: l2.events[0].to, copies: -1 }), /^One copy gone \(was in Bag 1, still in Bag 1\)/);
+  // a record that begins at time 0 still knows its second save is not its first
+  updateLedger(l2, save({ bags: [[ring], [amulet]] }), shared(), 2 * MIN);
+  assert.deepEqual(freshKeys(l2, 0).length, 1);
+  // a move that is completed later goes to the end of the list, which stays in the order of time
+  const l3 = newLedger();
+  updateLedger(l3, save({ bags: [[ring, amulet]] }), shared(), 0);
+  updateLedger(l3, save({ bags: [[amulet]] }), shared(), 1000);
+  updateLedger(l3, save({}), shared(), 2000);
+  updateLedger(l3, save({}), shared([ring]), 3000);
+  assert.deepEqual(l3.events.map((e) => e.at), [2000, 3000]);
 });
 
 test('item record: sessions are stretches of saves less than half an hour apart', () => {
@@ -109,4 +122,13 @@ test('item record store: survives a reload; an unreadable file is set aside, not
   const c = new LedgerStore(dir);
   assert.equal(c.get('ssh:main/_T').started, 0);
   assert.ok(readdirSync(dir).some((f) => f.includes('.unreadable-')));
+  // not a record though it parses: set aside as well; and two ids never share a file
+  const d = new LedgerStore(dir);
+  d.get('a!b').started = 5;
+  d.save('a!b');
+  d.get('a_b').started = 6;
+  d.save('a_b');
+  assert.equal(new LedgerStore(dir).get('a!b').started, 5);
+  writeFileSync(join(dir, 'a_b.json'), JSON.stringify({ version: 1, started: 0, stamp: '', sessions: [], items: null, events: [] }));
+  assert.deepEqual(new LedgerStore(dir).get('a_b').items, {});
 });
