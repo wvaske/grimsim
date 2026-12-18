@@ -393,3 +393,4 @@ tr.wanted td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 button.pin.on { color: var(--accent); border-color: var(--accent); }
 .pinlist > div { display: flex; gap: 6px; align-items: baseline; font-size: 13px; padding: 2px 0; }
 .pinlist > div .meta { margin-left: auto; white-space: nowrap; }
+.line.source { color: var(--dim); font-size: 12px; }
