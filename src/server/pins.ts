@@ -13,7 +13,15 @@ export interface Pin {
   added: number;
 }
 
-const isPin = (v: unknown): v is Pin => typeof v === 'object' && v !== null && typeof (v as Pin).record === 'string' && typeof (v as Pin).name === 'string';
+/** A pin read from the file, with every field of the right kind; undefined for anything that is not a pin. */
+function asPin(v: unknown): Pin | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const p = v as Record<string, unknown>;
+  if (typeof p.record !== 'string' || !p.record) return undefined;
+  const text = (x: unknown) => (typeof x === 'string' ? x : '');
+  const number = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+  return { record: p.record, name: text(p.name), type: text(p.type), rarity: text(p.rarity), level: number(p.level), added: number(p.added) };
+}
 
 /** The pinned items, in one JSON file. */
 export class PinStore {
@@ -25,7 +33,7 @@ export class PinStore {
   list(): Pin[] {
     try {
       const j = JSON.parse(readFileSync(this.file, 'utf8')) as { pins?: unknown };
-      return Array.isArray(j.pins) ? j.pins.filter(isPin) : [];
+      return Array.isArray(j.pins) ? j.pins.map(asPin).filter((p): p is Pin => !!p) : [];
     } catch {
       return [];
     }
