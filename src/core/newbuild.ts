@@ -28,6 +28,19 @@ export function applyPoints(b: Build, p: AttributePoints): void {
   b.baseEnergy = START.energy + PER_POINT.energySpirit * spi;
 }
 
+/**
+ * Put a number of points in one attribute. Only that attribute moves, and base health and energy
+ * move by what the points added or taken are worth: values that came from a game save stay as they were.
+ */
+export function setAttributePoints(b: Build, key: keyof AttributePoints, points: number): void {
+  const want = Number.isFinite(points) ? Math.max(0, Math.min(500, Math.floor(points))) : 0;
+  const by = want - pointsOf(b)[key];
+  if (!by) return;
+  b[key] += PER_POINT.attribute * by;
+  b.baseHealth += by * (key === 'physique' ? PER_POINT.healthPhysique : key === 'cunning' ? PER_POINT.healthCunning : PER_POINT.healthSpirit);
+  if (key === 'spirit') b.baseEnergy += by * PER_POINT.energySpirit;
+}
+
 export const clampLevel = (level: number) => (Number.isFinite(level) ? Math.max(1, Math.min(MAX_LEVEL, Math.floor(level))) : 1);
 
 /** A character with nothing yet: no classes, no skills, no devotions, nothing worn. */
