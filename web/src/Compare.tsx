@@ -6,6 +6,7 @@ import { AutoSaver, withSuffix } from './autosave.ts';
 import { Equipment, Skills } from './App.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
+import { textRows, type Stars } from './comparesections.ts';
 
 interface Row {
   group: string;
@@ -78,6 +79,18 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
   const [editing, setEditing] = useState<string>();
   const [editTab, setEditTab] = useState<(typeof EDIT_TABS)[number]>('Equipment');
   const [onlyDiff, setOnlyDiff] = useState(true);
+  const [stars, setStars] = useState<Stars[]>([]);
+  useEffect(() => {
+    let gone = false;
+    api
+      .devotions()
+      .then((l) => !gone && setStars(l.constellations))
+      // without the constellations the devotions section is left out; the rest of the comparison stands
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, []);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const colsRef = useRef<Col[]>([]);
@@ -244,6 +257,14 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, cols, onlyDiff]);
 
+  const words = useMemo(
+    () => {
+      const all = textRows(ready.map((c) => ({ sim: data[c.key].sim, build: data[c.key].build })), stars);
+      return onlyDiff && ready.length > 1 ? all.filter((r) => r.differs) : all;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, cols, onlyDiff, stars],
+  );
   if (!cols) return <section className="panel compare">{error ? <div className="banner bad">{error}</div> : <div className="meta">Loading…</div>}</section>;
   const groups = [...new Set(table.map((r) => r.group))];
   const inUse = new Set(cols.map((c) => c.id));
@@ -397,9 +418,39 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
                       </tr>
                     )),
                 ])}
+              {ready.length === cols.length &&
+                (['Equipment', 'Skills', 'Devotions'] as const).map((g) => {
+                  const mine = words.filter((r) => r.group === g);
+                  if (!mine.length) return null;
+                  return [
+                    <tr className="group" key={g}>
+                      <td colSpan={cols.length + 1}>{g}</td>
+                    </tr>,
+                    ...mine.flatMap((r, ri) => [
+                      r.sub && r.sub !== mine[ri - 1]?.sub ? (
+                        <tr className="subgroup" key={`${g}-sub-${r.sub}`}>
+                          <td colSpan={cols.length + 1}>{r.sub}</td>
+                        </tr>
+                      ) : null,
+                      <tr className="words" key={`${g}-${ri}`}>
+                        <td>{r.label}</td>
+                        {r.cells.map((c, i) => {
+                          const base = r.cells[0];
+                          const changed = i > 0 && (c.text !== base.text || (c.small ?? '') !== (base.small ?? ''));
+                          return (
+                            <td key={cols[i].key} className={changed ? 'changed' : ''}>
+                              {c.text || '—'}
+                              {c.small && <span className="small">{c.small}</span>}
+                            </td>
+                          );
+                        })}
+                      </tr>,
+                    ]),
+                  ];
+                })}
             </tbody>
           </table>
-          {ready.length === cols.length && table.length === 0 && <div className="meta">{cols.length < 2 ? 'Add or duplicate a column to compare.' : 'No differences.'}</div>}
+          {ready.length === cols.length && table.length === 0 && words.length === 0 && <div className="meta">{cols.length < 2 ? 'Add or duplicate a column to compare.' : 'No differences.'}</div>}
         </div>
       )}
     </section>

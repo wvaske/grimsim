@@ -468,9 +468,10 @@ export function summonLines(db: GameDB, rec: Rec, level: number, src: Source, pl
     const sp = str(pet['skillName' + i]).toLowerCase();
     const sr = sp ? db.get(sp) : undefined;
     if (!sr || seen.has(sp)) continue;
-    seen.add(sp);
     const lvl = Math.round(evalEquation(pet['skillLevel' + i], vars));
-    if (lvl <= 0) continue;
+    if (!Number.isFinite(lvl) || lvl <= 0) continue;
+    // marked only once it is listed: the same ability can stand twice, at no level and then at one
+    seen.add(sp);
     const buff = db.get(str(sr.buffSkillName));
     if (!num(sr.isPetDisplayable) && !num(buff?.isPetDisplayable)) continue;
     const name = db.tag(sr.skillDisplayName) || db.tag(buff?.skillDisplayName);
@@ -680,7 +681,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     }
     const linked = db.get(str(rec.buffSkillName)) ?? db.get(str(rec.petSkillName));
     const cls = str(rec.Class) || rec._class || '';
-    const name = db.tag(rec.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(rec.FileDescription) || path.split('/').pop()!;
+    const name = db.tag(rec.skillDisplayName) || db.tag(linked?.skillDisplayName) || db.tag(db.get(str(linked?.buffSkillName))?.skillDisplayName) || str(rec.FileDescription) || path.split('/').pop()!;
     const group = kind === 'devotion' ? 'Devotion' : kind === 'item' ? 'Granted by items' : masteryName(db, path);
     const s: SkillState = {
       path,
@@ -1341,7 +1342,8 @@ export function skillDisplayName(db: GameDB, path: string): string {
   const r = db.get(path);
   if (!r) return path.split('/').pop() ?? path;
   const linked = db.get(str(r.buffSkillName)) ?? db.get(str(r.petSkillName));
-  return db.tag(r.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(r.FileDescription) || path.split('/').pop()!;
+  // a pet skill's name can sit one record further on, in that skill's buff
+  return db.tag(r.skillDisplayName) || db.tag(linked?.skillDisplayName) || db.tag(db.get(str(linked?.buffSkillName))?.skillDisplayName) || str(r.FileDescription) || path.split('/').pop()!;
 }
 
 function masteryName(db: GameDB, path: string): string {

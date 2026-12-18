@@ -89,3 +89,23 @@ test('skill lookup: lines that name a skill or a class, and the search over ever
   assert.deepEqual(searchSkills(all, '  '), []);
   assert.equal(skillsNamed(all, 'doom bolt')[0].mastery, 'Occultist');
 });
+
+test('compare: what each column wears, its skills and its constellations', async () => {
+  const { textRows } = await import('../web/src/comparesections.ts');
+  const side = (items: unknown[], skills: unknown[], points: Record<string, number>) => ({ sim: { items, skills }, build: { skills: points } }) as never;
+  const skill = (record: string, name: string, base: number, level: number, group = 'Occultist') => ({ record, name, group, base, level });
+  const a = side([{ slot: 'head', name: 'Crown', parts: [{ role: 'item', name: 'Crown' }, { role: 'component', name: 'Runestone' }] }], [skill('o/A', 'Doom Bolt', 12, 15), skill('d/x', 'Star', 1, 1, 'Devotion')], { 'd/x': 1, 'd/y': 1 });
+  const b = side([{ slot: 'head', name: 'Crown', parts: [{ role: 'item', name: 'Crown' }] }, { slot: 'ring2', name: 'Band', parts: [] }], [skill('o/a', 'Doom Bolt', 12, 12), skill('i/z', 'Item Skill', 0, 3, 'Granted by items')], { 'D/X': 1 });
+  const rows = textRows([a, b], [{ name: 'Crossroads', stars: [{ record: 'd/x' }, { record: 'd/y' }] }, { name: 'Empty', stars: [{ record: 'd/q' }] }]);
+  const row = (label: string) => rows.find((r) => r.label === label)!;
+  assert.deepEqual(row('Head').cells, [{ text: 'Crown', small: 'Runestone' }, { text: 'Crown', small: undefined }]);
+  assert.equal(row('Head').differs, true);
+  assert.deepEqual(row('Ring 2').cells.map((c) => c.text), ['', 'Band']);
+  // the same skill lines up whatever the case of the record; devotion stars are not listed as skills
+  assert.deepEqual(row('Doom Bolt').cells, [{ text: '12', small: '15 with bonuses' }, { text: '12', small: undefined }]);
+  assert.equal(rows.some((r) => r.label === 'Star'), false);
+  assert.deepEqual(row('Item Skill').cells, [{ text: '' }, { text: '3', small: 'from items' }]);
+  assert.deepEqual(row('Crossroads').cells, [{ text: 'complete' }, { text: '1 of 2' }]);
+  assert.equal(rows.some((r) => r.label === 'Empty'), false);
+  assert.deepEqual(textRows([a, a], []).filter((r) => r.differs), []);
+});
