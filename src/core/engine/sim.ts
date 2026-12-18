@@ -468,9 +468,10 @@ export function summonLines(db: GameDB, rec: Rec, level: number, src: Source, pl
     const sp = str(pet['skillName' + i]).toLowerCase();
     const sr = sp ? db.get(sp) : undefined;
     if (!sr || seen.has(sp)) continue;
-    seen.add(sp);
     const lvl = Math.round(evalEquation(pet['skillLevel' + i], vars));
-    if (lvl <= 0) continue;
+    if (!Number.isFinite(lvl) || lvl <= 0) continue;
+    // marked only once it is listed: the same ability can stand twice, at no level and then at one
+    seen.add(sp);
     const buff = db.get(str(sr.buffSkillName));
     if (!num(sr.isPetDisplayable) && !num(buff?.isPetDisplayable)) continue;
     const name = db.tag(sr.skillDisplayName) || db.tag(buff?.skillDisplayName);
