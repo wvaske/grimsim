@@ -64,8 +64,14 @@ test('an attribute is read from one place or the best of all', () => {
 
 test('skill lookup: lines that name a skill or a class, and the search over every class', async () => {
   const { allSkills, searchSkills, skillInLine, skillsNamed } = await import('../web/src/skillinfo.ts');
-  assert.deepEqual(skillInLine('+2 to Doom Bolt'), { skill: 'Doom Bolt' });
-  assert.deepEqual(skillInLine('Modifies Drain Essence'), { skill: 'Drain Essence' });
+  // a bonus line is only a skill when the name is one: "+10 to Spirit" has the same shape
+  assert.deepEqual(skillInLine('+2 to Doom Bolt'), { skill: 'Doom Bolt', sure: false });
+  assert.deepEqual(skillInLine('+10 to Spirit'), { skill: 'Spirit', sure: false });
+  assert.deepEqual(skillInLine('Modifies Drain Essence'), { skill: 'Drain Essence', sure: true });
+  // a modifier finds the skill it changes whatever the case of the record names
+  const mixed = allSkills([{ name: 'Occultist', skills: [{ record: 'O/CURSE', name: 'Curse of Frailty' }, { record: 'O/VULN', name: 'Vulnerability', parent: 'O/CURSE' }] }] as never);
+  assert.equal(mixed[1].parentName, 'Curse of Frailty');
+  assert.deepEqual(skillsNamed(mixed, 'spirit'), []);
   assert.deepEqual(skillInLine('+1 to all skills in Necromancer'), { mastery: 'Necromancer' });
   assert.equal(skillInLine('+1 to all skills'), undefined);
   assert.equal(skillInLine('+35% Chaos Damage'), undefined);
