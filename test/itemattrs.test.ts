@@ -109,3 +109,18 @@ test('compare: what each column wears, its skills and its constellations', async
   assert.equal(rows.some((r) => r.label === 'Empty'), false);
   assert.deepEqual(textRows([a, a], []).filter((r) => r.differs), []);
 });
+
+test('owned items: slot names and the rarity filter', async () => {
+  const { slotLabel, rarityOk, isMythical } = await import('../web/src/ownfilter.ts');
+  assert.equal(slotLabel({ slot: 'ring2', itemClass: 'ArmorJewelry_Ring' }), 'ring');
+  assert.equal(slotLabel({ slot: 'mainhand', itemClass: 'WeaponMelee_Sword' }), 'main hand');
+  assert.equal(slotLabel({ slot: 'offhand', itemClass: 'WeaponArmor_Shield' }), 'shield');
+  assert.equal(slotLabel({ slot: 'offhand', itemClass: 'WeaponArmor_Offhand' }), 'off hand');
+  assert.equal(slotLabel({ slot: 'head', itemClass: 'ArmorProtective_Head' }), 'head');
+  const myth = { name: "Mythical Dread Knight's Legplates", rarity: 'Legendary' };
+  const plain = { name: 'Venomskin Legwraps', rarity: 'Legendary' };
+  assert.ok(isMythical(myth) && !isMythical(plain));
+  assert.ok(rarityOk(plain, [], false) && rarityOk(plain, ['Epic', 'Legendary'], false));
+  assert.ok(!rarityOk(plain, ['Epic'], false) && !rarityOk(plain, [], true));
+  assert.ok(rarityOk(myth, ['Legendary'], true) && !rarityOk(myth, ['Epic'], true));
+});
