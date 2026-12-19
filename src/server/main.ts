@@ -236,6 +236,50 @@ async function live(id: string, asked = true): Promise<{ id: string; modified: n
   return { id, modified, stashModified, checked: w.checked, error: w.error, saves: w.saves, copies: w.copies, remote };
 }
 
+let ownedCache: { stamp: string; records: Map<string, Set<string>> } | undefined;
+/**
+ * Every database record the player's characters hold, lower case, with who holds it: items worn,
+ * in bags and stashes, and the affixes, components and augments on them. Read again when a save changes.
+ */
+function ownedRecords(): Map<string, Set<string>> {
+  const files: { file: string; shared?: string }[] = [];
+  for (const root of [config.saveDir, existsSync(REMOTE_MIRROR) ? REMOTE_MIRROR : '']) {
+    if (!root) continue;
+    for (const group of ['main', 'user']) {
+      const dir = join(root, group);
+      if (!existsSync(dir)) continue;
+      for (const d of readdirSync(dir)) if (existsSync(join(dir, d, 'player.gdc'))) files.push({ file: join(dir, d, 'player.gdc') });
+    }
+    for (const [name, label] of [['transfer.gst', 'Shared stash'], ['transfer.gsh', 'Shared stash (hardcore)']]) if (existsSync(join(root, name))) files.push({ file: join(root, name), shared: label });
+  }
+  const stamp = files.map((f) => `${f.file}:${statSync(f.file).mtimeMs}:${statSync(f.file).size}`).join('|');
+  if (ownedCache?.stamp === stamp) return ownedCache.records;
+  const records = new Map<string, Set<string>>();
+  const add = (who: string, it: { base: string; prefix: string; suffix: string; component: string; augment: string; relicBonus: string } | undefined) => {
+    if (!it?.base) return;
+    for (const r of [it.base, it.prefix, it.suffix, it.component, it.augment, it.relicBonus]) {
+      if (!r) continue;
+      const k = r.toLowerCase();
+      records.set(k, (records.get(k) ?? new Set()).add(who));
+    }
+  };
+  for (const f of files) {
+    try {
+      if (f.shared) {
+        for (const t of parseStash(readFileSync(f.file)).tabs) for (const it of t.items) add(f.shared, it);
+        continue;
+      }
+      const c = parseCharacter(readFileSync(f.file));
+      const inv = c.inventory;
+      for (const it of [...(inv ? [...inv.equipment, ...inv.weapon1, ...inv.weapon2, ...inv.sacks.flat()] : []), ...(c.stash ?? []).flatMap((t) => t.items)]) add(c.name, it);
+    } catch (e) {
+      console.warn(`owned items: cannot read ${f.file}: ${(e as Error).message}`);
+    }
+  }
+  ownedCache = { stamp, records };
+  return records;
+}
+
 /** The shared stash that goes with a character file (softcore or hardcore), when there is one. */
 function sharedStash(characterFile: string, hardcore: boolean): StashSave | undefined {
   // <save>/main/_Name/player.gdc -> <save>/transfer.gst
@@ -429,7 +473,15 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const q = await body(req);
     const problem = queryProblem(q);
     if (problem) throw new HttpError(400, problem);
-    return searchItems(items(), q as ItemQuery);
+    const mine = ownedRecords();
+    const r = searchItems(items(), q as ItemQuery, mine);
+    // who holds each of the items shown
+    const owned: Record<string, string[]> = {};
+    for (const e of r.items) {
+      const by = mine.get(e.record.toLowerCase());
+      if (by) owned[e.record] = [...by];
+    }
+    return { ...r, owned };
   }
   if (p === '/api/items/skills') return skillOptions(items());
   if (p === '/api/items/attrs') return attrOptions(items());

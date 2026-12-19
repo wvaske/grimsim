@@ -427,3 +427,6 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .priority .banner { margin: 8px 0 0; }
 .points.moved { color: var(--warn); }
 .compare .colmeta.moved { color: var(--warn); font-weight: normal; white-space: normal; }
+
+.ownedby { color: var(--good, #7fbf7f); }
+.ownedonly { margin-top: 10px; }

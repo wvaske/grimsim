@@ -78,6 +78,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const [types, setTypes] = useKept<string[]>(k('types'), [], Array.isArray);
   const [rarities, setRarities] = useKept<string[]>(k('rarities'), [], Array.isArray);
   const [sources, setSources] = useKept<string[]>(k('sources'), [], Array.isArray);
+  const [owned, setOwned] = useKept(k('owned'), false, (v) => typeof v === 'boolean');
   const [minLevel, setMinLevel] = useKept(k('minLevel'), '', (v) => typeof v === 'string');
   const [maxLevel, setMaxLevel] = useKept(k('maxLevel'), '', (v) => typeof v === 'string');
   const [keptRows, setRows] = useKept<AttrRow[]>(k('rows'), [], Array.isArray);
@@ -89,7 +90,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   /** "" for the usual order, "level", "name", "skills" or "attr:<row number>". */
   const [sortBy, setSortBy] = useKept(k('sortBy'), '', (v) => typeof v === 'string');
   const [asc, setAsc] = useKept(k('asc'), false, (v) => typeof v === 'boolean');
-  const [result, setResult] = useState<{ total: number; items: ItemEntry[] }>();
+  const [result, setResult] = useState<{ total: number; items: ItemEntry[]; owned?: Record<string, string[]> }>();
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -112,6 +113,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       types: fixedTypes ?? types,
       rarities,
       sources,
+      owned: owned || undefined,
       minLevel: number(minLevel),
       maxLevel: number(maxLevel),
       attrs,
@@ -119,7 +121,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       sort,
       limit: 150,
     };
-  }, [text, types, fixedTypes, rarities, sources, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
+  }, [text, types, fixedTypes, rarities, sources, owned, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
   useEffect(() => {
     let stale = false;
     const t = setTimeout(() => {
@@ -149,6 +151,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setTypes([]);
     setRarities([]);
     setSources([]);
+    setOwned(false);
     setMinLevel('');
     setMaxLevel('');
     setRows([]);
@@ -156,7 +159,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setSortBy('');
     setAsc(false);
   };
-  const filtered = !!(text || types.length || rarities.length || sources.length || minLevel || maxLevel || rows.length || skills.length);
+  const filtered = !!(text || types.length || rarities.length || sources.length || owned || minLevel || maxLevel || rows.length || skills.length);
 
   const shown = (query.attrs ?? []).filter((f) => f.mode !== 'not');
   const wanted = (query.skills ?? []).filter((f) => f.mode !== 'not').map((f) => f.name);
@@ -194,6 +197,10 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
             </button>
           ))}
         </div>
+        <label className="picker ownedonly" title="Things your characters hold: worn, in a bag or a stash, or on such an item (an affix, a component, an augment). From every game save the app can see, and the shared stash.">
+          <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
+          <span>Owned: only what my characters have</span>
+        </label>
         <h4>Required level</h4>
         <div className="lvl">
           <input inputMode="numeric" placeholder="min" aria-label="Lowest level" value={minLevel} onChange={(e) => setMinLevel(e.target.value.replace(/\D/g, ''))} />
@@ -349,6 +356,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
               {e.bitmap && <img className="art" src={tex(e.bitmap)} alt="" loading="lazy" />}
               <h3 className={'rarity-' + e.rarity.toLowerCase()}>{e.name}</h3>
               {e.set && <div className="meta">{e.set}</div>}
+              {result.owned?.[e.record] && <div className="meta ownedby">Owned: {result.owned[e.record].join(', ')}</div>}
               {shown.length > 0 && (
                 <div className="hit">
                   {shown.map((s, i) => {
