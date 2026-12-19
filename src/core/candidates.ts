@@ -59,8 +59,8 @@ function placements(cls: string, build: Build, db: GameDB): Partial<Record<Slot,
   if (ARMOR_SLOT[cls]) return [{ [ARMOR_SLOT[cls]]: 'item' }];
   if (cls === 'ArmorJewelry_Ring') return [{ ring1: 'item' }, { ring2: 'item' }];
   if (/^Weapon(Melee|Hunting)_/.test(cls)) return [twoHanded(cls) ? { mainhand: 'item', offhand: null } : { mainhand: 'item' }];
-  // a shield or off-hand needs a free second hand
-  if (/^WeaponArmor_/.test(cls)) return twoHanded(classOf(db, build.equipment.mainhand?.base)) ? [] : [{ offhand: 'item' }];
+  // a shield or off-hand needs a free second hand: a two-handed weapon comes off for it
+  if (/^WeaponArmor_/.test(cls)) return [twoHanded(classOf(db, build.equipment.mainhand?.base)) ? { offhand: 'item', mainhand: null } : { offhand: 'item' }];
   return [];
 }
 

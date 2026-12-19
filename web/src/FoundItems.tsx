@@ -1,4 +1,5 @@
 import { Fragment, useContext, useEffect, useMemo, useState } from 'react';
+import { RARITIES, rarityOk, slotLabel } from './ownfilter.ts';
 import { TabActive, usePins } from './pins.ts';
 import { SkillLine } from './SkillTip.tsx';
 import type { Candidate, Candidates, Metrics } from '../../src/core/candidates.ts';
@@ -46,7 +47,7 @@ export function movesText(moves: { fromName: string; toName: string; points: num
   return [...m].map(([k, n]) => `${n} ${k}`).join(', ');
 }
 
-const slotName = (c: Candidate) => c.item.slot.replace(/\d$/, '');
+const slotName = (c: Candidate) => slotLabel(c.item);
 function sortValue(c: Candidate, now: Metrics, k: SortKey): number | string {
   switch (k) {
     case 'score':
@@ -105,6 +106,8 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
   const [hideWorse, setHideWorse] = useState(!only && !forSlot);
   const [mySkills, setMySkills] = useState(false);
   const [text, setText] = useState('');
+  const [rarities, setRarities] = useState<string[]>([]);
+  const [mythical, setMythical] = useState(false);
   const [shown, setShown] = useState<string>();
   /** A hidden tab keeps its list but does not ask for a new one until it is opened again. */
   const active = useContext(TabActive);
@@ -139,9 +142,9 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
     // every word must be somewhere on the item: its name, its parts and their lines, where it lies
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     const hay = (c: Candidate) => [c.item.name, c.item.rarity, c.item.set ?? '', ...c.places, ...c.skillBonuses, ...c.item.parts.flatMap((p) => [p.name, ...p.lines])].join('\n').toLowerCase();
-    const kept = res.items.filter((c) => (!words.length || ((h) => words.every((w) => h.includes(w)))(hay(c))) && (!only || only(c)) && (!slot || slotName(c) === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse') && (!mySkills || c.skillBonuses.length > 0));
+    const kept = res.items.filter((c) => (!words.length || ((h) => words.every((w) => h.includes(w)))(hay(c))) && (!only || only(c)) && rarityOk(c.item, rarities, mythical) && (!slot || slotName(c) === slot) && (!where || c.places.some((p) => p.startsWith(where))) && (!hideWorse || c.verdict !== 'worse') && (!mySkills || c.skillBonuses.length > 0));
     return sortRows(kept, sort, (c, k) => sortValue(c, res.now, k));
-  }, [res, sort, slot, where, hideWorse, mySkills, only, text]);
+  }, [res, sort, slot, where, hideWorse, mySkills, only, text, rarities, mythical]);
 
   const slots = [...new Set((res?.items ?? []).map(slotName))].sort();
   const key = (c: Candidate) => c.id;
@@ -192,6 +195,16 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
               </select>
             </label>
             )}
+            <div className="chips" role="group" aria-label="Rarity">
+              {RARITIES.map((r) => (
+                <button key={r} className={(rarities.includes(r) ? 'on ' : '') + 'rarity-' + r.toLowerCase()} aria-pressed={rarities.includes(r)} onClick={() => setRarities(rarities.includes(r) ? rarities.filter((x) => x !== r) : [...rarities, r])}>
+                  {r}
+                </button>
+              ))}
+              <button className={mythical ? 'on' : ''} aria-pressed={mythical} title="Only the Mythical versions of items" onClick={() => setMythical(!mythical)}>
+                Mythical
+              </button>
+            </div>
             <label className="picker">
               <span>Where</span>
               <select value={where} onChange={(e) => setWhere(e.target.value)}>

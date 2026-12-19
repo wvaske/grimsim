@@ -44,7 +44,7 @@ test('items in bags and stash are tried on the build', { skip: !existsSync(`${GA
     assert.deepEqual(c.after, metricsOf(simulate(db, next)), c.item.name);
     assert.ok(c.places.length > 0);
   }
-  // a two-handed weapon takes both hands; a shield is not offered while one is held
+  // a two-handed weapon takes both hands; a shield or off-hand is offered while one is held, and takes it off
   const twoHander = r.items.find((c) => /2h$/i.test(c.item.itemClass));
   if (twoHander) assert.equal(twoHander.equip.offhand, build.equipment.offhand ? null : undefined);
   if (twoHander) {
@@ -52,7 +52,13 @@ test('items in bags and stash are tried on the build', { skip: !existsSync(`${GA
     Object.assign(holding.equipment, { mainhand: twoHander.equip.mainhand });
     delete holding.equipment.offhand;
     const again = await candidates(db, holding, found);
-    assert.ok(!again.items.some((c) => /^WeaponArmor_/.test(c.item.itemClass)));
+    const second = again.items.filter((c) => /^WeaponArmor_/.test(c.item.itemClass));
+    // at least as many as before: the one that was held is now only owned
+    assert.ok(second.length >= r.items.filter((c) => /^WeaponArmor_/.test(c.item.itemClass)).length);
+    for (const c of second) {
+      assert.equal(c.equip.mainhand, null, c.item.name);
+      assert.deepEqual(c.replaced.map((i) => i.slot).sort(), ['mainhand']);
+    }
   }
   // what is replaced is given as worn now; skill bonuses are only those to skills with points
   for (const c of r.items) assert.deepEqual(c.replaced.map((i) => i.name), c.replaces);
