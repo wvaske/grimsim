@@ -36,7 +36,7 @@ const pins = new PinStore(resolve(process.env.GRIMSIM_PINS ?? 'data/pins.json'))
 /** A copy of the record the watcher keeps on the game's machine, when there is one. */
 const watcher = new WatcherMirror(resolve('.cache/remote-watch/items.jsonl'));
 const WATCHER_EVERY = 60 * 1000;
-const joined = new Map<string, { stamp: string; ledger: Ledger }>();
+const joined = new Map<string, { stamp: string; ledger: Ledger; watcher: number }>();
 /**
  * A character's item record. For a save on the other machine with a watcher there: the app's own
  * record up to where the watcher's begins, then the watcher's, which misses no save.
@@ -49,10 +49,13 @@ function recordOf(id: string): { ledger: Ledger; watcher: number } {
   const stamp = `${watcher.version}:${own.stamp}:${own.events.length}:${entry.name}:${entry.hardcore}`;
   let j = joined.get(id);
   if (j?.stamp !== stamp) {
-    j = { stamp, ledger: joinLedgers(own, ledgerFromWatcher(watcher.lines, entry)) };
+    const theirs = ledgerFromWatcher(watcher.lines, entry);
+    // the newest save the fetched record tells of: what the app saw after it stands until the record catches up
+    const through = watcher.lines.reduce((a, l) => Math.max(a, l.t), 0);
+    j = { stamp, ledger: joinLedgers(own, theirs, through), watcher: theirs.started };
     joined.set(id, j);
   }
-  return { ledger: j.ledger, watcher: watcher.lines.find((l) => l.what === 'start')?.t ?? watcher.lines[0].t };
+  return { ledger: j.ledger, watcher: j.watcher };
 }
 const MAX_BODY = 2 * 1024 * 1024;
 
