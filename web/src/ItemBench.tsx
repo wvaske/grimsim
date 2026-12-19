@@ -93,6 +93,8 @@ export function ItemBench({ entry, startRolled, build, sim, chars, charId, onClo
 
   // the item, as rolled, tried on the character
   useEffect(() => {
+    // what was tried before is for another slot or another roll
+    setTrial(undefined);
     if (!build || !slot) return;
     const mine = ++seq.current;
     const next = structuredClone(build);
@@ -207,6 +209,10 @@ function AddToSave({ entry, rolled, info, fullName, chars, charId }: { entry: It
       })
       .catch((e) => setError((e as Error).message));
   };
+  // the list of characters can arrive after the item was opened
+  useEffect(() => {
+    if (!real.some((c) => c.id === to) && real.length) setTo(real.find((c) => c.id === charId)?.id ?? real[0].id);
+  }, [real.map((c) => c.id).join('|')]);
   useEffect(load, [to]);
   useEffect(() => setAsking(false), [to, place, rolled.prefix, rolled.suffix, stack]);
 

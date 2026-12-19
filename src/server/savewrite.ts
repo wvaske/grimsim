@@ -5,7 +5,7 @@ import { addItem, freeCells, type Place, type SizeOf } from '../core/save/insert
 import { parseCharacter, parseStash, type CharacterSpans, type ItemSpan } from '../core/save/parse.ts';
 import type { SaveItem } from '../core/save/types.ts';
 import type { SshSource } from './config.ts';
-import { gameRunning, pullFiles, replaceRemote } from './ssh.ts';
+import { gameRunning, gameRunningHere, pullFiles, replaceRemote } from './ssh.ts';
 
 /**
  * Writing to game saves. This is the only code in the app that does. Every write: reads the file
@@ -73,7 +73,7 @@ export async function addToSave(target: Target, place: Place, item: SaveItem, si
   if (target.ssh) {
     if (await gameRunning(target.ssh)) throw new Error('Grim Dawn is running on the other machine. Quit to the desktop there first: the game keeps its saves in memory and would write over the change.');
     await pullFiles(target.ssh, [target.rel], target.root);
-  }
+  } else if (await gameRunningHere()) throw new Error('Grim Dawn is running on this machine. Quit to the desktop first: the game keeps its saves in memory and would write over the change.');
   const old = readFileSync(file);
   const added = addItem(old, place, item, sizeOf);
   const when = stamp();

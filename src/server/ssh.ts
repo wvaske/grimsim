@@ -162,3 +162,14 @@ export function replaceCommand(file: string, incoming: string, backup: string, w
   ];
   return steps.join(' && ');
 }
+
+/** Whether Grim Dawn is running on this machine. When that cannot be found out, the answer is no. */
+export async function gameRunningHere(): Promise<boolean> {
+  try {
+    if (process.platform === 'win32') return /grim dawn\.exe/i.test(await run('tasklist', ['/fo', 'csv', '/nh']));
+    return (await run('pgrep', ['-fi', '[G]rim [D]awn.exe'])).trim() !== '';
+  } catch {
+    // pgrep answers with an error when nothing matches
+    return false;
+  }
+}

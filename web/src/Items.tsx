@@ -430,7 +430,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                   <button className={'ghost pin' + (pins.has(e.record) ? ' on' : '')} aria-pressed={pins.has(e.record)} title="Pinned items are marked when you find them: on the Live tab and among the items you own" onClick={() => void pins.toggle(e.record).catch((x) => setError((x as Error).message))}>
                     {pins.has(e.record) ? '★ Pinned' : '☆ Pin'}
                   </button>
-                  {onBench && e.type !== 'prefix' && e.type !== 'suffix' && (
+                  {onBench && e.type !== 'prefix' && e.type !== 'suffix' && e.type !== 'augment' && (
                     <>
                       <button className="pick" title="Beside what the character wears in that slot" onClick={() => onBench(e, false)}>
                         Compare

@@ -572,12 +572,10 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const suffix = (it.suffix ?? '').toLowerCase();
     if (prefix && !info.prefixes.some((a) => a.record === prefix)) throw new HttpError(400, 'no drop of this item has that prefix');
     if (suffix && !info.suffixes.some((a) => a.record === suffix)) throw new HttpError(400, 'no drop of this item has that suffix');
-    if (prefix || suffix) {
-      try {
-        rollDrop(d, known.record, { prefix: prefix || 'none', suffix: suffix || 'none' });
-      } catch {
-        throw new HttpError(400, 'no drop of this item has that prefix and suffix together');
-      }
+    try {
+      rollDrop(d, known.record, { prefix: prefix || 'none', suffix: suffix || 'none' });
+    } catch {
+      throw new HttpError(400, prefix || suffix ? 'no drop of this item has that prefix and suffix together' : 'no drop of this item comes without a prefix or suffix: roll it first');
     }
     const stack = it.stack === undefined ? 1 : it.stack;
     if (!Number.isInteger(stack) || (stack as number) < 1 || (stack as number) > info.maxStack) throw new HttpError(400, `the stack has to be from 1 to ${info.maxStack}`);
