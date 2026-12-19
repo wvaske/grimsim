@@ -122,7 +122,7 @@ export function remoteTail(src: SshSource, path: string, offset: number): Promis
 /** Whether Grim Dawn is running on the other machine. A running game holds its saves in memory and writes over the files. */
 export async function gameRunning(src: SshSource): Promise<boolean> {
   // the bracket keeps the search from finding its own command line
-  const out = await run('ssh', [...options(src, '-p'), target(src), `pgrep -fi '[G]rim Dawn' >/dev/null && echo yes || echo no`]);
+  const out = await run('ssh', [...options(src, '-p'), target(src), `pgrep -fi '[G]rim [D]awn' >/dev/null && echo yes || echo no`]);
   return out.trim() !== 'no';
 }
 
@@ -151,7 +151,9 @@ export async function replaceRemote(src: SshSource, rel: string, local: string, 
 export function replaceCommand(file: string, incoming: string, backup: string, was: string, checkGame = true): string {
   const steps = [
     `f=${quote(file)}; n=${quote(incoming)}; b=${quote(backup)}; trap 'rm -f -- "$n"' EXIT; true`,
-    ...(checkGame ? [`{ ! pgrep -fi '[G]rim Dawn' >/dev/null || { echo 'Grim Dawn is running there' >&2; exit 4; }; }`] : []),
+    // nothing else in this command may spell the game's name, or the search would find the command itself;
+    // a save folder with the name in its path therefore reads as the game running, and the write is refused
+    ...(checkGame ? [`{ ! pgrep -fi '[G]rim [D]awn' >/dev/null || { echo 'the game is running there' >&2; exit 4; }; }`] : []),
     `{ [ "$(sha256sum < "$f" | cut -d' ' -f1)" = ${was} ] || { echo 'the save changed while this was being prepared' >&2; exit 3; }; }`,
     `mkdir -p -- "$(dirname -- "$b")" && cp -p -- "$f" "$b"`,
     `{ cmp -s -- "$f" "$b" || { echo 'the backup copy could not be made' >&2; exit 5; }; }`,
