@@ -22,6 +22,11 @@ import { PinStore } from './pins.ts';
 import { goneItems, liveRecord, updateLedger, type Ledger } from '../core/ledger.ts';
 import { joinLedgers, ledgerFromWatcher } from '../core/watcherlog.ts';
 import { WatcherMirror } from './watchrecord.ts';
+import { rollDrop, rollInfo } from '../core/roll.ts';
+import { blankItem, type Place } from '../core/save/insert.ts';
+import { texSize } from '../core/tex.ts';
+import { str } from '../core/gamedb.ts';
+import { addToSave, places } from './savewrite.ts';
 
 let config = loadConfig();
 let db: GameDB | undefined;
@@ -58,6 +63,37 @@ function recordOf(id: string): { ledger: Ledger; watcher: number } {
   return { ledger: j.ledger, watcher: j.watcher };
 }
 const MAX_BODY = 2 * 1024 * 1024;
+/** Copies of save files as they were before the app changed them. Not in git. */
+const BACKUPS = resolve(process.env.GRIMSIM_BACKUPS ?? 'data/backups');
+
+const sizes = new Map<string, [number, number] | undefined>();
+/** How many inventory cells an item takes, from its picture (32 pixels a cell). */
+function itemSize(base: string): [number, number] | undefined {
+  const k = base.toLowerCase();
+  if (!sizes.has(k)) {
+    const r = db?.get(k);
+    const bitmap = r && ['bitmap', 'relicBitmap', 'artifactBitmap', 'artifactFormulaBitmapName', 'noteBitmap', 'emptyBitmap'].map((f) => str(r[f])).find(Boolean);
+    let size: [number, number] | undefined;
+    try {
+      const d = bitmap ? assets?.read(bitmap) : undefined;
+      if (d) {
+        const t = texSize(d);
+        size = [Math.max(1, Math.round(t.width / 32)), Math.max(1, Math.round(t.height / 32))];
+      }
+    } catch {
+      // no readable picture: the size stays unknown
+    }
+    sizes.set(k, size);
+  }
+  return sizes.get(k);
+}
+
+/** Why this caller may not write to game saves, or undefined when it may. */
+function saveEditProblem(req: IncomingMessage): string | undefined {
+  if (config.saveEdits !== true) return 'Writing to game saves is off. To allow it, set "saveEdits": true in grimsim.config.json and restart.';
+  return sourcesChangeProblem({ from: req.socket.remoteAddress ?? '', host: req.headers.host ?? '', origin: req.headers.origin }, config)?.replace(/Sources can(not)? (only )?be changed/, 'Game saves can$1 $2be written');
+}
+
 
 let itemIndex: ItemEntry[] | undefined;
 let assets: Assets | undefined;
@@ -497,6 +533,62 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
       if (by) owned[e.record] = [...by];
     }
     return { ...r, owned };
+  }
+  if (p === '/api/roll/info') return rollInfo(needDb(), url.searchParams.get('record') ?? '');
+  if (p === '/api/roll' && req.method === 'POST') {
+    const sent = (await body(req)) as { record?: unknown; prefix?: unknown; suffix?: unknown };
+    for (const k of ['prefix', 'suffix'] as const) if (sent[k] !== undefined && typeof sent[k] !== 'string') throw new HttpError(400, `${k} must be a string`);
+    if (typeof sent.record !== 'string') throw new HttpError(400, 'record must be a string');
+    try {
+      return rollDrop(needDb(), sent.record, { prefix: sent.prefix as string | undefined, suffix: sent.suffix as string | undefined });
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+  }
+  if (p === '/api/save/places') {
+    const entry = listCharacters().find((c) => c.id === url.searchParams.get('id'));
+    if (!entry) throw new HttpError(404, 'unknown character');
+    const size = itemSize(url.searchParams.get('record') ?? '');
+    if (!size) throw new HttpError(400, 'the size of that item is not known');
+    return { places: places(entry.file, join(dirname(dirname(dirname(entry.file))), entry.hardcore ? 'transfer.gsh' : 'transfer.gst'), size, itemSize), problem: saveEditProblem(req) };
+  }
+  if (p === '/api/save/add' && req.method === 'POST') {
+    const problem = saveEditProblem(req);
+    if (problem) throw new HttpError(403, problem);
+    const sent = (await body(req)) as { id?: unknown; place?: { kind?: unknown; index?: unknown }; item?: { base?: unknown; prefix?: unknown; suffix?: unknown; stack?: unknown } };
+    const entry = listCharacters().find((c) => c.id === sent.id);
+    if (!entry) throw new HttpError(404, 'unknown character');
+    const kind = sent.place?.kind;
+    const index = sent.place?.index;
+    if ((kind !== 'bag' && kind !== 'stash' && kind !== 'shared') || !Number.isInteger(index) || (index as number) < 0) throw new HttpError(400, 'no such place');
+    const it = sent.item ?? {};
+    if (typeof it.base !== 'string' || (it.prefix !== undefined && typeof it.prefix !== 'string') || (it.suffix !== undefined && typeof it.suffix !== 'string')) throw new HttpError(400, 'the item is not well formed');
+    const d = needDb();
+    // only what the game itself hands out: an item of the item list, with affixes a drop of it can have
+    const known = items().find((e) => e.record.toLowerCase() === (it.base as string).toLowerCase());
+    if (!known || known.type === 'prefix' || known.type === 'suffix' || known.type === 'augment') throw new HttpError(400, 'that is not an item that can be added');
+    const info = rollInfo(d, known.record);
+    const prefix = (it.prefix ?? '').toLowerCase();
+    const suffix = (it.suffix ?? '').toLowerCase();
+    if (prefix && !info.prefixes.some((a) => a.record === prefix)) throw new HttpError(400, 'no drop of this item has that prefix');
+    if (suffix && !info.suffixes.some((a) => a.record === suffix)) throw new HttpError(400, 'no drop of this item has that suffix');
+    try {
+      rollDrop(d, known.record, { prefix: prefix || 'none', suffix: suffix || 'none' });
+    } catch {
+      throw new HttpError(400, prefix || suffix ? 'no drop of this item has that prefix and suffix together' : 'no drop of this item comes without a prefix or suffix: roll it first');
+    }
+    const stack = it.stack === undefined ? 1 : it.stack;
+    if (!Number.isInteger(stack) || (stack as number) < 1 || (stack as number) > info.maxStack) throw new HttpError(400, `the stack has to be from 1 to ${info.maxStack}`);
+    const root = entry.source === 'ssh' ? REMOTE_MIRROR : config.saveDir;
+    if (entry.source === 'ssh' && !config.ssh) throw new HttpError(400, 'No SSH source configured.');
+    const rel = kind === 'shared' ? (entry.hardcore ? 'transfer.gsh' : 'transfer.gst') : entry.id.replace(/^\w+:/, '') + '/player.gdc';
+    try {
+      const done = await addToSave({ root, rel, ssh: entry.source === 'ssh' ? config.ssh : undefined }, { kind, index } as Place, blankItem(str(d.get(known.record)?._path) || known.record, { prefix, suffix, stack: stack as number }), itemSize, BACKUPS);
+      console.log(`save edit: added ${known.record} to ${entry.id} ${kind} ${index}; old file kept at ${done.backup}`);
+      return { ok: true, name: known.name, x: done.item.x, y: done.item.y, seed: done.item.seed, backup: done.backup, remoteBackup: done.remoteBackup };
+    } catch (e) {
+      throw new HttpError(409, (e as Error).message);
+    }
   }
   if (p === '/api/items/skills') return skillOptions(items());
   if (p === '/api/items/attrs') return attrOptions(items());

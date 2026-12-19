@@ -118,3 +118,58 @@ export function remoteTail(src: SshSource, path: string, offset: number): Promis
     });
   });
 }
+
+/** Whether Grim Dawn is running on the other machine. A running game holds its saves in memory and writes over the files. */
+export async function gameRunning(src: SshSource): Promise<boolean> {
+  // the bracket keeps the search from finding its own command line
+  const out = await run('ssh', [...options(src, '-p'), target(src), `pgrep -fi '[G]rim [D]awn' >/dev/null && echo yes || echo no`]);
+  return out.trim() !== 'no';
+}
+
+/**
+ * Put `local` in place of a save file (relative to the save directory) on the other machine.
+ * The file there has to still be the one with hash `was` (sha256), and the game must not be
+ * running; a copy of the old file is kept in `backupDir` (relative to the home folder there).
+ * The new file arrives beside the old one and is moved over it in one step.
+ */
+export async function replaceRemote(src: SshSource, rel: string, local: string, was: string, backupDir: string): Promise<void> {
+  if (!/^[\w .()\/-]+$/.test(rel) || rel.split('/').includes('..') || !/^[\w.\/-]+$/.test(backupDir) || !/^[0-9a-f]{64}$/.test(was)) throw new Error('invalid save path');
+  const file = `${src.saveDir.replace(/\/+$/, '')}/${rel}`;
+  const incoming = `${file}.grimsim-new`;
+  const backup = `${backupDir}/${rel}`;
+  try {
+    await run('scp', [...options(src, '-P'), '-q', local, `${target(src)}:${incoming}`]);
+  } catch (e) {
+    // a copy that broke off half way is not left beside the save
+    await run('ssh', [...options(src, '-p'), target(src), `rm -f -- ${quote(incoming)}`]).catch(() => undefined);
+    throw e;
+  }
+  await run('ssh', [...options(src, '-p'), target(src), replaceCommand(file, incoming, backup, was)]);
+}
+
+/** The shell command of `replaceRemote`: every step has to hold for the next to run, and the incoming file never stays behind. */
+export function replaceCommand(file: string, incoming: string, backup: string, was: string, checkGame = true): string {
+  const steps = [
+    `f=${quote(file)}; n=${quote(incoming)}; b=${quote(backup)}; trap 'rm -f -- "$n"' EXIT; true`,
+    // nothing else in this command may spell the game's name, or the search would find the command itself;
+    // a save folder with the name in its path therefore reads as the game running, and the write is refused
+    ...(checkGame ? [`{ ! pgrep -fi '[G]rim [D]awn' >/dev/null || { echo 'the game is running there' >&2; exit 4; }; }`] : []),
+    `{ [ "$(sha256sum < "$f" | cut -d' ' -f1)" = ${was} ] || { echo 'the save changed while this was being prepared' >&2; exit 3; }; }`,
+    `mkdir -p -- "$(dirname -- "$b")" && cp -p -- "$f" "$b"`,
+    `{ cmp -s -- "$f" "$b" || { echo 'the backup copy could not be made' >&2; exit 5; }; }`,
+    `chmod --reference="$f" -- "$n"`,
+    `mv -f -- "$n" "$f"`,
+  ];
+  return steps.join(' && ');
+}
+
+/** Whether Grim Dawn is running on this machine. When that cannot be found out, the answer is no. */
+export async function gameRunningHere(): Promise<boolean> {
+  try {
+    if (process.platform === 'win32') return /grim dawn\.exe/i.test(await run('tasklist', ['/fo', 'csv', '/nh']));
+    return (await run('pgrep', ['-fi', '[G]rim [D]awn.exe'])).trim() !== '';
+  } catch {
+    // pgrep answers with an error when nothing matches
+    return false;
+  }
+}

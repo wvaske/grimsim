@@ -62,6 +62,20 @@ The item database covers every item, affix, component and augment.
 - **Where it comes from**: random drop, a specific creature, hero, boss or nemesis, chest, vendor, faction, or crafted. The sources are traced through the game's loot tables and listed on each item by name.
 - **Pins**: pin anything you are after. A pinned item is marked wherever your own items are listed and in the Live tab when it turns up.
 - Point at any skill bonus on an item to see the skill's class, description and what one point does.
+- **Compare**: any item beside what the open character wears in that slot, line against line, with what it does to damage, health and resistances.
+
+### Roll a drop, and add it to a save
+
+**Roll a drop** on any item rolls it the way the game drops it. The game's loot tables say, for each item, how often a drop comes plain, with a magic or rare prefix, a suffix or both, and which affixes those can be at the item's level; an item in several tables gets the mean of them. Each affix is listed with the chance that a drop has it. Choose a prefix or a suffix to hold the roll to it: the other side is still rolled, among the drops that have yours. Unique items and components have no affixes, so a drop of one is the item as it is.
+
+A roll can be **added to a save**: a character's bag or stash tab, or the shared stash. Only what a drop can be is accepted: an affix the loot tables never give the item is turned down. This is the only thing in the app that writes to game saves, and it is off until you set `"saveEdits": true` in `grimsim.config.json` (the web page cannot set it). Each write:
+
+- refuses while Grim Dawn runs on the machine the save is on (the game would write over it),
+- changes only the one bag or tab: every other byte of the file stays as the game wrote it,
+- reads the new file back and checks it holds exactly what the old one did, plus the item,
+- keeps a copy of the old file in `data/backups/` (and, for a save on another machine, there in `~/.local/share/grimsim/backups/`) before putting the new one in place.
+
+The numbers on the item (each stat's roll within its range) come from the item's seed, which is picked at random; the app cannot yet say what a seed will roll. With Steam Cloud, Steam may ask which copy to keep the next time the game starts: keep the local one.
 
 ### Compare builds
 
@@ -96,7 +110,7 @@ Open http://127.0.0.1:4777, press **Sources**, and set:
 
 ### Saves on another machine
 
-Remote saves use your system's `ssh` and `scp`, so host aliases and keys from `~/.ssh/config` work. Files are copied read-only into `.cache/remote-save`; nothing is written on the other machine.
+Remote saves use your system's `ssh` and `scp`, so host aliases and keys from `~/.ssh/config` work. Files are copied read-only into `.cache/remote-save`. Nothing is written on the other machine unless you turn on adding items to saves (see "Roll a drop, and add it to a save").
 
 ### Opening it from another computer
 
@@ -117,6 +131,7 @@ Everything the app writes stays on the machine it runs on, under folders that gi
 | `data/record/` | The Live tab's item record, one file per character |
 | `data/pins.json` | Pinned items |
 | `.cache/remote-save/` | Copies of saves fetched over SSH |
+| `data/backups/` | Save files as they were before an item was added to them |
 
 ## Accuracy
 
@@ -137,9 +152,9 @@ The formulas come from the game database where it has them (`combatformulas.dbr`
 
 ## Not built yet
 
-- Item roll quality
+- Item roll quality: what a seed rolls on each stat
 - Stash management and moving items between stashes
-- Editing saves (putting back an item you sold, for example)
+- More save editing: putting back an item you sold from the item record, adding a component or augment to an added item, ascended affixes
 - Skill priority beyond over-cap points: taking points from low-priority skills to feed higher ones
 
 ## Development

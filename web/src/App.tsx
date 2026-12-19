@@ -20,6 +20,7 @@ import { SortTh, useSort } from './SortTh.tsx';
 import { sortRows } from './sorting.ts';
 import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { Live } from './Live.tsx';
+import { ItemBench } from './ItemBench.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
 
@@ -60,6 +61,8 @@ export function App() {
   const [chars, setChars] = useState<CharEntry[]>([]);
   const [id, setId] = useState<string>();
   const [data, setData] = useState<CharacterResponse>();
+  // an item of the item database opened to compare, roll or add to a save
+  const [bench, setBench] = useState<{ entry: ItemEntry; roll: boolean }>();
   const [tab, setTabNow] = useState<Tab>(() => readKept<Tab>('grimsim.tab', 'Overview', (v) => (TABS as readonly unknown[]).includes(v)));
   /** Tabs that have been opened: they stay as they were left, hidden, until they are opened again. */
   const [seen, setSeen] = useState<Set<Tab>>(() => new Set([tab]));
@@ -397,7 +400,12 @@ export function App() {
           {pane('Debuffs', () => <Debuffs sim={sim} />)}
           {pane('All stats', () => <AllStats sim={sim} />)}
           {pane('Live', () => <Live chars={chars} currentId={id} />)}
-          {pane('Item database', () => <Items keep="grimsim.items" />)}
+          {pane('Item database', () => (
+            <>
+              <Items keep="grimsim.items" onBench={(entry, roll) => setBench({ entry, roll })} />
+              {bench && <ItemBench key={bench.entry.record} entry={bench.entry} startRolled={bench.roll} build={data?.build} sim={sim} chars={chars} charId={id} onClose={() => setBench(undefined)} />}
+            </>
+          ))}
         </main>
       )}
     </div>

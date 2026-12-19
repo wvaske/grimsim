@@ -430,3 +430,10 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 
 .ownedby { color: var(--good, #7fbf7f); }
 .ownedonly { margin-top: 10px; }
+.bench h4 { margin: 14px 0 6px; }
+.bench .title .art { height: 32px; vertical-align: middle; }
+.bench .rollrow { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 6px 0; }
+.bench .rollrow select { max-width: 260px; }
+.bench .rollrow input[type='number'] { width: 60px; }
+.bench .banner { margin: 8px 0; }
+.banner.good { border-left-color: var(--good, #5a5); }
