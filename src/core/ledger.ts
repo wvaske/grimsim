@@ -218,6 +218,10 @@ export interface LiveRecord {
   events: RecordEvent[];
   /** Changes left out because there were too many. */
   more: number;
+  /** From this time on the record is the one the watcher on the game's machine keeps, which sees every save. */
+  watcher?: number;
+  /** Why that watcher's record could not be fetched just now. */
+  watcherError?: string;
 }
 
 const MAX_EVENTS = 2000;
