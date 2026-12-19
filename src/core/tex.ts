@@ -82,6 +82,12 @@ function decodeDxt(d: Buffer, off: number, w: number, h: number, kind: 1 | 3 | 5
   return out;
 }
 
+/** Width and height of a .tex file, from its header alone. */
+export function texSize(d: Buffer): { width: number; height: number } {
+  if (d.length < 12 + 128 || d.toString('latin1', 0, 3) !== 'TEX' || d.toString('latin1', 12, 15) !== 'DDS') throw new Error('not a TEX file');
+  return { width: d.readUInt32LE(28), height: d.readUInt32LE(24) };
+}
+
 /** Decode a Grim Dawn .tex file (a small header around a DDS image) to RGBA. Only the largest mip level is read. */
 export function decodeTex(d: Buffer): Image {
   if (d.length < 12 + 128 || d.toString('latin1', 0, 3) !== 'TEX') throw new Error('not a TEX file');

@@ -26,6 +26,8 @@ export interface Config {
   remoteSources?: boolean;
   /** Extra names the app is reached by that may be used to change Sources (addresses and localhost always may). */
   trustedHosts?: string[];
+  /** Allow the app to write to game saves (add an item). Off by default; can only be set in the config file. */
+  saveEdits?: boolean;
 }
 
 const FILE = resolve(process.env.GRIMSIM_CONFIG ?? 'grimsim.config.json');

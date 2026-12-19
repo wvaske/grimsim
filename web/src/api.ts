@@ -6,6 +6,24 @@ import type { Candidates } from '../../src/core/candidates.ts';
 import type { OverCap, SkillMove } from '../../src/core/priority.ts';
 import type { LiveRecord } from '../../src/core/ledger.ts';
 import type { Pin } from '../../src/server/pins.ts';
+import type { RollInfo } from '../../src/core/roll.ts';
+import type { Place } from '../../src/core/save/insert.ts';
+
+export interface SavePlace {
+  place: Place;
+  label: string;
+  /** How many places in it the item could go. */
+  room: number;
+}
+export interface SaveAdded {
+  ok: boolean;
+  name: string;
+  x: number;
+  y: number;
+  seed: number;
+  backup: string;
+  remoteBackup?: string;
+}
 
 export interface SshSource {
   host: string;
@@ -92,6 +110,11 @@ export const api = {
   liveRecord: (id: string, since: number) => call<LiveRecord>(`/api/live/record?id=${encodeURIComponent(id)}&since=${Math.floor(since)}`),
   pins: () => call<{ pins: Pin[] }>('/api/pins'),
   setPin: (record: string, on: boolean) => post('/api/pins', { record, on }) as Promise<{ pins: Pin[] }>,
+  rollInfo: (record: string) => call<RollInfo>(`/api/roll/info?record=${encodeURIComponent(record)}`),
+  /** One drop of the item; a wish is an affix's record, or 'none'. */
+  roll: (record: string, prefix?: string, suffix?: string) => post('/api/roll', { record, prefix, suffix }) as Promise<{ prefix: string; suffix: string }>,
+  savePlaces: (id: string, record: string) => call<{ places: SavePlace[]; problem?: string }>(`/api/save/places?id=${encodeURIComponent(id)}&record=${encodeURIComponent(record)}`),
+  saveAdd: (id: string, place: Place, item: { base: string; prefix?: string; suffix?: string; stack?: number }) => post('/api/save/add', { id, place, item }) as Promise<SaveAdded>,
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
 };
 

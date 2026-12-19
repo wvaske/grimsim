@@ -68,9 +68,11 @@ export interface ItemsProps {
   inspectLabel?: string;
   /** Keep the search in the browser under this name, so a reload brings it back. */
   keep?: string;
+  /** Show "Compare" and "Roll a drop" on each result; `roll` says which was pressed. */
+  onBench?: (e: ItemEntry, roll: boolean) => void;
 }
 
-export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep }: ItemsProps = {}) {
+export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep, onBench }: ItemsProps = {}) {
   const k = (name: string) => (keep ? `${keep}.${name}` : undefined);
   const pins = usePins();
   const [options, setOptions] = useState<AttrOption[]>([]);
@@ -428,6 +430,16 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                   <button className={'ghost pin' + (pins.has(e.record) ? ' on' : '')} aria-pressed={pins.has(e.record)} title="Pinned items are marked when you find them: on the Live tab and among the items you own" onClick={() => void pins.toggle(e.record).catch((x) => setError((x as Error).message))}>
                     {pins.has(e.record) ? '★ Pinned' : '☆ Pin'}
                   </button>
+                  {onBench && e.type !== 'prefix' && e.type !== 'suffix' && (
+                    <>
+                      <button className="pick" title="Beside what the character wears in that slot" onClick={() => onBench(e, false)}>
+                        Compare
+                      </button>
+                      <button className="pick" title="Roll a drop of this item: its prefix and suffix by the game's chances. A roll can be added to a character or the shared stash." onClick={() => onBench(e, true)}>
+                        Roll a drop
+                      </button>
+                    </>
+                  )}
                   {onInspect && (
                     <button className="pick" onClick={() => onInspect(e)}>
                       {inspectLabel ?? 'Look'}

@@ -118,3 +118,35 @@ export function remoteTail(src: SshSource, path: string, offset: number): Promis
     });
   });
 }
+
+/** Whether Grim Dawn is running on the other machine. A running game holds its saves in memory and writes over the files. */
+export async function gameRunning(src: SshSource): Promise<boolean> {
+  // the bracket keeps the search from finding its own command line
+  const out = await run('ssh', [...options(src, '-p'), target(src), `pgrep -fi '[G]rim Dawn' >/dev/null && echo yes || echo no`]);
+  return out.trim() !== 'no';
+}
+
+/**
+ * Put `local` in place of a save file (relative to the save directory) on the other machine.
+ * The file there has to still be the one with hash `was` (sha256), and the game must not be
+ * running; a copy of the old file is kept in `backupDir` (relative to the home folder there).
+ * The new file arrives beside the old one and is moved over it in one step.
+ */
+export async function replaceRemote(src: SshSource, rel: string, local: string, was: string, backupDir: string): Promise<void> {
+  if (!/^[\w .()\/-]+$/.test(rel) || rel.split('/').includes('..') || !/^[\w.\/-]+$/.test(backupDir) || !/^[0-9a-f]{64}$/.test(was)) throw new Error('invalid save path');
+  const file = `${src.saveDir.replace(/\/+$/, '')}/${rel}`;
+  const incoming = `${file}.grimsim-new`;
+  const backup = `${backupDir}/${rel}`;
+  await run('scp', [...options(src, '-P'), '-q', local, `${target(src)}:${incoming}`]);
+  const f = quote(file);
+  const cmd = [
+    `trap 'rm -f -- ${quote(incoming)}' EXIT`,
+    `pgrep -fi '[G]rim Dawn' >/dev/null && { echo 'Grim Dawn is running there' >&2; exit 4; }`,
+    `[ "$(sha256sum < ${f} | cut -d' ' -f1)" = ${was} ] || { echo 'the save changed while this was being prepared' >&2; exit 3; }`,
+    `mkdir -p -- ${quote(dirname(backup))} && cp -p -- ${f} ${quote(backup)}`,
+    `cmp -s -- ${f} ${quote(backup)} || { echo 'the backup copy could not be made' >&2; exit 5; }`,
+    `chmod --reference=${f} -- ${quote(incoming)}`,
+    `mv -f -- ${quote(incoming)} ${f}`,
+  ].join(' && ');
+  await run('ssh', [...options(src, '-p'), target(src), cmd]);
+}

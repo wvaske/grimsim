@@ -1,6 +1,28 @@
 import { SaveReader } from './reader.ts';
 import type { CharacterSave, SaveItem, StashSave, StashTab } from './types.ts';
 
+/** Where one list of items (a bag or a stash tab) sits in a save file, for writing an item into it. */
+export interface ItemSpan {
+  /** Position of the item count, and the cipher key just before it. */
+  countPos: number;
+  keyAtCount: number;
+  /** Position just past the last item, and the key there. */
+  endPos: number;
+  keyAtEnd: number;
+  /** The blocks the list is inside: where each one's length is written, and that length. */
+  blocks: { pos: number; len: number }[];
+  /** The item format (see `readItem`), and whether positions are floats (stash) or ints (bag). */
+  newFmt: boolean;
+  float: boolean;
+  w: number;
+  h: number;
+  items: SaveItem[];
+}
+export interface CharacterSpans {
+  sacks: ItemSpan[];
+  stash: ItemSpan[];
+}
+
 function readItem(r: SaveReader, newFmt: boolean): SaveItem {
   const it: SaveItem = {
     base: r.str(),
@@ -29,10 +51,12 @@ function readItem(r: SaveReader, newFmt: boolean): SaveItem {
   return it;
 }
 
-function readStashTab(r: SaveReader, newFmt: boolean): StashTab {
-  r.blockStart();
+function readStashTab(r: SaveReader, newFmt: boolean, outer: ItemSpan['blocks'] = [], spans?: ItemSpan[]): StashTab {
+  const blk = r.blockStart();
   const w = r.int();
   const h = r.int();
+  const countPos = r.p;
+  const keyAtCount = r.key;
   const n = r.int();
   const items: SaveItem[] = [];
   for (let i = 0; i < n; i++) {
@@ -41,12 +65,13 @@ function readStashTab(r: SaveReader, newFmt: boolean): StashTab {
     it.y = r.float();
     items.push(it);
   }
+  spans?.push({ countPos, keyAtCount, endPos: r.p, keyAtEnd: r.key, blocks: [...outer, { pos: blk.end - blk.len - 4, len: blk.len }], newFmt, float: true, w, h, items });
   r.blockEnd();
   return { w, h, items };
 }
 
 /** Parse a character save (player.gdc). */
-export function parseCharacter(data: Buffer): CharacterSave {
+export function parseCharacter(data: Buffer, spans?: CharacterSpans): CharacterSave {
   const r = new SaveReader(data);
   const magic = r.int();
   if (magic !== 0x58434447) throw new Error('not a Grim Dawn character file (bad magic)');
@@ -67,7 +92,9 @@ export function parseCharacter(data: Buffer): CharacterSave {
   out.dataVersion = r.int();
   out.uid = r.bytes(16).toString('hex');
   while (!r.eof) {
-    const { id } = r.blockStart();
+    const top = r.blockStart();
+    const { id } = top;
+    const topLen = { pos: top.end - top.len - 4, len: top.len };
     const ver = r.int();
     try {
       if (id === 1) {
@@ -98,8 +125,10 @@ export function parseCharacter(data: Buffer): CharacterSave {
           r.int();
           r.int();
           for (let b = 0; b < nb; b++) {
-            r.blockStart();
+            const blk = r.blockStart();
             r.byte();
+            const countPos = r.p;
+            const keyAtCount = r.key;
             const n = r.int();
             const items: SaveItem[] = [];
             for (let i = 0; i < n; i++) {
@@ -108,6 +137,8 @@ export function parseCharacter(data: Buffer): CharacterSave {
               it.y = r.int();
               items.push(it);
             }
+            // the first bag is 12 by 8 cells, the others 8 by 8
+            spans?.sacks.push({ countPos, keyAtCount, endPos: r.p, keyAtEnd: r.key, blocks: [topLen, { pos: blk.end - blk.len - 4, len: blk.len }], newFmt, float: false, w: b === 0 ? 12 : 8, h: 8, items });
             r.blockEnd();
             inv.sacks.push(items);
           }
@@ -134,7 +165,7 @@ export function parseCharacter(data: Buffer): CharacterSave {
       } else if (id === 4) {
         const n = r.int();
         out.stash = [];
-        for (let i = 0; i < n; i++) out.stash.push(readStashTab(r, ver >= 7));
+        for (let i = 0; i < n; i++) out.stash.push(readStashTab(r, ver >= 7, [topLen], spans?.stash));
       } else if (id === 8) {
         const n = r.int();
         out.skills = [];
@@ -169,17 +200,17 @@ export function parseCharacter(data: Buffer): CharacterSave {
 }
 
 /** Parse a shared stash (transfer.gst and friends). */
-export function parseStash(data: Buffer): StashSave {
+export function parseStash(data: Buffer, spans?: ItemSpan[]): StashSave {
   const r = new SaveReader(data);
   r.int();
-  r.blockStart();
+  const top = r.blockStart();
   const version = r.int();
   r.nextInt();
   const mod = r.str();
   if (version >= 5) r.byte();
   const n = r.int();
   const tabs: StashTab[] = [];
-  for (let i = 0; i < n; i++) tabs.push(readStashTab(r, version >= 6));
+  for (let i = 0; i < n; i++) tabs.push(readStashTab(r, version >= 6, [{ pos: top.end - top.len - 4, len: top.len }], spans));
   r.blockEnd();
   return { mod, version, tabs };
 }
