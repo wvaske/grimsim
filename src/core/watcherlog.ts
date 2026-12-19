@@ -77,11 +77,12 @@ export function ledgerFromWatcher(lines: WatcherLine[], who: { name: string; har
     const from = known?.places ?? {};
     if (same(from, to)) continue;
     const at = line.t;
+    // an item nothing is known about is passed over, and leaves no trace
+    if (!known && (!line.item || typeof line.item !== 'object' || typeof line.item.base !== 'string' || !Array.isArray(line.item.extra))) continue;
     if (!l.started) l.started = at;
     note(at);
     if (!known) {
-      if (!line.item || typeof line.item !== 'object' || typeof line.item.base !== 'string' || !Array.isArray(line.item.extra)) continue;
-      l.items[line.key] = { key: line.key, item: line.item, first: at, last: at, places: to, ...(line.what === 'initial' ? { initial: true as const } : {}) };
+      l.items[line.key] = { key: line.key, item: line.item!, first: at, last: at, places: to, ...(line.what === 'initial' ? { initial: true as const } : {}) };
       if (line.what === 'initial') continue;
     } else {
       known.places = to;
@@ -92,10 +93,12 @@ export function ledgerFromWatcher(lines: WatcherLine[], who: { name: string; har
     let last: LedgerEvent | undefined;
     for (let i = l.events.length - 1; i >= 0 && !last; i--) if (l.events[i].key === line.key) last = l.events[i];
     if (last && last.to.length === 0 && total(from) === 0 && at - last.at <= MOVE_WINDOW) {
+      l.events.splice(l.events.lastIndexOf(last), 1);
+      // back where it was: nothing happened
+      if (last.from.length === Object.keys(to).length && last.from.every((p) => p in to)) continue;
       last.to = Object.keys(to);
       last.at = at;
       delete last.money;
-      l.events.splice(l.events.lastIndexOf(last), 1);
       l.events.push(last);
       continue;
     }
@@ -110,22 +113,25 @@ export function ledgerFromWatcher(lines: WatcherLine[], who: { name: string; har
 /**
  * The app's own record up to the moment the watcher's begins, and the watcher's from then on:
  * the app only sees what it is there to look at, the watcher sees every save.
+ * `through` is the time of the newest save the watcher's record (as fetched) tells of: what the
+ * app itself saw in a later save stands, until the watcher's record of it arrives.
  */
-export function joinLedgers(own: Ledger, watcher: Ledger): Ledger {
+export function joinLedgers(own: Ledger, watcher: Ledger, through = Infinity): Ledger {
   if (!watcher.started) return own;
-  if (!own.started || own.started >= watcher.started) return watcher;
+  const later = own.events.filter((e) => e.at > through);
+  if ((!own.started || own.started >= watcher.started) && !later.length) return watcher;
   const cut = watcher.started;
   const out = newLedger();
-  out.started = own.started;
+  out.started = Math.min(own.started || cut, cut);
   out.money = own.money;
-  out.sessions = [...own.sessions.filter((s) => s.start < cut).map((s) => ({ start: s.start, end: Math.min(s.end, cut - 1) })), ...watcher.sessions];
+  out.sessions = [...own.sessions.filter((s) => s.start < cut).map((s) => ({ start: s.start, end: Math.min(s.end, cut - 1) })), ...watcher.sessions.map((s) => ({ ...s })), ...own.sessions.filter((s) => s.end > through).map((s) => ({ start: Math.max(s.start, through + 1), end: s.end }))];
   // one stretch of play that runs over the join stays one
   for (let i = 1; i < out.sessions.length; i++) {
     if (out.sessions[i].start - out.sessions[i - 1].end > SESSION_GAP) continue;
     out.sessions[i - 1].end = Math.max(out.sessions[i - 1].end, out.sessions[i].end);
     out.sessions.splice(i--, 1);
   }
-  out.events = [...own.events.filter((e) => e.at < cut), ...watcher.events];
+  out.events = [...own.events.filter((e) => e.at < cut), ...watcher.events, ...later];
   for (const [key, it] of Object.entries(watcher.items)) {
     const old = own.items[key];
     // what was there when the watcher began may have been found while the app was looking
@@ -134,5 +140,10 @@ export function joinLedgers(own: Ledger, watcher: Ledger): Ledger {
   }
   // what the app saw leave before the watcher began
   for (const [key, it] of Object.entries(own.items)) if (!out.items[key]) out.items[key] = { ...it, places: {} };
+  // what the app saw in a save newer than the watcher's record: where things lie is as the app saw it
+  for (const e of later) {
+    const mine = own.items[e.key];
+    if (mine) out.items[e.key] = { ...mine, first: Math.min(mine.first, out.items[e.key]?.first ?? mine.first) };
+  }
   return out;
 }

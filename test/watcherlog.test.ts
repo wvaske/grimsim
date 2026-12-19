@@ -52,6 +52,10 @@ test('watcher record: one character\'s view of it', () => {
   assert.deepEqual(goneItems(l, 0).map((g) => g.ref.base).sort(), ['records/ring.dbr', 'records/sword.dbr']);
   // the hardcore stash belongs to hardcore characters only
   assert.deepEqual(Object.keys(ledgerFromWatcher(lines, { name: 'Cid', hardcore: true }).items), ['records/hc.dbr']);
+  // gone and back in the same place within the window: nothing happened; an item nothing is known of leaves no trace
+  const still = ledgerFromWatcher([{ t: 1000, what: 'start' }, line(1000, 'initial', 'records/a.dbr', {}, { 'Ann: Bag 1': 1 }), line(2000, 'gone', 'records/a.dbr', { 'Ann: Bag 1': 1 }, {}), line(2500, 'back', 'records/a.dbr', {}, { 'Ann: Bag 1': 1 }), { t: 99 * MIN, what: 'found', key: 'records/x.dbr', from: {}, to: { 'Ann: Bag 1': 1 }, item: null }], { name: 'Ann', hardcore: false });
+  assert.deepEqual(still.events, []);
+  assert.deepEqual(still.sessions, [{ start: 1000, end: 2500 }]);
   // lines that are not lines are passed over
   assert.equal(parseWatcherLines('{"t":1,"what":"start"}\n{"t":2,"wh\n\n[1]\nnull\n{"t":3,"what":"found","key":"k"}\n').length, 2);
 });
@@ -83,6 +87,11 @@ test('watcher record: joined to the app\'s own record', () => {
   // the stretch of play that runs over the join is one session
   assert.deepEqual(j.sessions, [{ start: 1000, end: 2000 }, { start: 50 * MIN, end: start + MIN }]);
   assert.ok(start - 2000 > SESSION_GAP);
+  // what the app saw in a save newer than the watcher's record stands until that record arrives
+  const early = joinLedgers(own, w, 93 * MIN);
+  assert.deepEqual(early.events.map((e) => [e.at, e.key.slice(8)]).slice(-2), [[start + MIN, 'new.dbr'], [95 * MIN, 'kept.dbr']]);
+  assert.deepEqual(early.items['records/kept.dbr'].places, { 'Bag 1': 1 });
+  assert.equal(early.items['records/kept.dbr'].first, 1600);
   assert.equal(joinLedgers(own, newLedger()), own);
   assert.equal(joinLedgers(newLedger(), w), w);
 });
@@ -104,13 +113,14 @@ test('watcher record: the copy on this machine fetches only what was added', asy
   remote += 'at":"gone","key":"a"}\n';
   await Promise.all([m.refresh(src), m.refresh(src)]);
   assert.equal(m.lines.length, 3);
-  assert.deepEqual(asked, [0, remote.indexOf('{"t":3')]);
+  // the copy is short: its whole length is asked for again, to see that the record is still the same one
+  assert.deepEqual(asked, [0, 0]);
   assert.equal(readFileSync(file, 'utf8'), remote);
   // a new server reads its copy and asks only for the rest
   const again = new WatcherMirror(file, fetch);
   await again.refresh(src);
   assert.equal(again.lines.length, 3);
-  assert.equal(asked[2], Buffer.byteLength(remote));
+  assert.equal(asked[2], 0);
   // begun again over there: fetched whole
   remote = '{"t":9,"what":"start"}\n';
   await again.refresh(src);
@@ -126,5 +136,40 @@ test('watcher record: the copy on this machine fetches only what was added', asy
   await bad.refresh(src);
   assert.equal(bad.error, 'no route');
   assert.equal(bad.lines.length, 1);
-  writeFileSync(file, '');
+  // a long record: only its end is asked for again
+  const many = Array.from({ length: 40 }, (_, i) => `{"t":${100 + i},"what":"found","key":"k${i}"}`).join('\n') + '\n';
+  remote = many;
+  asked.length = 0;
+  const long = new WatcherMirror(join(file, '..', 'long.jsonl'), fetch);
+  await long.refresh(src);
+  remote += '{"t":200,"what":"gone","key":"k0"}\n';
+  await long.refresh(src);
+  assert.deepEqual(asked, [0, Buffer.byteLength(many) - 256]);
+  assert.equal(long.lines.length, 41);
+  assert.equal(readFileSync(long.file, 'utf8'), remote);
+  // another record of the same length or longer is told apart by its end, and fetched whole
+  remote = many.replace(/found/g, 'moved') + '{"t":300,"what":"gone","key":"k1"}\n{"t":301,"what":"gone","key":"k2"}\n';
+  await long.refresh(src);
+  assert.equal(long.lines.length, 42);
+  assert.ok(long.lines.every((l) => l.what !== 'found'));
+  assert.equal(readFileSync(long.file, 'utf8'), remote);
+  // a copy a crash cut short is trimmed to its last whole line before more is added
+  writeFileSync(long.file, remote + '{"t":9,"wh');
+  const cut = new WatcherMirror(long.file, fetch);
+  remote += '{"t":400,"what":"gone","key":"k3"}\n';
+  await cut.refresh(src);
+  assert.equal(readFileSync(long.file, 'utf8'), remote);
+  assert.equal(cut.lines.length, 43);
+  // the record is gone over there: the copy is emptied
+  const gone = new WatcherMirror(long.file, async () => ({ size: -1, data: Buffer.alloc(0) }));
+  await gone.refresh(src);
+  assert.equal(gone.lines.length, 0);
+  assert.equal(readFileSync(long.file, 'utf8'), '');
+  // a copy that cannot be read is told, and read once it can be
+  const dir = join(file, '..');
+  const unread = new WatcherMirror(dir, fetch);
+  unread.load();
+  assert.match(unread.error, /cannot read/);
+  await unread.refresh(src);
+  assert.equal(unread.lines.length, 0);
 });
