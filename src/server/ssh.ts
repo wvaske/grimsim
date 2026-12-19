@@ -137,16 +137,26 @@ export async function replaceRemote(src: SshSource, rel: string, local: string, 
   const file = `${src.saveDir.replace(/\/+$/, '')}/${rel}`;
   const incoming = `${file}.grimsim-new`;
   const backup = `${backupDir}/${rel}`;
-  await run('scp', [...options(src, '-P'), '-q', local, `${target(src)}:${incoming}`]);
-  const f = quote(file);
-  const cmd = [
-    `trap 'rm -f -- ${quote(incoming)}' EXIT`,
-    `pgrep -fi '[G]rim Dawn' >/dev/null && { echo 'Grim Dawn is running there' >&2; exit 4; }`,
-    `[ "$(sha256sum < ${f} | cut -d' ' -f1)" = ${was} ] || { echo 'the save changed while this was being prepared' >&2; exit 3; }`,
-    `mkdir -p -- ${quote(dirname(backup))} && cp -p -- ${f} ${quote(backup)}`,
-    `cmp -s -- ${f} ${quote(backup)} || { echo 'the backup copy could not be made' >&2; exit 5; }`,
-    `chmod --reference=${f} -- ${quote(incoming)}`,
-    `mv -f -- ${quote(incoming)} ${f}`,
-  ].join(' && ');
-  await run('ssh', [...options(src, '-p'), target(src), cmd]);
+  try {
+    await run('scp', [...options(src, '-P'), '-q', local, `${target(src)}:${incoming}`]);
+  } catch (e) {
+    // a copy that broke off half way is not left beside the save
+    await run('ssh', [...options(src, '-p'), target(src), `rm -f -- ${quote(incoming)}`]).catch(() => undefined);
+    throw e;
+  }
+  await run('ssh', [...options(src, '-p'), target(src), replaceCommand(file, incoming, backup, was)]);
+}
+
+/** The shell command of `replaceRemote`: every step has to hold for the next to run, and the incoming file never stays behind. */
+export function replaceCommand(file: string, incoming: string, backup: string, was: string, checkGame = true): string {
+  const steps = [
+    `f=${quote(file)}; n=${quote(incoming)}; b=${quote(backup)}; trap 'rm -f -- "$n"' EXIT; true`,
+    ...(checkGame ? [`{ ! pgrep -fi '[G]rim Dawn' >/dev/null || { echo 'Grim Dawn is running there' >&2; exit 4; }; }`] : []),
+    `{ [ "$(sha256sum < "$f" | cut -d' ' -f1)" = ${was} ] || { echo 'the save changed while this was being prepared' >&2; exit 3; }; }`,
+    `mkdir -p -- "$(dirname -- "$b")" && cp -p -- "$f" "$b"`,
+    `{ cmp -s -- "$f" "$b" || { echo 'the backup copy could not be made' >&2; exit 5; }; }`,
+    `chmod --reference="$f" -- "$n"`,
+    `mv -f -- "$n" "$f"`,
+  ];
+  return steps.join(' && ');
 }
