@@ -245,6 +245,15 @@ let ownedCache: { stamp: string; records: Map<string, Set<string>> } | undefined
  * in bags and stashes, and the affixes, components and augments on them. Read again when a save changes.
  */
 function ownedRecords(): Map<string, Set<string>> {
+  try {
+    return readOwned();
+  } catch (e) {
+    // a save that went away between two looks, a folder that cannot be listed: the search itself goes on
+    console.warn(`owned items: ${(e as Error).message}`);
+    return ownedCache?.records ?? new Map();
+  }
+}
+function readOwned(): Map<string, Set<string>> {
   const files: { file: string; shared?: string }[] = [];
   for (const root of [config.saveDir, existsSync(REMOTE_MIRROR) ? REMOTE_MIRROR : '']) {
     if (!root) continue;
@@ -258,6 +267,7 @@ function ownedRecords(): Map<string, Set<string>> {
   const stamp = files.map((f) => `${f.file}:${statSync(f.file).mtimeMs}:${statSync(f.file).size}`).join('|');
   if (ownedCache?.stamp === stamp) return ownedCache.records;
   const records = new Map<string, Set<string>>();
+  let failed = false;
   const add = (who: string, it: { base: string; prefix: string; suffix: string; component: string; augment: string; relicBonus: string } | undefined) => {
     if (!it?.base) return;
     for (const r of [it.base, it.prefix, it.suffix, it.component, it.augment, it.relicBonus]) {
@@ -277,9 +287,11 @@ function ownedRecords(): Map<string, Set<string>> {
       for (const it of [...(inv ? [...inv.equipment, ...inv.weapon1, ...inv.weapon2, ...inv.sacks.flat()] : []), ...(c.stash ?? []).flatMap((t) => t.items)]) add(c.name, it);
     } catch (e) {
       console.warn(`owned items: cannot read ${f.file}: ${(e as Error).message}`);
+      failed = true;
     }
   }
-  ownedCache = { stamp, records };
+  // a save that could not be read just now (being written) is tried again at the next search
+  ownedCache = { stamp: failed ? '' : stamp, records };
   return records;
 }
 
