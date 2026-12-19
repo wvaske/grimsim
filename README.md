@@ -133,7 +133,7 @@ The formulas come from the game database where it has them (`combatformulas.dbr`
 
 ## Steam Machine item watcher
 
-[`tools/steam-watcher`](tools/steam-watcher/README.md) is a small Python program that runs beside the game and keeps a lasting, timestamped record of every item the saves have held, in a plain JSON-lines file any tool can read. It only reads the saves. The Live tab does not read that record yet; it keeps its own from the saves it pulls.
+[`tools/steam-watcher`](tools/steam-watcher/README.md) is a small Python program that runs beside the game and keeps a lasting, timestamped record of every item the saves have held, in a plain JSON-lines file any tool can read. It only reads the saves. For a save on another machine, the Live tab fetches that record and shows it from the moment it begins, so nothing is missed while the app is not looking.
 
 ## Not built yet
 

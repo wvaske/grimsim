@@ -95,3 +95,26 @@ export async function checkRemote(src: SshSource): Promise<string> {
   const out = await run('ssh', [...options(src, '-p'), target(src), `ls '${remote}/main' | head -50`]);
   return out.trim();
 }
+
+/**
+ * A file on the other machine from byte `offset` on, and its whole size now. The path is relative
+ * to the home folder there (or absolute). Read-only. A file that is not there has size -1.
+ */
+export function remoteTail(src: SshSource, path: string, offset: number): Promise<{ size: number; data: Buffer }> {
+  if (!/^[\w .()\/-]+$/.test(path) || path.split('/').includes('..')) return Promise.reject(new Error('invalid path of the watcher record'));
+  if (!Number.isSafeInteger(offset) || offset < 0) return Promise.reject(new Error('invalid offset'));
+  const f = quote(path);
+  // the size on a line by itself, then the bytes
+  // no such file (no watcher there) answers "-"
+  const cmd = `[ -f ${f} ] || { echo -; exit 0; }; stat -c %s -- ${f} && tail -c +${offset + 1} -- ${f}`;
+  return new Promise((resolve, reject) => {
+    execFile('ssh', [...options(src, '-p'), target(src), cmd], { timeout: 120000, maxBuffer: 256 << 20, encoding: 'buffer' }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(`ssh: ${(stderr.toString() || err.message).trim().split('\n').slice(-2).join(' ')}`));
+      const nl = stdout.indexOf(10);
+      if (stdout.subarray(0, 2).toString() === '-\n') return resolve({ size: -1, data: Buffer.alloc(0) });
+      const size = Number(stdout.subarray(0, Math.max(0, nl)).toString());
+      if (nl < 0 || !Number.isSafeInteger(size)) return reject(new Error('unexpected answer reading the watcher record'));
+      resolve({ size, data: stdout.subarray(nl + 1) });
+    });
+  });
+}

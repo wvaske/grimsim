@@ -193,7 +193,9 @@ export function Live({ chars, currentId }: { chars: CharEntry[]; currentId?: str
           An item shows up once the game has written the save with it; the game decides when that is. Everything seen is kept on the server
           {started > 0 && ` (since ${new Date(started).toLocaleString()})`}, so this page shows the same after a reload, and the server keeps watching for half an hour after the page is closed or asleep.
           {!state?.remote && source && ' This is a copy on this machine: it only changes when something copies a newer save over it.'}
+          {record?.watcher !== undefined && ` From ${new Date(record.watcher).toLocaleString()} on, the record is the one the watcher on the game's machine keeps: it sees every save, whether or not this app was looking.`}
         </div>
+        {record?.watcherError && <div className="banner bad">Could not fetch the watcher's record from the other machine: {record.watcherError}</div>}
       </section>
       {build && source && state && state.id === source && record && (
         <FoundItems

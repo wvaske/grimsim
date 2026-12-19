@@ -9,6 +9,8 @@ export interface SshSource {
   saveDir: string;
   /** Private key file. When unset, the SSH agent and the default keys in ~/.ssh are tried. */
   keyFile?: string;
+  /** The item record the watcher keeps on that machine (tools/steam-watcher), relative to the home folder there. Unset: where the watcher puts it by itself. */
+  watchRecord?: string;
 }
 
 export interface Config {

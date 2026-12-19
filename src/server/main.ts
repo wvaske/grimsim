@@ -19,7 +19,9 @@ import { sourcesChangeProblem } from './access.ts';
 import { BuildStore, buildProblem } from './builds.ts';
 import { LedgerStore } from './ledgers.ts';
 import { PinStore } from './pins.ts';
-import { goneItems, liveRecord, updateLedger } from '../core/ledger.ts';
+import { goneItems, liveRecord, updateLedger, type Ledger } from '../core/ledger.ts';
+import { joinLedgers, ledgerFromWatcher } from '../core/watcherlog.ts';
+import { WatcherMirror } from './watchrecord.ts';
 
 let config = loadConfig();
 let db: GameDB | undefined;
@@ -31,6 +33,27 @@ const builds = new BuildStore(resolve(process.env.GRIMSIM_BUILDS ?? 'data/builds
 const ledgers = new LedgerStore(resolve(process.env.GRIMSIM_RECORD ?? 'data/record'));
 /** Items the player is after. */
 const pins = new PinStore(resolve(process.env.GRIMSIM_PINS ?? 'data/pins.json'));
+/** A copy of the record the watcher keeps on the game's machine, when there is one. */
+const watcher = new WatcherMirror(resolve('.cache/remote-watch/items.jsonl'));
+const WATCHER_EVERY = 60 * 1000;
+const joined = new Map<string, { stamp: string; ledger: Ledger }>();
+/**
+ * A character's item record. For a save on the other machine with a watcher there: the app's own
+ * record up to where the watcher's begins, then the watcher's, which misses no save.
+ */
+function recordOf(id: string): { ledger: Ledger; watcher: number } {
+  const own = ledgers.get(id);
+  if (id.startsWith('ssh:')) watcher.load();
+  const entry = id.startsWith('ssh:') && watcher.lines.length ? listCharacters().find((c) => c.id === id) : undefined;
+  if (!entry) return { ledger: own, watcher: 0 };
+  const stamp = `${watcher.version}:${own.stamp}:${own.events.length}:${entry.name}:${entry.hardcore}`;
+  let j = joined.get(id);
+  if (j?.stamp !== stamp) {
+    j = { stamp, ledger: joinLedgers(own, ledgerFromWatcher(watcher.lines, entry)) };
+    joined.set(id, j);
+  }
+  return { ledger: j.ledger, watcher: watcher.lines.find((l) => l.what === 'start')?.t ?? watcher.lines[0].t };
+}
 const MAX_BODY = 2 * 1024 * 1024;
 
 let itemIndex: ItemEntry[] | undefined;
@@ -187,6 +210,8 @@ async function live(id: string, asked = true): Promise<{ id: string; modified: n
           await pullFiles(ssh, want, REMOTE_MIRROR);
           w.copies++;
         }
+        // the watcher's record over there: when a save was written, and now and then besides
+        if (want.length || Date.now() - watcher.checked >= WATCHER_EVERY) await watcher.refresh(ssh);
         w.error = '';
       } catch (e) {
         w.error = (e as Error).message;
@@ -382,7 +407,8 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     characterFile(id);
     const since = Number(url.searchParams.get('since') ?? 0);
     if (!Number.isFinite(since)) throw new HttpError(400, 'since must be a time in ms');
-    return liveRecord(needDb(), ledgers.get(id), since);
+    const r = recordOf(id);
+    return { ...liveRecord(needDb(), r.ledger, since), watcher: r.watcher || undefined, watcherError: (id.startsWith('ssh:') && watcher.error) || undefined };
   }
   if (p === '/api/candidates' && req.method === 'POST') {
     const sent = (await body(req)) as { build?: unknown; source?: unknown; keepAttachments?: unknown; slot?: unknown; gone?: unknown } | null;
@@ -396,7 +422,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const modified = statSync(file).mtimeMs;
     const save = parseCharacter(readFileSync(file));
     // with `gone`, also what the record saw leave since then: found and sold again, or let go
-    const left: FoundItem[] = sent.gone === undefined ? [] : goneItems(ledgers.get(sent.source), sent.gone).map((g) => ({ where: 'gone', tab: 0, ref: g.ref, place: g.place }));
+    const left: FoundItem[] = sent.gone === undefined ? [] : goneItems(recordOf(sent.source).ledger, sent.gone).map((g) => ({ where: 'gone', tab: 0, ref: g.ref, place: g.place }));
     return { ...(await candidates(needDb(), sent.build as Build, [...foundItems(save, sharedStash(file, !!save.hardcore)), ...left], { keepAttachments: sent.keepAttachments === true, slot: sent.slot as Slot | undefined })), source: sent.source, modified };
   }
   if (p === '/api/items/search' && req.method === 'POST') {
