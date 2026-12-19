@@ -166,3 +166,17 @@ test('drops are rolled from the loot tables', { skip: !existsSync(`${GAME}/datab
   assert.equal(soul.prefixes.length + soul.suffixes.length, 0);
   assert.deepEqual(rollDrop(db, 'records/items/materia/compb_kilriansoul.dbr'), { prefix: '', suffix: '' });
 });
+
+test('real saves: reputation with every faction is read whole', { skip: !existsSync(`${SAVE}/main`) }, () => {
+  let read = 0;
+  for (const dir of readdirSync(`${SAVE}/main`)) {
+    const f = `${SAVE}/main/${dir}/player.gdc`;
+    if (!existsSync(f)) continue;
+    const c = parseCharacter(readFileSync(f));
+    assert.ok(!c.warnings.some((w) => w.startsWith('block 13')), c.warnings.join('; '));
+    assert.ok(c.factions && c.factions.length > 20);
+    for (const x of c.factions!) assert.ok(Number.isFinite(x.value) && Math.abs(x.value) <= 25000);
+    read++;
+  }
+  assert.ok(read > 0);
+});

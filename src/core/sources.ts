@@ -175,3 +175,116 @@ export function itemSources(db: GameDB): (record: string) => ItemSources {
     return { kinds: [...kinds], lines: [...new Set(lines)] };
   };
 }
+
+/** The standings at which a faction's quartermaster sells, by the game's own number for each. */
+export const STANDINGS = [
+  { rank: 5, name: 'Friendly', field: 'friendly' },
+  { rank: 6, name: 'Respected', field: 'respected' },
+  { rank: 7, name: 'Honored', field: 'honored' },
+  { rank: 8, name: 'Revered', field: 'revered' },
+] as const;
+export const standingName = (rank: number) => STANDINGS.find((s) => s.rank === rank)?.name ?? '';
+
+/** A faction selling an item, or the blueprint for it. */
+export interface FactionOffer {
+  /** The game's id for the faction: "Survivors", "User0", … */
+  faction: string;
+  name: string;
+  /** The standing it takes (see `STANDINGS`); 0 when the game data does not say. */
+  standing: number;
+  /** What is sold is the blueprint, not the item. */
+  blueprint?: boolean;
+}
+
+export interface Faction {
+  id: string;
+  name: string;
+}
+
+/** The name the game shows for a faction id. */
+export function factionName(db: GameDB, id: string): string {
+  const tag = 'tagFaction' + id;
+  const name = db.tag(tag);
+  return name && name !== tag ? name : id;
+}
+
+/**
+ * What each faction's quartermaster sells and at what standing, read down from the
+ * merchants' tables. An item whose blueprint is sold counts too, marked as such.
+ */
+export function factionStock(db: GameDB): { factions: Faction[]; of: (record: string) => FactionOffer[] } {
+  const by = new Map<string, Map<string, FactionOffer>>();
+  const add = (record: string, o: FactionOffer) => {
+    const key = record.toLowerCase();
+    const mine = by.get(key) ?? new Map<string, FactionOffer>();
+    by.set(key, mine);
+    const k = `${o.faction}|${o.blueprint ? 1 : 0}`;
+    const had = mine.get(k);
+    if (!had || (o.standing && (!had.standing || o.standing < had.standing))) mine.set(k, o);
+  };
+  const walk = (path: string, o: FactionOffer, seen: Set<string>) => {
+    const key = path.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    const rec = db.get(key);
+    if (!rec) return;
+    const cls = String(rec.Class ?? '');
+    if (cls === 'ItemArtifactFormula') {
+      add(key, o);
+      for (const made of [rec.artifactName].flat()) if (typeof made === 'string' && made.endsWith('.dbr')) add(made, { ...o, blueprint: true });
+    } else if (cls === '' || /^Loot|^LevelTable$/.test(cls)) {
+      for (const [field, v] of Object.entries(rec)) {
+        if (field.startsWith('_') || !LOOT_FIELD.test(field)) continue;
+        for (const x of Array.isArray(v) ? v : [v]) if (typeof x === 'string' && x.endsWith('.dbr')) walk(x, o, seen);
+      }
+    } else add(key, o);
+  };
+  const ids = new Set<string>();
+  for (const path of db.names()) {
+    const rec = db.get(path);
+    if (!rec || String(rec.Class ?? '') !== 'NpcMerchant') continue;
+    const market = typeof rec.marketFileName === 'string' ? db.get(rec.marketFileName.toLowerCase()) : undefined;
+    const faction = typeof rec.factions === 'string' ? String(db.get(rec.factions.toLowerCase())?.myFaction ?? '') : '';
+    if (!market || !faction) continue;
+    for (const s of STANDINGS) {
+      for (const [field, v] of Object.entries(market)) {
+        if (!field.toLowerCase().startsWith(s.field) || !/table$/i.test(field) || typeof v !== 'string') continue;
+        ids.add(faction);
+        walk(v, { faction, name: factionName(db, faction), standing: s.rank }, new Set());
+      }
+    }
+  }
+  // an item that names its faction but is on no quartermaster's table: the standing is not known
+  for (const path of db.names()) {
+    if (!path.startsWith('records/items/')) continue;
+    const source = db.get(path)?.factionSource;
+    if (typeof source !== 'string' || !source) continue;
+    ids.add(source);
+    if (![...(by.get(path.toLowerCase())?.values() ?? [])].some((o) => o.faction === source)) add(path, { faction: source, name: factionName(db, source), standing: 0 });
+  }
+  const factions = [...ids].map((id) => ({ id, name: factionName(db, id) })).sort((a, b) => a.name.localeCompare(b.name));
+  return { factions, of: (record) => [...(by.get(record.toLowerCase())?.values() ?? [])].sort((a, b) => a.name.localeCompare(b.name) || a.standing - b.standing) };
+}
+
+/** The order factions are kept in a character save. */
+export const SAVE_FACTIONS = ['Player', 'Survivors', 'Aetherials', 'Cthonians', 'Outlaws', 'Beasts', ...Array.from({ length: 23 }, (_, i) => `User${i}`)];
+
+export interface Renown extends Faction {
+  /** Reputation points, negative when hostile. */
+  value: number;
+  /** The standing reached (see `STANDINGS`), or 0 below Friendly. */
+  rank: number;
+  standing: string;
+}
+
+/** A character's standing with each faction that sells something, from the reputation in its save. */
+export function renown(db: GameDB, saved: { value: number }[] | undefined, factions: Faction[]): Renown[] {
+  const game = db.get('records/game/gamefactions.dbr');
+  const at = STANDINGS.map((s) => ({ ...s, from: Number(game?.[`factionValue${s.rank}`]) })).filter((s) => Number.isFinite(s.from));
+  return factions.map((f) => {
+    const i = SAVE_FACTIONS.indexOf(f.id);
+    const value = (i >= 0 && saved?.[i]?.value) || 0;
+    const top = at.filter((s) => value >= s.from).pop();
+    return { ...f, value, rank: top?.rank ?? 0, standing: top?.name ?? '' };
+  });
+}

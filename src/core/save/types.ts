@@ -81,6 +81,8 @@ export interface CharacterSave {
   skills?: SaveSkill[];
   itemSkills?: ItemSkill[];
   masteriesAllowed?: number;
+  /** Reputation with each faction, in the game's own order (see `SAVE_FACTIONS`). */
+  factions?: { unlocked: number; value: number; positiveBoost: number; negativeBoost: number }[];
   /** Per-block notes on anything the parser did not fully understand. */
   warnings: string[];
 }

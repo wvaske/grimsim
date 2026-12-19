@@ -6,6 +6,7 @@ import type { Candidates } from '../../src/core/candidates.ts';
 import type { OverCap, SkillMove } from '../../src/core/priority.ts';
 import type { LiveRecord } from '../../src/core/ledger.ts';
 import type { Pin } from '../../src/server/pins.ts';
+import type { Faction, Renown } from '../../src/core/sources.ts';
 import type { RollInfo } from '../../src/core/roll.ts';
 import type { Place } from '../../src/core/save/insert.ts';
 
@@ -97,6 +98,7 @@ export const api = {
   masteries: () => call<MasteryLayout[]>('/api/layout/masteries'),
   devotions: () => call<DevotionLayout>('/api/layout/devotions'),
   itemSkills: () => call<SkillOption[]>('/api/items/skills'),
+  factions: (id?: string) => call<{ factions: Faction[]; character?: string; renown?: Renown[] }>(`/api/factions${id ? `?id=${encodeURIComponent(id)}` : ''}`),
   itemAttrs: () => call<AttrOption[]>('/api/items/attrs'),
   searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[]; owned?: Record<string, string[]> }>,
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,

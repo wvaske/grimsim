@@ -60,6 +60,7 @@ The item database covers every item, affix, component and augment.
 - **Skills**: items that give levels to a skill, modify it, give levels to a whole class or to all skills, or to "any skill in" a class.
 - **AND, OR, NOT**: each attribute and skill filter is marked as one of the three. Every AND must hold, at least one OR, and no NOT.
 - **Where it comes from**: random drop, a specific creature, hero, boss or nemesis, chest, vendor, faction, or crafted. The sources are traced through the game's loot tables and listed on each item by name.
+- **Faction**: pick one or more factions to see what their quartermasters sell, with the standing each item takes (Friendly to Revered). Items whose blueprint a faction sells count too. With a character from a game save open, each faction shows that character's standing, and **Only what <character> has the standing to buy** keeps just the items its reputation has unlocked.
 - **Pins**: pin anything you are after. A pinned item is marked wherever your own items are listed and in the Live tab when it turns up.
 - Point at any skill bonus on an item to see the skill's class, description and what one point does.
 - **Compare**: any item beside what the open character wears in that slot, line against line, with what it does to damage, health and resistances.
