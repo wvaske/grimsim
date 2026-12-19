@@ -1,5 +1,5 @@
 import type { Rec } from './arz.ts';
-import { itemSources, type SourceKind } from './sources.ts';
+import { factionStock, itemSources, standingName, type FactionOffer, type SourceKind } from './sources.ts';
 import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
 import { extractSkillBonuses, extractStats, type SkillBonuses } from './engine/collect.ts';
@@ -25,6 +25,8 @@ export interface ItemEntry {
   armor?: string;
   /** The faction that sells it. */
   faction?: string;
+  /** Every faction whose quartermaster sells it or its blueprint, and the standing that takes. */
+  factions?: FactionOffer[];
   /** How it can be come by (see `SOURCE_KINDS`); not set for affixes. */
   sources?: SourceKind[];
   /** The same in words: who drops it, who sells it, whether it is crafted. */
@@ -400,16 +402,22 @@ export function buildItemIndex(db: GameDB): ItemEntry[] {
     if (e) out.push(e);
   }
   const from = itemSources(db);
+  const stock = factionStock(db);
   for (const e of out) {
     if (e.type === 'prefix' || e.type === 'suffix') continue;
     const s = from(e.record);
-    const kinds: SourceKind[] = [...s.kinds, ...(e.faction ? (['faction'] as const) : [])];
+    const offers = stock.of(e.record);
+    if (offers.length) e.factions = offers;
+    const kinds: SourceKind[] = [...s.kinds, ...(e.faction || offers.length ? (['faction'] as const) : [])];
     e.sources = kinds.length ? kinds : ['none'];
-    e.sourceLines = s.lines;
-    e.text.push(...s.lines.map((l) => l.toLowerCase()));
+    e.sourceLines = [...offers.map(offerLine), ...s.lines];
+    e.text.push(...e.sourceLines.map((l) => l.toLowerCase()));
   }
   return out;
 }
+
+/** "Faction: Rovers sells it at Honored". */
+export const offerLine = (o: FactionOffer) => `Faction: ${o.name} sells ${o.blueprint ? 'the blueprint' : 'it'}${o.standing ? ` at ${standingName(o.standing)}` : ''}`;
 
 export interface AttrFilter {
   /** An attribute id, as listed by `attrOptions`. */
@@ -442,6 +450,10 @@ export interface ItemQuery {
   rarities?: string[];
   /** Ways of coming by the item (see `SOURCE_KINDS`); any one is enough. */
   sources?: string[];
+  /** Faction ids (see `factionStock`); the item must be sold, or its blueprint, by one of them. */
+  factions?: string[];
+  /** Standing with each faction, by id (see `renown`): only what a faction sells at a standing the character has reached. */
+  standing?: Record<string, number>;
   /** Only what the player's characters hold: worn, in a bag or a stash, or on an item that is (an affix, a component, an augment). */
   owned?: boolean;
   minLevel?: number;
@@ -470,6 +482,8 @@ export function queryProblem(q: unknown): string | undefined {
   if (o.types !== undefined && !strings(o.types)) return 'types must be a list of strings';
   if (o.rarities !== undefined && !strings(o.rarities)) return 'rarities must be a list of strings';
   if (o.sources !== undefined && !strings(o.sources)) return 'sources must be a list of strings';
+  if (o.factions !== undefined && !strings(o.factions)) return 'factions must be a list of strings';
+  if (o.standing !== undefined && !(o.standing && typeof o.standing === 'object' && !Array.isArray(o.standing) && Object.values(o.standing).every((v) => typeof v === 'number' && Number.isFinite(v)))) return 'standing must be { faction id: standing number }';
   if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
   if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where) && mode(s.mode)))) return 'attrs must be a list of { id, where?, min?, max?, not?, mode? }';
   if (o.skills !== undefined && !(Array.isArray(o.skills) && o.skills.every((s) => s && typeof s === 'object' && typeof s.name === 'string' && number(s.min) && (s.how === undefined || ['levels', 'modifier', 'either'].includes(s.how)) && mode(s.mode)))) return 'skills must be a list of { name, min?, how?, mode? }';
@@ -518,6 +532,9 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
     if (q.types?.length && !q.types.includes(e.type)) return false;
     if (q.rarities?.length && !q.rarities.includes(e.rarity)) return false;
     if (q.sources?.length && !(e.sources ?? []).some((k) => q.sources!.includes(k))) return false;
+    if (q.factions?.length && !(e.factions ?? []).some((o) => q.factions!.includes(o.faction))) return false;
+    // a standing the game data does not give counts as Friendly, the least any quartermaster asks
+    if (q.standing && !(e.factions ?? []).some((o) => (!q.factions?.length || q.factions.includes(o.faction)) && Object.hasOwn(q.standing!, o.faction) && q.standing![o.faction] >= (o.standing || 5))) return false;
     if (q.owned && !owned?.has(e.record.toLowerCase())) return false;
     if (q.minLevel != null && e.level < q.minLevel) return false;
     if (q.maxLevel != null && e.level > q.maxLevel) return false;

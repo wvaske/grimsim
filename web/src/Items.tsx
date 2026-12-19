@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { readKept, useKept } from './kept.ts';
 import { SkillLine } from './SkillTip.tsx';
-import { SOURCE_KINDS, SOURCE_LABEL, type SourceKind } from '../../src/core/sources.ts';
+import { SOURCE_KINDS, SOURCE_LABEL, standingName, type Faction, type FactionOffer, type Renown, type SourceKind } from '../../src/core/sources.ts';
 import { usePins } from './pins.ts';
 import { GrantedSkillView } from './Debuffs.tsx';
 import type { AttrOption, FilterMode, ItemEntry, ItemQuery, SkillFilter, SkillOption } from '../../src/core/items.ts';
@@ -70,9 +70,11 @@ export interface ItemsProps {
   keep?: string;
   /** Show "Compare" and "Roll a drop" on each result; `roll` says which was pressed. */
   onBench?: (e: ItemEntry, roll: boolean) => void;
+  /** The open character, whose standing with the factions can narrow the search. */
+  charId?: string;
 }
 
-export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep, onBench }: ItemsProps = {}) {
+export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep, onBench, charId }: ItemsProps = {}) {
   const k = (name: string) => (keep ? `${keep}.${name}` : undefined);
   const pins = usePins();
   const [options, setOptions] = useState<AttrOption[]>([]);
@@ -80,6 +82,9 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const [types, setTypes] = useKept<string[]>(k('types'), [], Array.isArray);
   const [rarities, setRarities] = useKept<string[]>(k('rarities'), [], Array.isArray);
   const [sources, setSources] = useKept<string[]>(k('sources'), [], Array.isArray);
+  const [factions, setFactions] = useKept<string[]>(k('factions'), [], Array.isArray);
+  const [byRenown, setByRenown] = useKept(k('byRenown'), false, (v) => typeof v === 'boolean');
+  const [factionList, setFactionList] = useState<{ factions: Faction[]; character?: string; renown?: Renown[] }>({ factions: [] });
   const [owned, setOwned] = useKept(k('owned'), false, (v) => typeof v === 'boolean');
   const [minLevel, setMinLevel] = useKept(k('minLevel'), '', (v) => typeof v === 'string');
   const [maxLevel, setMaxLevel] = useKept(k('maxLevel'), '', (v) => typeof v === 'string');
@@ -99,6 +104,25 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     api.itemAttrs().then(setOptions).catch((e) => setError((e as Error).message));
     api.itemSkills().then(setSkillOpts).catch((e) => setError((e as Error).message));
   }, []);
+  useEffect(() => {
+    let stale = false;
+    api
+      .factions(charId)
+      .then((r) => !stale && setFactionList(r))
+      .catch((e) => !stale && setError((e as Error).message));
+    return () => {
+      stale = true;
+    };
+  }, [charId]);
+  const renownOf = useMemo(() => new Map((factionList.renown ?? []).map((r) => [r.id, r])), [factionList]);
+  /** With the box ticked and a character whose save says: its standing with each faction. */
+  const standing = useMemo(() => (byRenown && factionList.renown ? Object.fromEntries(factionList.renown.map((r) => [r.id, r.rank])) : undefined), [byRenown, factionList]);
+  /** "Rovers at Honored", and where the open character falls short of that. */
+  const offerText = (o: FactionOffer) => {
+    const mine = renownOf.get(o.faction);
+    const short = mine && mine.rank < (o.standing || 5);
+    return `${o.name}${o.blueprint ? ' blueprint' : ''}${o.standing ? ` at ${standingName(o.standing)}` : ''}${short ? ` (${factionList.character}: ${mine.standing || (mine.value < 0 ? 'hostile' : 'not yet Friendly')})` : ''}`;
+  };
   // typed names are matched to the list whatever their case
   const byName = useMemo(() => new Map(options.map((o) => [o.label.toLowerCase(), o])), [options]);
   const byId = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
@@ -115,6 +139,8 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       types: fixedTypes ?? types,
       rarities,
       sources,
+      factions: factions.length ? factions : undefined,
+      standing,
       owned: owned || undefined,
       minLevel: number(minLevel),
       maxLevel: number(maxLevel),
@@ -123,7 +149,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       sort,
       limit: 150,
     };
-  }, [text, types, fixedTypes, rarities, sources, owned, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
+  }, [text, types, fixedTypes, rarities, sources, factions, standing, owned, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
   useEffect(() => {
     let stale = false;
     const t = setTimeout(() => {
@@ -153,6 +179,8 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setTypes([]);
     setRarities([]);
     setSources([]);
+    setFactions([]);
+    setByRenown(false);
     setOwned(false);
     setMinLevel('');
     setMaxLevel('');
@@ -161,7 +189,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setSortBy('');
     setAsc(false);
   };
-  const filtered = !!(text || types.length || rarities.length || sources.length || owned || minLevel || maxLevel || rows.length || skills.length);
+  const filtered = !!(text || types.length || rarities.length || sources.length || factions.length || standing || owned || minLevel || maxLevel || rows.length || skills.length);
 
   const shown = (query.attrs ?? []).filter((f) => f.mode !== 'not');
   const wanted = (query.skills ?? []).filter((f) => f.mode !== 'not').map((f) => f.name);
@@ -199,6 +227,28 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
             </button>
           ))}
         </div>
+        <h4 title="What each faction's quartermaster sells, and the items whose blueprints they sell.">Faction</h4>
+        <div className="chips">
+          {factionList.factions.map((f) => {
+            const r = renownOf.get(f.id);
+            return (
+              <button
+                key={f.id}
+                className={factions.includes(f.id) ? 'on' : ''}
+                aria-pressed={factions.includes(f.id)}
+                title={r ? `${factionList.character}: ${r.standing || (r.value < 0 ? 'hostile' : 'not yet Friendly')} (${Math.round(r.value)} reputation)` : undefined}
+                onClick={() => setFactions(factions.includes(f.id) ? factions.filter((x) => x !== f.id) : [...factions, f.id])}
+              >
+                {f.name.toLowerCase()}
+                {r && <span className="standing"> · {r.standing ? r.standing.toLowerCase() : r.value < 0 ? 'hostile' : 'none'}</span>}
+              </button>
+            );
+          })}
+        </div>
+        <label className="picker ownedonly" title="Only what a faction sells at a standing the open character has reached, going by the reputation in its game save. Blueprints the faction sells count for the item they make.">
+          <input type="checkbox" checked={byRenown && !!factionList.renown} disabled={!factionList.renown} onChange={(e) => setByRenown(e.target.checked)} />
+          <span>{factionList.renown ? `Only what ${factionList.character} has the standing to buy` : 'Only what my standing lets me buy (open a character from a game save)'}</span>
+        </label>
         <label className="picker ownedonly" title="Things your characters hold: worn, in a bag or a stash, or on such an item (an affix, a component, an augment). From every game save the app can see, and the shared stash.">
           <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
           <span>Owned: only what my characters have</span>
@@ -353,7 +403,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
           {result?.items.map((e) => (
             <section className={'panel item' + (pins.has(e.record) ? ' wanted' : '')} key={e.record}>
               <div className="slot">
-                {[e.subtype || e.type, e.armor, `level ${e.level}`, e.faction].filter(Boolean).join(' · ')}
+                {[e.subtype || e.type, e.armor, `level ${e.level}`, ...(e.factions ? e.factions.map(offerText) : [e.faction])].filter(Boolean).join(' · ')}
               </div>
               {e.bitmap && <img className="art" src={tex(e.bitmap)} alt="" loading="lazy" />}
               <h3 className={'rarity-' + e.rarity.toLowerCase()}>{e.name}</h3>

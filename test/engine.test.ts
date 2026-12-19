@@ -415,3 +415,59 @@ test('skill priority: points past a cap move down the list, and nothing else mov
   assert.deepEqual(overCap(sent.sim), []);
   assert.equal(movedOf(db, over, overSim), undefined);
 });
+
+test('factions: what each quartermaster sells at which standing, a character\'s renown, and the search filters', async () => {
+  const { factionStock, renown, SAVE_FACTIONS } = await import('../src/core/sources.ts');
+  const { searchItems, queryProblem } = await import('../src/core/items.ts');
+  const recs: Record<string, Record<string, unknown>> = {
+    'records/game/gamefactions.dbr': { factionValue5: 1500, factionValue6: 5000, factionValue7: 10000, factionValue8: 25000 },
+    'rovers.dbr': { myFaction: 'User0' },
+    'legion.dbr': { myFaction: 'User7' },
+    'q1.dbr': { Class: 'NpcMerchant', factions: 'rovers.dbr', marketFileName: 'market1.dbr' },
+    'q2.dbr': { Class: 'NpcMerchant', factions: 'legion.dbr', marketFileName: 'market2.dbr' },
+    'plain.dbr': { Class: 'NpcMerchant', factions: 'rovers.dbr', marketFileName: 'stock.dbr' },
+    'market1.dbr': { respectedNormalTable: 'r1.dbr', reveredNormalTable: 'v1.dbr' },
+    'market2.dbr': { honoredNormalTable: 'h2.dbr' },
+    'stock.dbr': { marketStaticItems: ['other.dbr'] },
+    'r1.dbr': { marketStaticItems: ['boots.dbr', 'both.dbr'] },
+    'v1.dbr': { marketStaticItems: ['formula.dbr', 'boots.dbr'] },
+    'h2.dbr': { marketStaticItems: ['both.dbr'] },
+    'formula.dbr': { Class: 'ItemArtifactFormula', artifactName: 'made.dbr' },
+    'boots.dbr': { Class: 'ArmorProtective_Feet' },
+    'both.dbr': { Class: 'ArmorProtective_Feet' },
+    'made.dbr': { Class: 'ArmorProtective_Feet' },
+    'other.dbr': { Class: 'ArmorProtective_Feet' },
+    'records/items/aug.dbr': { Class: 'ItemEnchantment', factionSource: 'User7' },
+  };
+  const names: Record<string, string> = { tagFactionUser0: 'Rovers', tagFactionUser7: 'The Black Legion' };
+  const db = { names: () => Object.keys(recs), get: (p: string) => recs[p.toLowerCase()], tag: (t: unknown) => (typeof t === 'string' ? (names[t] ?? t) : '') };
+  const stock = factionStock(db as never);
+  assert.deepEqual(stock.factions, [{ id: 'User0', name: 'Rovers' }, { id: 'User7', name: 'The Black Legion' }]);
+  // the lowest standing it is sold at
+  assert.deepEqual(stock.of('boots.dbr'), [{ faction: 'User0', name: 'Rovers', standing: 6 }]);
+  assert.deepEqual(stock.of('both.dbr').map((o) => [o.faction, o.standing]), [['User0', 6], ['User7', 7]]);
+  assert.deepEqual(stock.of('made.dbr'), [{ faction: 'User0', name: 'Rovers', standing: 8, blueprint: true }]);
+  // an ordinary merchant of the faction is no quartermaster; an item that only names its faction has no known standing
+  assert.deepEqual(stock.of('other.dbr'), []);
+  assert.deepEqual(stock.of('records/items/aug.dbr'), [{ faction: 'User7', name: 'The Black Legion', standing: 0 }]);
+
+  const saved = SAVE_FACTIONS.map(() => ({ value: 0 }));
+  saved[SAVE_FACTIONS.indexOf('User0')].value = 5000;
+  saved[SAVE_FACTIONS.indexOf('User7')].value = -3000;
+  const mine = renown(db as never, saved, stock.factions);
+  assert.deepEqual(mine.map((r) => [r.name, r.rank, r.standing]), [['Rovers', 6, 'Respected'], ['The Black Legion', 0, '']]);
+  assert.equal(renown(db as never, undefined, stock.factions)[0].rank, 0);
+
+  const ix = ['boots.dbr', 'both.dbr', 'made.dbr', 'other.dbr', 'records/items/aug.dbr'].map((record) => ({ record, name: record, type: 'feet', rarity: 'Common', level: 1, factions: stock.of(record), attrs: {}, skillLevels: {}, modifiers: [], text: [] }));
+  const found = (q: object) => searchItems(ix as never, q).items.map((e) => e.record).sort();
+  assert.deepEqual(found({ factions: ['User7'] }), ['both.dbr', 'records/items/aug.dbr']);
+  assert.deepEqual(found({ factions: ['User0', 'User7'] }).length, 4);
+  const standing = Object.fromEntries(mine.map((r) => [r.id, r.rank]));
+  // Respected with the Rovers: not the Revered blueprint, and nothing of the Legion's
+  assert.deepEqual(found({ standing }), ['boots.dbr', 'both.dbr']);
+  assert.deepEqual(found({ standing, factions: ['User7'] }), []);
+  assert.deepEqual(found({ standing: { User7: 5 } }), ['records/items/aug.dbr']);
+  assert.equal(queryProblem({ factions: ['User0'], standing: { User0: 6 } }), undefined);
+  assert.match(queryProblem({ standing: { User0: 'high' } })!, /standing/);
+  assert.match(queryProblem({ factions: 'User0' })!, /factions/);
+});

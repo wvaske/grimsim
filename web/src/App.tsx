@@ -402,7 +402,7 @@ export function App() {
           {pane('Live', () => <Live chars={chars} currentId={id} />)}
           {pane('Item database', () => (
             <>
-              <Items keep="grimsim.items" onBench={(entry, roll) => setBench({ entry, roll })} />
+              <Items keep="grimsim.items" charId={id} onBench={(entry, roll) => setBench({ entry, roll })} />
               {bench && <ItemBench key={bench.entry.record} entry={bench.entry} startRolled={bench.roll} build={data?.build} sim={sim} chars={chars} charId={id} onClose={() => setBench(undefined)} />}
             </>
           ))}

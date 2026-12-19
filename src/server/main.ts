@@ -10,6 +10,7 @@ import { buildFromSave } from '../core/engine/build.ts';
 import { simulate } from '../core/engine/sim.ts';
 import { SLOTS, type Build, type Slot } from '../core/engine/types.ts';
 import { attrOptions, buildItemIndex, queryProblem, searchItems, skillOptions, type ItemEntry, type ItemQuery } from '../core/items.ts';
+import { factionStock, renown, type Faction } from '../core/sources.ts';
 import { keyLabel } from '../core/engine/labels.ts';
 import { Assets } from '../core/assets.ts';
 import { devotionLayout, masteryLayouts, type DevotionLayout, type MasteryLayout } from '../core/layout.ts';
@@ -344,6 +345,8 @@ function sharedStash(characterFile: string, hardcore: boolean): StashSave | unde
   }
 }
 
+let factionCache: { db: GameDB; factions: Faction[] } | undefined;
+
 function characterFile(id: string): string {
   const e = listCharacters().find((c) => c.id === id);
   if (!e) throw new HttpError(404, `unknown character ${id}`);
@@ -533,6 +536,19 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
       if (by) owned[e.record] = [...by];
     }
     return { ...r, owned };
+  }
+  if (p === '/api/factions') {
+    // the factions that sell something, and with `id` that character's standing with each
+    const d = needDb();
+    if (factionCache?.db !== d) factionCache = { db: d, factions: factionStock(d).factions };
+    const { factions } = factionCache;
+    let id = url.searchParams.get('id') ?? '';
+    // a saved build stands where the save it was made from stands
+    if (id.startsWith('saved:')) id = builds.list().find((e) => `saved:${e.id}` === id)?.from ?? '';
+    const entry = id ? listCharacters().find((c) => c.id === id) : undefined;
+    if (!entry) return { factions };
+    const save = parseCharacter(readFileSync(entry.file));
+    return { factions, character: save.name, renown: save.factions ? renown(d, save.factions, factions) : undefined };
   }
   if (p === '/api/roll/info') return rollInfo(needDb(), url.searchParams.get('record') ?? '');
   if (p === '/api/roll' && req.method === 'POST') {

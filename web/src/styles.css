@@ -146,6 +146,8 @@ summary small { color: var(--dim); }
 .itemdb aside { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .chips button { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; font-size: 12px; color: var(--dim); cursor: pointer; }
+
+.chips button .standing { opacity: 0.7; }
 .chips button.on { background: var(--accent); border-color: var(--accent); color: #1a1408; font-weight: 600; }
 .lvl { display: flex; gap: 8px; align-items: center; color: var(--dim); }
 .lvl input { width: 80px; }

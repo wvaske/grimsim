@@ -189,12 +189,21 @@ export function parseCharacter(data: Buffer, spans?: CharacterSpans): CharacterS
         for (let i = 0; i < m; i++) {
           out.itemSkills.push({ name: r.str(), autocastSkill: r.str(), autocastController: r.str(), slot: r.int(), item: r.str() });
         }
+      } else if (id === 13) {
+        r.int();
+        const n = r.int();
+        out.factions = [];
+        for (let i = 0; i < n; i++) {
+          r.byte();
+          const unlocked = r.byte();
+          out.factions.push({ unlocked, value: r.float(), positiveBoost: r.float(), negativeBoost: r.float() });
+        }
       }
     } catch (e) {
       out.warnings.push(`block ${id} v${ver}: ${(e as Error).message}`);
     }
     const skipped = r.blockEnd();
-    if (skipped && [1, 2, 3, 4, 8].includes(id)) out.warnings.push(`block ${id} v${ver}: ${skipped} trailing bytes not understood`);
+    if (skipped && [1, 2, 3, 4, 8, 13].includes(id)) out.warnings.push(`block ${id} v${ver}: ${skipped} trailing bytes not understood`);
   }
   return out;
 }
