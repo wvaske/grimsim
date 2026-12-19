@@ -94,6 +94,11 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   const up = searchItems(ix, { types: ['ring'], attrs: [{ id: petAll, where: 'item', min: 30 }], sort: { by: 'attr', id: petAll, where: 'item', asc: true } });
   assert.ok(up.items[0].attrs.item![petAll] <= up.items.at(-1)!.attrs.item![petAll]);
   // a maximum and "not" narrow; "any one is enough" widens
+  // owned: only records the set holds, whatever their case in the index; without a set nothing is owned
+  const mine = new Set([r.items[0].record.toLowerCase()]);
+  assert.deepEqual(searchItems(ix, { types: ['ring'], owned: true }, mine).items.map((e) => e.record), [r.items[0].record]);
+  assert.equal(searchItems(ix, { types: ['ring'], owned: true }).total, 0);
+  assert.equal(queryProblem({ owned: 'yes' }), 'anySkill, anyAttr and owned must be true or false');
   const few = searchItems(ix, { types: ['ring'], attrs: [{ id: petAll, where: 'item', min: 30, max: 40 }], limit: 5000 });
   assert.ok(few.total > 0 && few.total < r.total && few.items.every((e) => e.attrs.item![petAll] <= 40));
   const rings = searchItems(ix, { types: ['ring'], limit: 5000 }).total;

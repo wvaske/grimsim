@@ -442,6 +442,8 @@ export interface ItemQuery {
   rarities?: string[];
   /** Ways of coming by the item (see `SOURCE_KINDS`); any one is enough. */
   sources?: string[];
+  /** Only what the player's characters hold: worn, in a bag or a stash, or on an item that is (an affix, a component, an augment). */
+  owned?: boolean;
   minLevel?: number;
   maxLevel?: number;
   /** Attributes the item must have; all of them, or any one with `anyAttr`. Excluded ones always apply. */
@@ -471,7 +473,7 @@ export function queryProblem(q: unknown): string | undefined {
   if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
   if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where) && mode(s.mode)))) return 'attrs must be a list of { id, where?, min?, max?, not?, mode? }';
   if (o.skills !== undefined && !(Array.isArray(o.skills) && o.skills.every((s) => s && typeof s === 'object' && typeof s.name === 'string' && number(s.min) && (s.how === undefined || ['levels', 'modifier', 'either'].includes(s.how)) && mode(s.mode)))) return 'skills must be a list of { name, min?, how?, mode? }';
-  if (!flag(o.anySkill) || !flag(o.anyAttr)) return 'anySkill and anyAttr must be true or false';
+  if (!flag(o.anySkill) || !flag(o.anyAttr) || !flag(o.owned)) return 'anySkill, anyAttr and owned must be true or false';
   if (o.sort !== undefined) {
     const s = o.sort as { by?: unknown; id?: unknown; where?: unknown; asc?: unknown };
     if (!s || typeof s !== 'object' || !['level', 'name', 'attr', 'skills'].includes(s.by as string) || (s.id !== undefined && typeof s.id !== 'string') || (s.by === 'attr' && typeof s.id !== 'string') || !scope(s.where) || !flag(s.asc)) return 'sort must be { by: level | name | attr | skills, id?, where?, asc? }';
@@ -482,7 +484,8 @@ export function queryProblem(q: unknown): string | undefined {
 /** Levels an item gives to a skill by name; only its own entries count, not what every object has. */
 const given = (e: ItemEntry, name: string) => (Object.hasOwn(e.skillLevels, name) ? e.skillLevels[name] : 0);
 
-export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; items: ItemEntry[] } {
+/** `owned`: the records the player's characters hold, lower case; without it nothing counts as owned. */
+export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(record: string): boolean }): { total: number; items: ItemEntry[] } {
   const terms = parseTerms(q.text ?? '');
   const modeOf = (f: { mode?: FilterMode; not?: boolean }): FilterMode => f.mode ?? (f.not ? 'not' : 'and');
   const wanted = (q.attrs ?? []).filter((f) => modeOf(f) !== 'not');
@@ -515,6 +518,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery): { total: number; 
     if (q.types?.length && !q.types.includes(e.type)) return false;
     if (q.rarities?.length && !q.rarities.includes(e.rarity)) return false;
     if (q.sources?.length && !(e.sources ?? []).some((k) => q.sources!.includes(k))) return false;
+    if (q.owned && !owned?.has(e.record.toLowerCase())) return false;
     if (q.minLevel != null && e.level < q.minLevel) return false;
     if (q.maxLevel != null && e.level > q.maxLevel) return false;
     if (must.some((t) => !t(e)) || never.some((t) => t(e))) return false;

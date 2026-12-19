@@ -80,7 +80,7 @@ export const api = {
   devotions: () => call<DevotionLayout>('/api/layout/devotions'),
   itemSkills: () => call<SkillOption[]>('/api/items/skills'),
   itemAttrs: () => call<AttrOption[]>('/api/items/attrs'),
-  searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[] }>,
+  searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[]; owned?: Record<string, string[]> }>,
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,
   /** `unique` lets the server add a number to a new build's name when it is taken. */
   saveBuild: (name: string, build: Build, from?: string, id?: string, unique?: boolean) => post('/api/builds', { name, build, from, id, unique }) as Promise<{ id: string; name: string }>,
