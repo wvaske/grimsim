@@ -106,6 +106,8 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   }, []);
   useEffect(() => {
     let stale = false;
+    // another character's standing never stands in while this one's is fetched, or if it cannot be
+    setFactionList((was) => ({ factions: was.factions }));
     api
       .factions(charId)
       .then((r) => !stale && setFactionList(r))
