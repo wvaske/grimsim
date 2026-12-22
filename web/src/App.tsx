@@ -747,7 +747,7 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
               <div className="slot">{slot}</div>
               {it ? <ItemBody it={it} onRemovePart={(role) => onChange((b) => void (b.equipment[slot] && delete b.equipment[slot][ROLE_KEY[role]]))} /> : <div className="meta">Empty</div>}
               <div className="actions">
-                {PART_KEYS.filter((k) => k === 'base' || ref).map((k) => (
+                {PART_KEYS.filter((k) => k === 'base' || (ref && (!(k === 'component' || k === 'augment') || fitOf(slot)))).map((k) => (
                   <button key={k} className="ghost" onClick={() => setPicking({ slot, part: k })}>
                     {k === 'base' ? (ref ? 'Change item' : 'Add item') : ref?.[k] ? `Change ${k}` : `+ ${k}`}
                   </button>
