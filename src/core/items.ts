@@ -4,7 +4,7 @@ import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
 import { extractSkillBonuses, extractStats, type SkillBonuses } from './engine/collect.ts';
 import { debuffEffects, targetsEnemy } from './engine/debuffs.ts';
-import { bagLines, grantedSkill, skillLines, type GrantedSkill } from './engine/sim.ts';
+import { bagLines, grantedSkill, skillDisplayName, skillLines, type GrantedSkill } from './engine/sim.ts';
 import { FITS, fitLabel, fitOfClass } from './fits.ts';
 import { attrAt, attrGroup, attrLabel, GROUPS, isRange, matchTerms, parseTerms, SCOPES, SKILL_FIELDS, type Scope } from './itemattrs.ts';
 
@@ -121,12 +121,7 @@ function classOfSkill(db: GameDB, path: string): string | undefined {
   return m.get(path.toLowerCase().replace(/[^/]+$/, ''));
 }
 
-function skillName(db: GameDB, path: string): string {
-  const r = db.get(path);
-  if (!r) return path.split('/').pop() ?? path;
-  const linked = db.get(str(r.buffSkillName)) ?? db.get(str(r.petSkillName));
-  return db.tag(r.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(r.FileDescription) || path;
-}
+const skillName = skillDisplayName;
 
 const SRC = { kind: 'item' as const, name: '' };
 const round = (v: number) => Math.round(v * 100) / 100;

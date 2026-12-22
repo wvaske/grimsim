@@ -2,7 +2,7 @@ import type { Rec } from './arz.ts';
 import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
 import { extractStats } from './engine/collect.ts';
-import { bagLines, MODIFIER_CLASS, skillLines } from './engine/sim.ts';
+import { bagLines, MODIFIER_CLASS, skillDisplayName, skillLines } from './engine/sim.ts';
 
 /** Mastery level that unlocks each skill tier (tier 1 first). */
 const TIER_LEVEL = [1, 5, 10, 15, 20, 25, 32, 40, 50];
@@ -104,7 +104,7 @@ export function masteryLayouts(db: GameDB): MasteryLayout[] {
       const preview = skillLines(db, rec, 1, { kind: 'skill', name: '' });
       layout.skills.push({
         record: path,
-        name: chain.map((r) => db.tag(r.skillDisplayName)).find(Boolean) || path,
+        name: skillDisplayName(db, path),
         description: cleanText(chain.map((r) => db.tag(r.skillBaseDescription)).find(Boolean) ?? ''),
         icon: str(first('skillUpBitmapName')),
         x: num(ui.bitmapPositionX),

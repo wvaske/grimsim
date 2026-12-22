@@ -683,7 +683,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     }
     const linked = db.get(str(rec.buffSkillName)) ?? db.get(str(rec.petSkillName));
     const cls = str(rec.Class) || rec._class || '';
-    const name = db.tag(rec.skillDisplayName) || db.tag(linked?.skillDisplayName) || db.tag(db.get(str(linked?.buffSkillName))?.skillDisplayName) || str(rec.FileDescription) || path.split('/').pop()!;
+    const name = skillDisplayName(db, path);
     const group = kind === 'devotion' ? 'Devotion' : kind === 'item' ? 'Granted by items' : masteryName(db, path);
     const s: SkillState = {
       path,
@@ -1351,12 +1351,23 @@ function hasCharacterStats(rec: Rec, db: GameDB): boolean {
   return b.stats.size > 0 || !!db.get(str(rec.petBonusName));
 }
 
+/** A record's file name made readable, for a skill the game gives no name: "summon_raven2.dbr" is "summon raven2". */
+const fileName = (path: string) => (path.split('/').pop() ?? path).replace(/\.dbr$/i, '').replace(/_+/g, ' ').trim();
+
+/**
+ * A skill's name. A skill that works through a buff or a pet's skill may keep its name there, or
+ * one record further on (a pet modifier points at the pet's skill, and that at its buff). Never a path.
+ */
 export function skillDisplayName(db: GameDB, path: string): string {
-  const r = db.get(path);
-  if (!r) return path.split('/').pop() ?? path;
-  const linked = db.get(str(r.buffSkillName)) ?? db.get(str(r.petSkillName));
-  // a pet skill's name can sit one record further on, in that skill's buff
-  return db.tag(r.skillDisplayName) || db.tag(linked?.skillDisplayName) || db.tag(db.get(str(linked?.buffSkillName))?.skillDisplayName) || str(r.FileDescription) || path.split('/').pop()!;
+  let r = db.get(path);
+  if (!r) return fileName(path);
+  const first = r;
+  for (let hop = 0; r && hop < 4; hop++) {
+    const name = db.tag(r.skillDisplayName);
+    if (name) return name;
+    r = db.get(str(r.buffSkillName)) ?? db.get(str(r.petSkillName));
+  }
+  return str(first.FileDescription) || fileName(path);
 }
 
 function masteryName(db: GameDB, path: string): string {
@@ -1442,7 +1453,7 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
     const sr = db.get(p);
     if (!sr) continue;
     const linked = db.get(str(sr.buffSkillName));
-    const sname = db.tag(sr.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(sr.FileDescription) || p.split('/').pop()!.replace('.dbr', '');
+    const sname = skillDisplayName(db, p);
     const cls = str(sr.Class);
     const src: Source = ov ? { ...ov.source, detail: `level ${level}` } : { kind: 'petskill', name: sname, detail: `level ${level}` };
     const onEnemy = targetsEnemy(sr) || targetsEnemy(linked);

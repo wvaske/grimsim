@@ -526,3 +526,17 @@ test('real data: components and augments are found by what they go on, and skill
   assert.deepEqual(all.skillRefs[all.skills.findIndex((l) => /to all skills$/.test(l))], { all: true });
   assert.ok(ix.some((e) => e.modifiers.some((m) => m.record && m.mastery)));
 });
+
+test('real data: a skill is never shown as a record path', { skip: !existsSync('data/game/database/database.arz') }, async () => {
+  const { buildItemIndex } = await import('../src/core/items.ts');
+  const { skillDisplayName } = await import('../src/core/engine/sim.ts');
+  const db = new GameDB(GAME);
+  // a pet modifier keeps its name two records on: the pet's skill, then that skill's buff
+  assert.equal(skillDisplayName(db, 'records/skills/playerclass06/totem2_petmodifier.dbr'), 'Blood Pact');
+  assert.ok(!/[/.]/.test(skillDisplayName(db, 'records/skills/nonplayerskillsgdx2/bossskills/final/p1_gazeofkorvaak.dbr')));
+  assert.equal(skillDisplayName(db, 'records/nothing/there_at_all.dbr'), 'there at all');
+  const path = /records\/|\.dbr/;
+  for (const e of buildItemIndex(db)) {
+    for (const l of [...e.skills, ...(e.setBonus?.lines ?? []), ...e.modifiers.map((m) => m.skill), e.grants ?? '', e.skill?.name ?? '']) assert.ok(!path.test(l), `${e.record}: ${l}`);
+  }
+});
