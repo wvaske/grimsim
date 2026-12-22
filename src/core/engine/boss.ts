@@ -1,6 +1,6 @@
 import { str, num, type GameDB } from '../gamedb.ts';
 import { Bag } from './bag.ts';
-import { RESIST_TYPES, summarizeDebuffs, type DebuffSource } from './debuffs.ts';
+import { RESIST_TYPES, summarizeDebuffs, type DebuffEffect, type DebuffSource } from './debuffs.ts';
 import { simulatePet, type AttackView, type SimResult, type StatValue } from './sim.ts';
 import { TYPE_LABEL } from './types.ts';
 
@@ -107,8 +107,27 @@ export function reduceResist(base: number, stack: number, percent: number, flat:
 const whenOf = (s: DebuffSource) => s.timing?.text ?? 'on gear: lands with every hit';
 const alwaysOf = (s: DebuffSource) => s.timing?.always ?? true;
 
-function fights(sources: DebuffSource[], base: (type: string) => { value: number; cap?: number }): ResistFight[] {
-  const constant = summarizeDebuffs(sources.filter(alwaysOf)).resist;
+/**
+ * Whether one effect of a source can be on the whole fight. An effect with a time or a chance of its
+ * own is judged by those against the source's recharge; one without goes by the source as a whole.
+ */
+function effectAlways(s: DebuffSource, e: DebuffEffect): boolean {
+  const t = s.timing;
+  if (!t) return true;
+  if (e.chance !== undefined && e.chance < 100) return false;
+  if (e.duration !== undefined && t.recharge) return e.duration >= t.recharge;
+  // the source is timed only because another of its effects has a chance to land
+  if (!t.always && e.chance === undefined && s.effects.some((x) => x.chance !== undefined && x.chance < 100)) return !t.recharge || (e.duration ?? t.duration ?? 0) >= t.recharge;
+  return t.always;
+}
+const effectWhen = (s: DebuffSource, e: DebuffEffect) => {
+  const t = s.timing;
+  if (!t || e.duration === undefined || !t.recharge || e.duration === t.duration) return whenOf(s);
+  return e.duration >= t.recharge ? `lasts ${e.duration}s, recharge ${t.recharge}s: can be kept up` : `lasts ${e.duration}s of every ${t.recharge}s (${Math.round((e.duration / t.recharge) * 1000) / 10}% of the time)`;
+};
+
+export function fights(sources: DebuffSource[], base: (type: string) => { value: number; cap?: number }): ResistFight[] {
+  const constant = summarizeDebuffs(sources.map((s) => ({ ...s, effects: s.effects.filter((e) => effectAlways(s, e)) }))).resist;
   const every = summarizeDebuffs(sources).resist;
   return RESIST_TYPES.map((type, i) => {
     const b = base(type);
@@ -118,17 +137,29 @@ function fights(sources: DebuffSource[], base: (type: string) => { value: number
     const always = capped(reduceResist(b.value, c.stack, c.percent, c.flat));
     const all = capped(reduceResist(b.value, e.stack, e.percent, e.flat));
     const parts: ReductionPart[] = [];
+    // what the game counts is counted once: of two sources that match it, only the first is marked
+    const used = { always: new Set<string>(), all: new Set<string>() };
     for (const s of sources) {
       const who = s.owner === 'You' ? s.name : `${s.name} (${s.owner})`;
-      const sums = { stack: 0, flat: 0, percent: 0 };
-      for (const x of s.effects) if (x.reduction && x.types.includes(type)) sums[x.reduction] = x.reduction === 'stack' ? sums.stack + x.value : Math.max(sums[x.reduction], x.value);
       for (const kind of ['stack', 'percent', 'flat'] as const) {
-        const value = sums[kind];
-        if (!value) continue;
-        // which of several the game counts: the same skill once among the stacking ones, the highest of the others
-        const counts = (r: typeof c) =>
-          kind === 'stack' ? r.stackParts.some((p) => p.name === s.name && p.owner === s.owner && p.value === value) : kind === 'flat' ? r.flatFrom === who && r.flat === value : r.percentFrom === who && r.percent === value;
-        parts.push({ owner: s.owner, name: s.name, kind, value, always: alwaysOf(s), when: whenOf(s), counted: { always: alwaysOf(s) && counts(c), all: counts(e) } });
+        for (const constantOnly of [true, false]) {
+          // the constant and the timed effects of one source are told apart
+          const fx = s.effects.filter((x) => x.reduction === kind && x.types.includes(type) && effectAlways(s, x) === constantOnly);
+          const value = kind === 'stack' ? fx.reduce((a, x) => a + x.value, 0) : Math.max(0, ...fx.map((x) => x.value));
+          if (!value) continue;
+          const counts = (r: typeof c, seen: Set<string>, whole: number) => {
+            const hit = kind === 'stack' ? r.stackParts.some((p) => p.name === s.name && p.owner === s.owner && p.value === whole) : kind === 'flat' ? r.flatFrom === who && r.flat === value : r.percentFrom === who && r.percent === value;
+            const key = `${kind}|${who}|${constantOnly}`;
+            if (!hit || seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          };
+          // a stacking amount is counted with the source's other stacking effects on this resistance
+          const stackOf = (l: DebuffEffect[]) => l.filter((x) => x.reduction === 'stack' && x.types.includes(type)).reduce((a, x) => a + x.value, 0);
+          const inAlways = constantOnly && counts(c, used.always, stackOf(s.effects.filter((x) => effectAlways(s, x))));
+          const inAll = counts(e, used.all, stackOf(s.effects));
+          parts.push({ owner: s.owner, name: s.name, kind, value, always: constantOnly, when: effectWhen(s, fx.find((x) => x.value === value) ?? fx[0]), counted: { always: inAlways, all: inAll } });
+        }
       }
     }
     parts.sort((x, y) => Number(y.always) - Number(x.always) || y.value - x.value);

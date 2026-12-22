@@ -31,7 +31,7 @@ export interface DebuffEffect {
 export interface Timing {
   /** It can be on the whole fight: an aura or toggle, something used with no recharge, or one that outlasts its recharge. */
   always: boolean;
-  /** The share of the time it is on, 0 to 1; 0 when the data does not say how long it lasts. */
+  /** The share of the time it is on, 0 to 1, with its chance to land counted in; 0 when the data does not say how long it lasts. */
   uptime: number;
   duration?: number;
   recharge?: number;
@@ -49,14 +49,15 @@ export function debuffTiming(recs: (Rec | undefined)[], level: number, effects: 
   const cls = live.map((r) => String(r.Class ?? r._class ?? '')).join(' ');
   const first = (key: string) => live.map((r) => num(r[key], level)).find((v) => v > 0) ?? 0;
   const raw = first('skillCooldownTime') || opts.delay || 0;
-  const recharge = Math.round(raw * (1 - Math.min(90, opts.cdr ?? 0) / 100) * 100) / 100;
+  const exact = raw * (1 - Math.min(90, opts.cdr ?? 0) / 100);
+  const recharge = Math.round(exact * 100) / 100;
   const duration = Math.max(first('skillActiveDuration'), ...effects.map((e) => e.duration ?? 0));
   const chance = Math.min(100, ...effects.map((e) => e.chance ?? 100), first('skillChanceWeight') && first('skillChanceWeight') < 100 ? first('skillChanceWeight') : 100);
   const some = chance < 100 ? `, ${fmt(chance)}% chance` : '';
   if (/Toggled|Passive/.test(cls)) return { always: true, uptime: 1, text: /Passive/.test(cls) ? 'always on (passive)' : 'always on (aura or toggle)' };
-  if (!recharge) return { always: chance >= 100, uptime: chance >= 100 ? 1 : 0, duration: duration || undefined, text: duration ? `lasts ${fmt(duration)}s, no recharge: kept up by using it${some}` : `no recharge: kept up by using it${some}` };
-  if (duration >= recharge) return { always: chance >= 100, uptime: chance >= 100 ? 1 : 0, duration, recharge, text: `lasts ${fmt(duration)}s, recharge ${fmt(recharge)}s: can be kept up${some}` };
-  if (duration > 0) return { always: false, uptime: (duration / recharge) * (chance / 100), duration, recharge, text: `lasts ${fmt(duration)}s of every ${fmt(recharge)}s (${fmt((duration / recharge) * 100)}% of the time)${some}` };
+  if (!exact) return { always: chance >= 100, uptime: chance / 100, duration: duration || undefined, text: duration ? `lasts ${fmt(duration)}s, no recharge: kept up by using it${some}` : `no recharge: kept up by using it${some}` };
+  if (duration >= exact) return { always: chance >= 100, uptime: chance / 100, duration, recharge, text: `lasts ${fmt(duration)}s, recharge ${fmt(recharge)}s: can be kept up${some}` };
+  if (duration > 0) return { always: false, uptime: (duration / exact) * (chance / 100), duration, recharge, text: `lasts ${fmt(duration)}s of every ${fmt(recharge)}s (${fmt((duration / exact) * 100)}% of the time)${some}` };
   return { always: false, uptime: 0, recharge, text: `recharge ${fmt(recharge)}s; how long it lasts is not in the game data${some}` };
 }
 

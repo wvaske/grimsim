@@ -621,3 +621,34 @@ test('real data: a component or augment moves onto another item only if it can g
   // nothing goes on a relic, and a record that is not there goes nowhere
   assert.ok(!canAttach(db, jewelAugment, 'records/items/gearrelic/d001_relic.dbr') && !canAttach(db, 'records/none.dbr', 'records/items/gearhead/d113_head.dbr'));
 });
+
+test('boss fight: each effect is constant or timed on its own, and what the game counts once is marked once', async () => {
+  const { fights } = await import('../src/core/engine/boss.ts');
+  const rr = (reduction: 'stack' | 'flat' | 'percent', value: number, more: object = {}) => ({ reduction, types: ['Fire'], value, text: '', ...more });
+  const fire = (sources: Parameters<typeof fights>[0], base = 50) => fights(sources, () => ({ value: base })).find((r) => r.type === 'Fire')!;
+  // the same skill from two sources: one is counted, the other is not
+  const twice = fire([
+    { owner: 'You', name: 'Curse', via: '', effects: [rr('stack', 20)], timing: { always: true, uptime: 1, text: 'aura' } },
+    { owner: 'You', name: 'Curse', via: '', effects: [rr('stack', 20)], timing: { always: true, uptime: 1, text: 'aura' } },
+  ]);
+  assert.equal(twice.always, 30);
+  assert.deepEqual(twice.parts.map((p) => p.counted.all), [true, false]);
+  assert.deepEqual(twice.parts.map((p) => p.counted.always), [true, false]);
+  // one skill, recharge 5s: a 10s flat reduction is constant, a 2s stacking one is timed
+  const mixed = fire([{ owner: 'You', name: 'Blast', via: '', effects: [rr('flat', 10, { duration: 10 }), rr('stack', 20, { duration: 2 })], timing: { always: true, uptime: 1, duration: 10, recharge: 5, text: 'lasts 10s, recharge 5s: can be kept up' } }]);
+  assert.equal(mixed.always, 40);
+  assert.equal(mixed.all, 20);
+  assert.deepEqual(mixed.parts.map((p) => [p.kind, p.always]), [['flat', true], ['stack', false]]);
+  assert.match(mixed.parts[1].when, /2s of every 5s/);
+  // a chance on one effect does not make the sure one timed
+  const chancy = fire([{ owner: 'You', name: 'Hit', via: '', effects: [rr('flat', 10, { duration: 5, chance: 30 }), rr('stack', 20)], timing: { always: false, uptime: 0.3, duration: 5, text: '' } }]);
+  assert.equal(chancy.always, 30);
+  assert.equal(chancy.all, 20);
+  // a lower flat reduction is outdone by a higher one
+  const two = fire([
+    { owner: 'You', name: 'A', via: '', effects: [rr('flat', 10)] },
+    { owner: 'Pet', name: 'B', via: '', effects: [rr('flat', 25)] },
+  ]);
+  assert.equal(two.all, 25);
+  assert.deepEqual(two.parts.map((p) => [p.value, p.counted.all]), [[25, true], [10, false]]);
+});

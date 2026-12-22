@@ -26,6 +26,8 @@ export function AscendPick({ record, classes, value, onChange }: { record: strin
   const only = mine && classes.length ? classes : [];
   useEffect(() => {
     let stale = false;
+    // the list for another item or other classes is not rolled from while this one is fetched
+    setInfo(undefined);
     api
       .ascendInfo(record, only)
       .then((r) => !stale && (setInfo(r), setError('')))

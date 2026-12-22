@@ -342,9 +342,22 @@ let seenCache: { stamp: string; records: Set<string> } | undefined;
  */
 function seenRecords(): Set<string> {
   try {
-    watcher.load();
+    // one record that cannot be read does not hide the other
+    try {
+      watcher.load();
+    } catch (e) {
+      console.warn(`seen items: the watcher's record: ${(e as Error).message}`);
+    }
     const files = existsSync(ledgers.dir) ? readdirSync(ledgers.dir).filter((f) => f.endsWith('.json')).map((f) => join(ledgers.dir, f)) : [];
-    const stamp = `${watcher.version}:${watcher.lines.length}|` + files.map((f) => `${f}:${statSync(f).mtimeMs}:${statSync(f).size}`).join('|');
+    const stat = (f: string) => {
+      try {
+        const s = statSync(f);
+        return `${s.mtimeMs}:${s.size}`;
+      } catch {
+        return 'gone';
+      }
+    };
+    const stamp = `${watcher.version}:${watcher.lines.length}|` + files.map((f) => `${f}:${stat(f)}`).join('|');
     if (seenCache?.stamp === stamp) return seenCache.records;
     const records = new Set<string>();
     const add = (it: Partial<SaveItem> | null | undefined) => {

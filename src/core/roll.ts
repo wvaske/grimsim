@@ -317,7 +317,7 @@ export function ascendInfo(db: GameDB, record: string, classes?: string[]): Asce
   /** The class a bonus belongs to: the class of the skill it changes, or of the folder it is kept in. */
   const classOf = (rec: string): string | undefined => {
     const r = db.get(rec);
-    const folder = /playerclass(\d+)/.exec(str(r?.modifiedSkillName1) || rec)?.[1];
+    const folder = [1, 2, 3, 4, 5, 6].map((i) => str(r?.['modifiedSkillName' + i])).concat(rec).map((p) => /playerclass(\d+)/.exec(p)?.[1]).find(Boolean);
     const training = folder && db.get(`records/skills/playerclass${folder}/_classtraining_class${folder}.dbr`);
     return (training && db.tag(training.skillDisplayName)) || undefined;
   };
