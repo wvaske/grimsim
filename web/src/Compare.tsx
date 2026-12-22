@@ -8,12 +8,39 @@ import { Equipment, Skills } from './App.tsx';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
 import { textRows, type Stars } from './comparesections.ts';
+import type { BossFight } from '../../src/core/engine/boss.ts';
+import { BossPicker } from './Boss.tsx';
 
 interface Row {
   group: string;
   label: string;
   value: number;
   unit: string;
+}
+
+/** One column against the chosen boss, as comparable numbers. */
+function bossRows(f: BossFight): Row[] {
+  const group = `Against ${f.boss.name}`;
+  const out: Row[] = [];
+  const row = (label: string, value: number | undefined, unit = '') => value !== undefined && Number.isFinite(value) && out.push({ group, label, value, unit });
+  const d = f.dps;
+  row('Boss level', f.boss.level);
+  row('Damage per second to it, everyone (constant reductions)', d.toBoss.always);
+  row('Damage per second to it, everyone (everything on)', d.toBoss.all);
+  row('Damage per second to it, your own best attack', d.you?.always ?? 0);
+  row('Damage per second to it, all pets', d.pets.reduce((a, p) => a + p.always, 0));
+  row('Seconds its health lasts (constant reductions)', d.killSeconds?.always);
+  row('Seconds its health lasts (everything on)', d.killSeconds?.all);
+  f.targets.forEach((t, i) => {
+    const who = t.kind === 'you' ? 'you' : t.name;
+    row(`It deals per second to ${who} (constant reductions)`, d.fromBoss[i].always);
+    row(`It deals per second to ${who} (everything on)`, d.fromBoss[i].all);
+    row(`Seconds ${t.kind === 'you' ? 'your' : `one ${t.name}'s`} health lasts (everything on)`, d.fromBoss[i].seconds?.all);
+  });
+  for (const p of d.pets) row(`Damage per second to it, ${p.name}`, p.always);
+  for (const r of f.onBoss) row(`Its ${r.label} resistance left (constant reductions)`, r.always, '%');
+  for (const r of f.onYou) row(`Your ${r.label} resistance under it (everything on)`, r.all, '%');
+  return out;
 }
 
 /** Flatten a simulation into comparable numbers. */
@@ -94,6 +121,9 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
   }, []);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [boss, setBoss] = useState<{ record: string; level?: number }>({ record: '' });
+  /** Each column against the chosen boss, with the build it was worked out from. */
+  const [fights, setFights] = useState<Record<string, { build: Build; of: string; fight: BossFight }>>({});
   const colsRef = useRef<Col[]>([]);
   const savers = useRef(new Map<string, AutoSaver>());
   /** Latest build per column, ahead of `data` while its simulation runs. */
@@ -237,13 +267,31 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
   };
 
   const ready = (cols ?? []).filter((c) => data[c.key]);
+  const bossOf = `${boss.record}@${boss.level ?? ''}`;
+  useEffect(() => {
+    if (!boss.record) return;
+    let stale = false;
+    for (const c of colsRef.current) {
+      const build = data[c.key]?.build;
+      if (!build || (fights[c.key]?.build === build && fights[c.key]?.of === bossOf)) continue;
+      api
+        .boss(build, boss.record, boss.level ?? build.level)
+        .then((fight) => !stale && setFights((cur) => ({ ...cur, [c.key]: { build, of: bossOf, fight } })))
+        .catch((e) => !stale && setError((e as Error).message));
+    }
+    return () => {
+      stale = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, cols, bossOf]);
   const table = useMemo(() => {
     const key = (r: Row) => r.group + '\u0000' + r.label;
     const order: { k: string; group: string; label: string; unit: string }[] = [];
     const seen = new Set<string>();
     const per = ready.map((c) => {
       const m = new Map<string, number>();
-      for (const r of rows(settled(data[c.key]))) {
+      const f = boss.record && fights[c.key]?.of === bossOf && fights[c.key]?.build === data[c.key].build ? fights[c.key].fight : undefined;
+      for (const r of [...(f ? bossRows(f) : []), ...rows(settled(data[c.key]))]) {
         m.set(key(r), r.value);
         if (!seen.has(key(r))) {
           seen.add(key(r));
@@ -256,7 +304,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
     if (!onlyDiff || ready.length < 2) return out;
     return out.filter((r) => r.values.some((v) => v === undefined || r.values[0] === undefined || Math.abs(v - r.values[0]) > 0.05));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, cols, onlyDiff]);
+  }, [data, cols, onlyDiff, fights, bossOf]);
 
   const words = useMemo(
     () => {
@@ -357,6 +405,16 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
           )}
           {editTab === 'Devotions' && <Devotions build={ed.build} sim={ed.sim} onChange={(fn) => change(editing, fn)} />}
         </div>
+      )}
+      {cols.length > 0 && (
+        <details className="boss compareboss" open={!!boss.record}>
+          <summary>Against a boss{boss.record ? '' : ': choose one to add its section to the comparison'}</summary>
+          <BossPicker keys="grimsim.compare.boss" onChange={(record, level) => setBoss({ record, level })} />
+          <div className="meta">
+            Each column is taken against the boss alone: damage per second after resistances, each target as the only one hit. An empty level takes each column's own level. Armor, blocking, dodging, hit chance, critical hits and
+            healing are not counted.
+          </div>
+        </details>
       )}
       {cols.length > 0 && (
         <div className="scroll">

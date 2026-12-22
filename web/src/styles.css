@@ -473,3 +473,13 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .boss .line.rr { color: var(--text); }
 .boss .bosscols { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
 .boss .whengroup + .whengroup { margin-top: 12px; }
+
+.boss .bossattack + .bossattack { border-top: 1px solid var(--line); margin-top: 10px; }
+.scrollx { overflow-x: auto; }
+.bosstable th, .bosstable td { white-space: nowrap; text-align: right; padding: 2px 10px; }
+.bosstable th:first-child, .bosstable td:first-child { text-align: left; }
+.bosstable tr.sum td { border-top: 1px solid var(--line); font-weight: 600; }
+.bosstable small.worse { color: var(--warn); }
+.compareboss { margin: 8px 0; }
+.compareboss summary { cursor: pointer; margin-bottom: 6px; }
+.boss .bosscols > * { min-width: 0; }

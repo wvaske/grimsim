@@ -652,3 +652,33 @@ test('boss fight: each effect is constant or timed on its own, and what the game
   assert.equal(two.all, 25);
   assert.deepEqual(two.parts.map((p) => [p.value, p.counted.all]), [[25, true], [10, false]]);
 });
+
+test('real data: a boss fight gives each attack after resistances on every target, and damage per second each way', { skip: !existsSync('data/game/database/database.arz') || !existsSync(roon) }, async () => {
+  const { bossFight, bossList } = await import('../src/core/engine/boss.ts');
+  const db = new GameDB(GAME);
+  const ravager = bossList(db).find((x) => x.name === 'Ravager of Flesh')!;
+  const sim = simulate(db, buildFromSave(parseCharacter(readFileSync(roon))));
+  assert.ok(sim.pets.length > 0);
+  const f = bossFight(db, sim, ravager.record, 100);
+  assert.equal(f.targets[0].kind, 'you');
+  assert.equal(f.targets.length, 1 + sim.pets.length);
+  assert.ok(f.targets.every((t) => t.health > 0));
+  const dealing = f.attacks.filter((a) => a.rows.length);
+  assert.ok(dealing.length > 0);
+  for (const a of dealing)
+    for (const r of a.rows) {
+      assert.equal(r.after.length, f.targets.length);
+      r.after.forEach((v, i) => {
+        const res = f.targets[i].resist[r.type.replace(/^Slow/, '')];
+        assert.ok(Math.abs(v.always - r.raw * (1 - (res?.always ?? 0) / 100)) < 1e-6);
+        // timed reductions only ever let more through
+        assert.ok(v.all >= v.always - 1e-9);
+      });
+    }
+  const d = f.dps;
+  assert.ok(d.toBoss.raw > 0 && d.pets.length === sim.petSummary.rows.length);
+  assert.ok(Math.abs(d.toBoss.always - ((d.you?.always ?? 0) + d.pets.reduce((a, p) => a + p.always, 0))) < 1e-6);
+  assert.ok(d.bossHealth > 0 && d.killSeconds && Math.abs(d.killSeconds.always - d.bossHealth / d.toBoss.always) < 1e-6);
+  assert.equal(d.fromBoss.length, f.targets.length);
+  assert.ok(d.fromBoss.every((x) => x.raw > 0 && x.all >= x.always - 1e-9));
+});

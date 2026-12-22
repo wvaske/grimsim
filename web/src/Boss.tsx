@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import type { BossFight, BossOption, BossSource, ResistFight } from '../../src/core/engine/boss.ts';
+import type { Both, BossAttack, BossFight, BossOption, BossSource, FightTarget, ResistFight } from '../../src/core/engine/boss.ts';
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import type { Build } from '../../src/core/engine/types.ts';
 import { api } from './api.ts';
-import { Attack, n, typeClass } from './App.tsx';
+import { n, typeClass } from './App.tsx';
 import { useKept } from './kept.ts';
 
 const KINDS: [string, string][] = [
@@ -111,23 +111,255 @@ function Sources({ list, empty }: { list: BossSource[]; empty: string }) {
   );
 }
 
-/** The character against one boss: what each side takes off the other's resistances, and what of it is constant. */
-export function Boss({ build, sim }: { build: Build; sim: SimResult }) {
+/** Search and choose a boss and its level. What is chosen is kept under `keys`. */
+export function BossPicker({ keys, defaultLevel, onChange }: { keys: string; defaultLevel?: number; onChange: (record: string, level: number | undefined) => void }) {
   const [list, setList] = useState<BossOption[]>([]);
-  const [text, setText] = useKept('grimsim.boss.text', '', (v) => typeof v === 'string');
-  const [kinds, setKinds] = useKept<string[]>('grimsim.boss.kinds', ['SuperBoss', 'Boss'], Array.isArray);
-  const [record, setRecord] = useKept('grimsim.boss.record', '', (v) => typeof v === 'string');
-  const [level, setLevel] = useKept('grimsim.boss.level', '', (v) => typeof v === 'string');
-  const [fight, setFight] = useState<BossFight>();
+  const [text, setText] = useKept(`${keys}.text`, '', (v) => typeof v === 'string');
+  const [kinds, setKinds] = useKept<string[]>(`${keys}.kinds`, ['SuperBoss', 'Boss'], Array.isArray);
+  const [record, setRecord] = useKept(`${keys}.record`, '', (v) => typeof v === 'string');
+  const [level, setLevel] = useKept(`${keys}.level`, '', (v) => typeof v === 'string');
   const [error, setError] = useState('');
   useEffect(() => {
     api.bosses().then(setList).catch((e) => setError((e as Error).message));
   }, []);
+  useEffect(() => {
+    onChange(record, Number(level) || undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [record, level]);
   const found = useMemo(() => {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean);
     return list.filter((b) => (!kinds.length || kinds.includes(b.kind)) && words.every((w) => `${b.name} ${b.note}`.toLowerCase().includes(w)));
   }, [list, text, kinds]);
-  const lvl = Number(level) || build.level;
+  return (
+    <>
+        <div className="bosspick">
+          <input className="search" type="search" placeholder="Name of a boss, nemesis or hero…" aria-label="Find a boss" value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="chips">
+            {KINDS.map(([k, label]) => (
+              <button key={k} className={kinds.includes(k) ? 'on' : ''} aria-pressed={kinds.includes(k)} onClick={() => setKinds(kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k])}>
+                {label.toLowerCase()}
+              </button>
+            ))}
+          </div>
+          <label className="picker" title="The game sets a boss's level from the area and your own level. Empty takes your character's level.">
+            <span>Boss level</span>
+            <input inputMode="numeric" placeholder={defaultLevel ? String(defaultLevel) : "its own"} aria-label="Boss level" value={level} onChange={(e) => setLevel(e.target.value.replace(/\D/g, '').slice(0, 3))} />
+          </label>
+        </div>
+        <select className="bosslist" size={Math.min(8, Math.max(3, found.length))} aria-label="Bosses found" value={record} onChange={(e) => setRecord(e.target.value)}>
+          {found.slice(0, 400).map((b) => (
+            <option key={b.record} value={b.record}>
+              {b.name}
+              {b.note && b.note !== b.name ? ` · ${b.note}` : ''} ({b.kind === 'SuperBoss' ? 'super boss' : b.kind.toLowerCase()})
+            </option>
+          ))}
+        </select>
+        <div className="meta">
+          {found.length.toLocaleString()} found{found.length > 400 ? ', the first 400 listed' : ''}. One boss can be listed several times: the game keeps a version for each difficulty, named in its note.
+        </div>
+        {error && <div className="banner bad">{error}</div>}
+    </>
+  );
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.5, Math.abs(a) * 0.001);
+/** A number with only the constant reductions on; what it is with everything on is beside it when that differs. */
+function Two({ v, secs }: { v?: Both; secs?: boolean }) {
+  if (!v) return <span className="dim">–</span>;
+  const f = (x: number) => (secs ? `${x < 10 ? Math.round(x * 10) / 10 : n(x)}s` : n(x));
+  return (
+    <>
+      {f(v.always)}
+      {!near(v.always, v.all) && (
+        <small className="worse" title="With every timed reduction on at once">
+          {' '}
+          {f(v.all)}
+        </small>
+      )}
+    </>
+  );
+}
+
+const targetName = (t: FightTarget) => (t.kind === 'you' ? 'You' : t.count > 1 ? `${t.name} ×${t.count}` : t.name);
+
+/** One attack of the boss: what each damage type deals to each target after its resistances. */
+function AttackSection({ a, targets }: { a: BossAttack; targets: FightTarget[] }) {
+  const hits = a.rows.filter((r) => !r.dot);
+  const dots = a.rows.filter((r) => r.dot);
+  return (
+    <div className="bossattack">
+      <h4>
+        {a.name} {a.notes.length > 0 && <small className="dim">{a.notes.join(' · ')}</small>}
+      </h4>
+      {a.rows.length === 0 ? (
+        <div className="meta">No damage of its own in the game data: it only applies effects, or it calls another skill.</div>
+      ) : (
+        <div className="scrollx">
+          <table className="stats bosstable">
+            <thead>
+              <tr>
+                <th>Damage</th>
+                <th>Before resistances</th>
+                {targets.map((t) => (
+                  <th key={t.key}>{targetName(t)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {a.rows.map((r) => (
+                <tr key={r.type}>
+                  <td className={typeClass(r.type.replace(/^Slow/, ''))}>
+                    {r.label}
+                    {r.dot ? ' per second' : ''}
+                  </td>
+                  <td>{n(r.raw)}</td>
+                  {r.after.map((v, i) => (
+                    <td key={i}>
+                      <Two v={v} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              {hits.length > 1 && (
+                <tr className="sum">
+                  <td>One hit</td>
+                  <td>{n(a.hit.raw)}</td>
+                  {a.hit.after.map((v, i) => (
+                    <td key={i}>
+                      <Two v={v} />
+                    </td>
+                  ))}
+                </tr>
+              )}
+              {dots.length > 1 && (
+                <tr className="sum">
+                  <td>Over time, per second</td>
+                  <td>{n(a.dot.raw)}</td>
+                  {a.dot.after.map((v, i) => (
+                    <td key={i}>
+                      <Two v={v} />
+                    </td>
+                  ))}
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Damage per second each way, each target taken as the only one hit. */
+function DpsPanel({ fight }: { fight: BossFight }) {
+  const d = fight.dps;
+  return (
+    <section className="panel">
+      <h3>
+        Damage per second <small>estimates, after resistances, one target at a time</small>
+      </h3>
+      <div className="grid bosscols">
+        <div>
+          <h4>To {fight.boss.name}</h4>
+          <div className="scrollx">
+<table className="stats bosstable">
+            <thead>
+              <tr>
+                <th>From</th>
+                <th>Before resistances</th>
+                <th>After</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.you && (
+                <tr>
+                  <td>
+                    You <small className="dim">{d.you.attack}</small>
+                  </td>
+                  <td>{n(d.you.raw)}</td>
+                  <td>
+                    <Two v={d.you} />
+                  </td>
+                </tr>
+              )}
+              {d.pets.map((p, i) => (
+                <tr key={i}>
+                  <td>
+                    {p.name}
+                    {p.count > 1 ? ` ×${p.count}` : ''}
+                  </td>
+                  <td>{n(p.raw)}</td>
+                  <td>
+                    <Two v={p} />
+                  </td>
+                </tr>
+              ))}
+              <tr className="sum">
+                <td>All together</td>
+                <td>{n(d.toBoss.raw)}</td>
+                <td>
+                  <Two v={d.toBoss} />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          </div>
+          <div className="meta">
+            Its health is {n(d.bossHealth)}
+            {d.killSeconds ? (
+              <>
+                : at that rate it lasts <Two v={d.killSeconds} secs />.
+              </>
+            ) : (
+              '.'
+            )}
+          </div>
+        </div>
+        <div>
+          <h4>From it, to whoever it is hitting</h4>
+          <div className="scrollx">
+<table className="stats bosstable">
+            <thead>
+              <tr>
+                <th>Target</th>
+                <th>Health</th>
+                <th>Before resistances</th>
+                <th>After</th>
+                <th>Health lasts</th>
+              </tr>
+            </thead>
+            <tbody>
+              {fight.targets.map((t, i) => (
+                <tr key={t.key}>
+                  <td>{t.kind === 'you' ? 'You' : t.name}</td>
+                  <td>{n(t.health)}</td>
+                  <td>{n(d.fromBoss[i].raw)}</td>
+                  <td>
+                    <Two v={d.fromBoss[i]} />
+                  </td>
+                  <td>
+                    <Two v={d.fromBoss[i].seconds} secs />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </div>
+          <div className="meta">A pet's row is one pet of that kind taking every attack.</div>
+        </div>
+      </div>
+      <div className="meta">The first number has only the constant reductions on. A second, smaller number is with every timed reduction on at once.</div>
+    </section>
+  );
+}
+
+/** The character against one boss: what each side takes off the other's resistances, what of it is constant, and the damage each way. */
+export function Boss({ build, sim }: { build: Build; sim: SimResult }) {
+  const [pick, setPick] = useState<{ record: string; level?: number }>({ record: '' });
+  const record = pick.record;
+  const [fight, setFight] = useState<BossFight>();
+  const [error, setError] = useState('');
+  const lvl = pick.level || build.level;
   useEffect(() => {
     if (!record) return;
     let stale = false;
@@ -149,31 +381,7 @@ export function Boss({ build, sim }: { build: Build; sim: SimResult }) {
     <div className="boss">
       <section className="panel">
         <h3>Choose a boss</h3>
-        <div className="bosspick">
-          <input className="search" type="search" placeholder="Name of a boss, nemesis or hero…" aria-label="Find a boss" value={text} onChange={(e) => setText(e.target.value)} />
-          <div className="chips">
-            {KINDS.map(([k, label]) => (
-              <button key={k} className={kinds.includes(k) ? 'on' : ''} aria-pressed={kinds.includes(k)} onClick={() => setKinds(kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k])}>
-                {label.toLowerCase()}
-              </button>
-            ))}
-          </div>
-          <label className="picker" title="The game sets a boss's level from the area and your own level. Empty takes your character's level.">
-            <span>Boss level</span>
-            <input inputMode="numeric" placeholder={String(build.level)} aria-label="Boss level" value={level} onChange={(e) => setLevel(e.target.value.replace(/\D/g, '').slice(0, 3))} />
-          </label>
-        </div>
-        <select className="bosslist" size={Math.min(8, Math.max(3, found.length))} aria-label="Bosses found" value={record} onChange={(e) => setRecord(e.target.value)}>
-          {found.slice(0, 400).map((b) => (
-            <option key={b.record} value={b.record}>
-              {b.name}
-              {b.note && b.note !== b.name ? ` · ${b.note}` : ''} ({b.kind === 'SuperBoss' ? 'super boss' : b.kind.toLowerCase()})
-            </option>
-          ))}
-        </select>
-        <div className="meta">
-          {found.length.toLocaleString()} found{found.length > 400 ? ', the first 400 listed' : ''}. One boss can be listed several times: the game keeps a version for each difficulty, named in its note.
-        </div>
+        <BossPicker keys="grimsim.boss" defaultLevel={build.level} onChange={(record, level) => setPick({ record, level })} />
       </section>
       {error && <div className="banner bad">{error}</div>}
       {!record && <div className="meta">Pick a boss to see what it does to {sim.name}, and what {sim.name} and its pets do to it.</div>}
@@ -194,6 +402,7 @@ export function Boss({ build, sim }: { build: Build; sim: SimResult }) {
               </div>
             ))}
           </section>
+          <DpsPanel fight={fight} />
           <div className="grid bosscols">
             <section className="panel">
               <h3>What {fight.boss.name} puts on you</h3>
@@ -210,13 +419,24 @@ export function Boss({ build, sim }: { build: Build; sim: SimResult }) {
           </div>
           <section className="panel">
             <h3>
-              Its attacks <small>at level {fight.boss.level}, before your armor and resistances</small>
+              Its attacks <small>at level {fight.boss.level}: what each deals after resistances</small>
             </h3>
-            <div className="grid attacks">
-              {fight.boss.attacks.map((a, i) => (
-                <Attack key={i} a={a} />
+            {fight.attacks
+              .filter((a) => a.rows.length)
+              .map((a, i) => (
+                <AttackSection key={i} a={a} targets={fight.targets} />
               ))}
-            </div>
+            {fight.attacks.some((a) => !a.rows.length) && (
+              <div className="meta">
+                No damage of their own in the game data (they only apply effects, or call another skill):{' '}
+                {fight.attacks
+                  .filter((a) => !a.rows.length)
+                  .map((a) => a.name)
+                  .join(', ')}
+                .
+              </div>
+            )}
+            <div className="meta">The first number has only the constant reductions on; a second, smaller one is with every timed reduction on at once.</div>
             {fight.boss.passives.length > 0 && (
               <details>
                 <summary>Its passive skills ({fight.boss.passives.length})</summary>

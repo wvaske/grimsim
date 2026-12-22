@@ -77,7 +77,12 @@ The **Boss** tab puts the open character against any boss, nemesis, quest creatu
 - **What you and your pets take off its resistances**: the boss's resistance to each damage type, what is left with only the reductions that can be on the whole fight, and what is left with everything on at once, each with the share of a hit that gets through.
 - **What it takes off yours**: the same for your resistances, counted from before the cap, so resistance over the cap is used up first.
 - Every reduction is marked **constant** (an aura, toggle or passive, something with no recharge, or something that lasts at least as long as its recharge, after your cooldown reduction) or **timed**, with how long it lasts and how often it comes. Reductions the game would not count (a lower flat or percent one, the same skill twice) are shown dimmed.
-- Below are all the debuffs each side applies, and the boss's attacks at that level.
+- **Damage per second** each way: yours and each kind of pet's to the boss after its resistances, how long its health lasts, and what the boss deals to you and to one pet of each kind if that one is the only target, with how long their health lasts.
+- **Its attacks**, one section each: every damage type before resistances, then what is left on you and on each kind of pet, one column each.
+- Below are all the debuffs each side applies.
+- The **Compare** tab has "Against a boss": choose one and every column gets the same numbers, side by side.
+
+Damage here is after resistances only. Armor, absorption, blocking, dodging, hit chance, critical hits, healing and leech are not counted.
 
 The boss is worked out from its record the way a pet is. Its level is yours to set; the numbers have not been checked against the game.
 
