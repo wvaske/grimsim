@@ -44,6 +44,7 @@ export function SeenList({ record, picked, onPick, onLoaded }: { record: string;
   useEffect(() => {
     let stale = false;
     setList(undefined);
+    setError('');
     api
       .seenItems(record)
       .then((l) => {

@@ -114,7 +114,9 @@ export function equipSet(db: GameDB, build: Build, setRecord: string, keep: bool
   for (const m of todo) {
     const cls = classOf(db, m.record);
     const options: Slot[] = ARMOR_SLOT[cls] ? [ARMOR_SLOT[cls]] : cls === 'ArmorJewelry_Ring' ? ['ring1', 'ring2'] : /^WeaponArmor_/.test(cls) ? ['offhand'] : /^Weapon(Melee|Hunting)_/.test(cls) ? (twoHanded(cls) ? ['mainhand'] : ['mainhand', 'offhand']) : [];
-    const slot = options.find((s) => !taken.has(s));
+    const twoInMain = twoHanded(classOf(db, after('mainhand')?.base));
+    // an off-hand piece has no place beside a two-handed piece of the set, and a two-handed one none beside an off-hand piece of it
+    const slot = options.find((s) => !taken.has(s) && !(s === 'offhand' && twoInMain && taken.has('mainhand')) && !(s === 'mainhand' && twoHanded(cls) && taken.has('offhand')));
     if (!slot) {
       out.left.push(m.name);
       continue;
@@ -133,8 +135,18 @@ export function equipSet(db: GameDB, build: Build, setRecord: string, keep: bool
     out.equipment[slot] = next;
     out.placed.push({ slot, name: m.name });
     // a two-handed weapon leaves no second hand, and an off-hand piece cannot stay beside one
-    if (slot === 'mainhand' && twoHanded(cls) && after('offhand')) out.equipment.offhand = null;
-    if (slot === 'offhand' && twoHanded(classOf(db, after('mainhand')?.base)) && !taken.has('mainhand')) out.equipment.mainhand = null;
+    const clear = (s: Slot) => {
+      const gone = after(s);
+      if (!gone) return;
+      // what was attached to it goes with it, and that is said
+      if (keep) for (const r of [gone.component, gone.augment]) if (r) out.dropped.push(String(db.tag(db.get(r)?.description) || r.split('/').pop()));
+      out.equipment[s] = null;
+    };
+    if (slot === 'mainhand' && twoHanded(cls)) {
+      clear('offhand');
+      taken.add('offhand');
+    }
+    if (slot === 'offhand' && twoInMain) clear('mainhand');
   }
   return out;
 }

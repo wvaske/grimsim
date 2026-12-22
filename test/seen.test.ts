@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { copyKey, describeSeen, seenCopies } from '../src/core/seen.ts';
+import { copyKey, describeSeen, sameCopyKey, seenCopies } from '../src/core/seen.ts';
 import { blankItem, addItem } from '../src/core/save/insert.ts';
 import { parseCharacter } from '../src/core/save/parse.ts';
 import { GameDB } from '../src/core/gamedb.ts';
@@ -30,6 +30,9 @@ test('seen copies: the app\'s record and the watcher\'s are joined, one copy onc
   assert.deepEqual([B.places, B.initial], [['Shared stash'], true]);
   // an ascended copy is its own copy
   assert.notEqual(copyKey(asc), copyKey(item({ seed: 9 })));
+  // but written back without its bonus it is still that copy: held is told by item, affixes and seed
+  assert.equal(sameCopyKey(asc), sameCopyKey(item({ seed: 9, component: 'records/c.dbr' })));
+  assert.notEqual(sameCopyKey(asc), sameCopyKey(item({ seed: 10 })));
   assert.equal(list[0].key, A.key);
 });
 
@@ -101,4 +104,21 @@ test('real data: a whole set goes on, pieces already worn stay, and only attachm
   // without keeping, nothing is carried and nothing is reported dropped
   const bare = equipSet(db, b, e.setBonus!.record, false);
   assert.ok(Object.values(bare.equipment).every((x) => !x || (!x.component && !x.augment)) && bare.dropped.length === 0);
+});
+
+test('real data: a two-handed set piece takes the off hand with what was on it, and that is reported', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { equipSet } = await import('../src/core/candidates.ts');
+  const { buildItemIndex } = await import('../src/core/items.ts');
+  const { newBuild } = await import('../src/core/newbuild.ts');
+  const db = new GameDB(GAME);
+  const ix = buildItemIndex(db);
+  const two = ix.find((e) => e.setBonus && /2h$/.test(e.fitsAs ?? ''))!;
+  assert.ok(two);
+  const off = ix.find((e) => e.type === 'offhand' && !e.setBonus)!;
+  const b = newBuild('t', 100);
+  b.equipment.offhand = { base: off.record, component: 'records/items/materia/compb_livingarmor.dbr' };
+  const r = equipSet(db, b, two.setBonus!.record, true);
+  assert.equal(r.equipment.mainhand?.base.toLowerCase(), two.record.toLowerCase());
+  assert.equal(r.equipment.offhand, null);
+  assert.equal(r.dropped.length, 1);
 });

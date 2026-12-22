@@ -29,6 +29,9 @@ export const copyKey = (it: SaveItem): string => {
   return ref ? refKey(ref) : '';
 };
 
+/** What makes a copy the same copy whatever is attached to it: the item, its affixes and its seed. */
+export const sameCopyKey = (it: Pick<SaveItem, 'base' | 'prefix' | 'suffix' | 'seed'>): string => [it.base, it.prefix, it.suffix, it.seed].map((x) => String(x ?? '').toLowerCase()).join('|');
+
 /** Every copy the item records hold, by base record in lower case. The app's own ledgers and the watcher's lines are joined: a copy both know is one copy. */
 export function seenCopies(ledgers: SeenLedger[], lines: WatcherLine[]): Map<string, SeenCopy[]> {
   const byKey = new Map<string, SeenCopy>();
@@ -97,7 +100,7 @@ const tagName = (db: GameDB, record: string): string => {
   return (r && (db.tag(r.lootRandomizerName) || db.tag(r.itemNameTag) || db.tag(r.description))) || record.split('/').pop()!.replace(/\.dbr$/, '');
 };
 
-export function describeSeen(db: GameDB, c: SeenCopy, heldNow: (key: string) => boolean): SeenVariant {
+export function describeSeen(db: GameDB, c: SeenCopy, heldNow: (item: SaveItem) => boolean): SeenVariant {
   const ref = itemRefFromSave(c.item)!;
   const affix = (record: string): SeenAffix | undefined => (record ? { record, name: tagName(db, record), rare: String(db.get(record)?.itemClassification ?? '') === 'Rare' } : undefined);
   const asc = ref.ascendant && db.get(ref.ascendant);
@@ -118,7 +121,7 @@ export function describeSeen(db: GameDB, c: SeenCopy, heldNow: (key: string) => 
     first: c.first,
     initial: c.initial,
     last: c.last,
-    held: heldNow(c.key),
+    held: heldNow(c.item),
     places: c.places,
     ref,
   };

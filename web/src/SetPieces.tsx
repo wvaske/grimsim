@@ -10,6 +10,7 @@ export function SetPieces({ set, members, worn, onEquipAll }: { set: string; mem
   const [said, setSaid] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
+    setError('');
     if (members) return setList(members);
     let stale = false;
     api

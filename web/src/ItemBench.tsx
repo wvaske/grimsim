@@ -80,8 +80,9 @@ export function ItemBench({
   // the seen copy, exactly as it was, tried on the character too
   useEffect(() => {
     setSeenTrial(undefined);
-    if (!build || !slot || !seen) return;
+    // whatever is still on its way is for another copy
     const mine = ++seenSeq.current;
+    if (!build || !slot || !seen) return;
     const next = structuredClone(build);
     next.equipment[slot] = seen.ref;
     api

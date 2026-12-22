@@ -20,7 +20,7 @@ import { pullFiles, pullSaves, remoteInfo } from './ssh.ts';
 import { sourcesChangeProblem } from './access.ts';
 import { BuildStore, buildProblem } from './builds.ts';
 import { LedgerStore } from './ledgers.ts';
-import { copyKey, describeSeen, seenCopies, type SeenCopy, type SeenLedger } from '../core/seen.ts';
+import { describeSeen, sameCopyKey, seenCopies, type SeenCopy, type SeenLedger } from '../core/seen.ts';
 import { PinStore } from './pins.ts';
 import { goneItems, liveRecord, updateLedger, type Ledger } from '../core/ledger.ts';
 import { joinLedgers, ledgerFromWatcher } from '../core/watcherlog.ts';
@@ -279,7 +279,7 @@ async function live(id: string, asked = true): Promise<{ id: string; modified: n
   return { id, modified, stashModified, checked: w.checked, error: w.error, saves: w.saves, copies: w.copies, remote };
 }
 
-let ownedCache: { stamp: string; records: Map<string, Set<string>>; keys: Set<string> } | undefined;
+let ownedCache: { stamp: string; records: Map<string, Set<string>>; keys: Set<string>; failed: boolean } | undefined;
 /**
  * Every database record the player's characters hold, lower case, with who holds it: items worn,
  * in bags and stashes, and the affixes, components and augments on them. Read again when a save changes.
@@ -312,7 +312,7 @@ function readOwned(): Map<string, Set<string>> {
   let failed = false;
   const add = (who: string, it: SaveItem | undefined) => {
     if (!it?.base) return;
-    keys.add(copyKey(it));
+    keys.add(sameCopyKey(it));
     for (const r of [it.base, it.prefix, it.suffix, it.component, it.augment, it.relicBonus]) {
       if (!r) continue;
       const k = r.toLowerCase();
@@ -334,7 +334,7 @@ function readOwned(): Map<string, Set<string>> {
     }
   }
   // a save that could not be read just now (being written) is tried again at the next search
-  ownedCache = { stamp: failed ? '' : stamp, records, keys };
+  ownedCache = { stamp: failed ? '' : stamp, records, keys, failed };
   return records;
 }
 
@@ -344,10 +344,10 @@ function seenByBase(): Map<string, SeenCopy[]> {
   seenRecords();
   return seenCache?.copies ?? new Map();
 }
-/** Whether a save holds this very copy now. */
-function heldNow(key: string): boolean {
+/** Whether a save holds this very copy now, whatever has since been attached to it or taken off. */
+function heldNow(item: SaveItem): boolean {
   ownedRecords();
-  return ownedCache?.keys.has(key) ?? false;
+  return ownedCache?.keys.has(sameCopyKey(item)) ?? false;
 }
 /**
  * Every database record a save has held since the item records began, lower case: from the app's own
@@ -697,7 +697,9 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     if (it.seenKey !== undefined) {
       again = typeof it.seenKey === 'string' ? seenByBase().get(known.record.toLowerCase())?.find((c) => c.key === it.seenKey) : undefined;
       if (!again) throw new HttpError(404, 'the records have no such copy of this item');
-      if (heldNow(again.key)) throw new HttpError(409, 'a save still holds that copy');
+      if (heldNow(again.item)) throw new HttpError(409, 'a save still holds that copy');
+      // a save that could not be read may be the one that holds it
+      if (!ownedCache || ownedCache.failed) throw new HttpError(409, 'not every save could be read just now, so it is not known that no save holds that copy; try again');
     }
     const prefix = again ? again.item.prefix : ((it.prefix as string | undefined) ?? '').toLowerCase();
     const suffix = again ? again.item.suffix : ((it.suffix as string | undefined) ?? '').toLowerCase();
