@@ -50,3 +50,11 @@ test('picking an item keeps the attachments of the slot and drops the old affixe
   applyPick(b, 'chest', 'component', 'x');
   assert.equal(b.equipment.chest, undefined);
 });
+
+test('another component drops the completion bonus of the one before; the same one keeps it', () => {
+  const b = { equipment: { head: { base: 'h', component: 'c', relicBonus: 'r' } } } as unknown as Build;
+  applyPick(b, 'head', 'component', 'C');
+  assert.equal(b.equipment.head!.relicBonus, 'r');
+  applyPick(b, 'head', 'component', 'other');
+  assert.deepEqual(b.equipment.head, { base: 'h', component: 'other' });
+});

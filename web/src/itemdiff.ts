@@ -7,7 +7,11 @@ export function applyPick(b: Build, slot: Slot, part: PartKey, record: string): 
   const cur: ItemRef | undefined = b.equipment[slot];
   // a different item keeps what was attached to the slot, but not the old item's own affixes
   if (part === 'base') b.equipment[slot] = { base: record, component: cur?.component, relicBonus: cur?.relicBonus, augment: cur?.augment };
-  else if (cur) cur[part] = record;
+  else if (cur) {
+    // a completion bonus belongs to the component it was rolled on
+    if (part === 'component' && cur.component?.toLowerCase() !== record.toLowerCase()) delete cur.relicBonus;
+    cur[part] = record;
+  }
 }
 
 export interface DiffRow {

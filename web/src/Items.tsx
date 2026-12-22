@@ -4,7 +4,9 @@ import { SkillLine } from './SkillTip.tsx';
 import { SOURCE_KINDS, SOURCE_LABEL, standingName, type Faction, type FactionOffer, type Renown, type SourceKind } from '../../src/core/sources.ts';
 import { usePins } from './pins.ts';
 import { GrantedSkillView } from './Debuffs.tsx';
-import type { AttrOption, FilterMode, ItemEntry, ItemQuery, SkillFilter, SkillOption } from '../../src/core/items.ts';
+import type { AttrOption, FilterMode, ItemEntry, ItemQuery, SkillFilter, SkillOption, SkillRef } from '../../src/core/items.ts';
+import type { SimResult } from '../../src/core/engine/sim.ts';
+import { FITS, fitLabel } from '../../src/core/fits.ts';
 import { attrAt, GROUPS, parseTerms, SCOPE_LABEL, SCOPES, type Scope } from '../../src/core/itemattrs.ts';
 import { api, tex } from './api.ts';
 
@@ -72,15 +74,53 @@ export interface ItemsProps {
   onBench?: (e: ItemEntry, roll: boolean) => void;
   /** The open character, whose standing with the factions can narrow the search. */
   charId?: string;
+  /** The open character as simulated: bonuses to skills of its classes are marked, and those to skills it has points in more so. */
+  sim?: SimResult;
+  /** Limit results to the components and augments that go on these kinds of equipment, and hide that filter. */
+  fixedFits?: string[];
+  /** Show "Equip" on each result that can be worn or attached. */
+  onEquip?: (e: ItemEntry) => void;
 }
 
-export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep, onBench, charId }: ItemsProps = {}) {
+/** The character's classes, and the class skills it has points in. */
+function skillsOf(sim: SimResult | undefined) {
+  if (!sim) return undefined;
+  const classes = new Set<string>();
+  const points = new Map<string, number>();
+  const pointed = new Set<string>();
+  for (const s of sim.skills) {
+    if (s.base <= 0 || /\/devotion\//i.test(s.record) || s.group === 'Devotion' || s.group === 'Granted by items') continue;
+    // a modifier an item gives is listed under the class of the skill it changes: no points are in it
+    if (/\/itemskills/i.test(s.record)) continue;
+    if (s.cls === 'Skill_Mastery') classes.add(s.name);
+    else {
+      points.set(s.record.toLowerCase(), s.base);
+      pointed.add(s.group);
+    }
+  }
+  return { classes, points, pointed };
+}
+
+export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep, onBench, charId, sim, fixedFits, onEquip }: ItemsProps = {}) {
   const k = (name: string) => (keep ? `${keep}.${name}` : undefined);
   const pins = usePins();
   const [options, setOptions] = useState<AttrOption[]>([]);
   const [text, setText] = useKept(k('text'), '', (v) => typeof v === 'string');
   const [types, setTypes] = useKept<string[]>(k('types'), [], Array.isArray);
+  const [fits, setFits] = useKept<string[]>(k('fits'), [], Array.isArray);
   const [rarities, setRarities] = useKept<string[]>(k('rarities'), [], Array.isArray);
+  const mine = useMemo(() => skillsOf(sim), [sim]);
+  /** How a skill bonus is marked: for a skill of the character's classes, and more so for one it has points in. */
+  const mark = (r: SkillRef | undefined) => {
+    if (!mine || !r) return '';
+    const own = r.all ? mine.classes.size > 0 : !!r.cls && mine.classes.has(r.cls);
+    const has = r.all ? mine.points.size > 0 : r.skill ? mine.points.has(r.skill) : !!r.cls && mine.pointed.has(r.cls);
+    return has ? ' ofclass haspoints' : own ? ' ofclass' : '';
+  };
+  const yours = (r: SkillRef | undefined) => {
+    const n = r?.skill ? mine?.points.get(r.skill) : undefined;
+    return n ? <small className="yours"> · {n} {n === 1 ? 'point' : 'points'}</small> : null;
+  };
   const [sources, setSources] = useKept<string[]>(k('sources'), [], Array.isArray);
   const [factions, setFactions] = useKept<string[]>(k('factions'), [], Array.isArray);
   const [byRenown, setByRenown] = useKept(k('byRenown'), false, (v) => typeof v === 'boolean');
@@ -139,6 +179,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     return {
       text,
       types: fixedTypes ?? types,
+      fits: fixedFits ?? (fits.length ? fits : undefined),
       rarities,
       sources,
       factions: factions.length ? factions : undefined,
@@ -151,7 +192,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       sort,
       limit: 150,
     };
-  }, [text, types, fixedTypes, rarities, sources, factions, standing, owned, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
+  }, [text, types, fixedTypes, fits, fixedFits, rarities, sources, factions, standing, owned, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
   useEffect(() => {
     let stale = false;
     const t = setTimeout(() => {
@@ -179,6 +220,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const clear = () => {
     setText('');
     setTypes([]);
+    setFits([]);
     setRarities([]);
     setSources([]);
     setFactions([]);
@@ -191,7 +233,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setSortBy('');
     setAsc(false);
   };
-  const filtered = !!(text || types.length || rarities.length || sources.length || factions.length || standing || owned || minLevel || maxLevel || rows.length || skills.length);
+  const filtered = !!(text || types.length || fits.length || rarities.length || sources.length || factions.length || standing || owned || minLevel || maxLevel || rows.length || skills.length);
 
   const shown = (query.attrs ?? []).filter((f) => f.mode !== 'not');
   const wanted = (query.skills ?? []).filter((f) => f.mode !== 'not').map((f) => f.name);
@@ -217,6 +259,18 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
           <>
             <h4>Slot</h4>
             <Chips all={TYPES} value={types} onChange={setTypes} />
+          </>
+        )}
+        {!fixedFits && !fixedTypes && (
+          <>
+            <h4 title="Components and augments that can be attached to this kind of equipment. Choosing any shows only components and augments.">Component or augment for</h4>
+            <div className="chips">
+              {FITS.map((f) => (
+                <button key={f} className={fits.includes(f) ? 'on' : ''} aria-pressed={fits.includes(f)} onClick={() => setFits(fits.includes(f) ? fits.filter((x) => x !== f) : [...fits, f])}>
+                  {fitLabel(f)}
+                </button>
+              ))}
+            </div>
           </>
         )}
         <h4>Rarity</h4>
@@ -399,6 +453,11 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
         {result && (
           <div className="meta">
             {result.total.toLocaleString()} matches{result.total > result.items.length ? `, showing the first ${result.items.length}` : ''}
+            {mine && mine.classes.size > 0 && (
+              <span className="legend">
+                Skill bonuses: <span className="line skillbonus ofclass">a skill of {sim!.name}'s classes</span> <span className="line skillbonus ofclass haspoints">one it has points in</span>
+              </span>
+            )}
           </div>
         )}
         <div className="grid items">
@@ -433,8 +492,9 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                 </div>
               ))}
               {e.skills.map((l, i) => (
-                <div key={'s' + i} className={line('line skillbonus' + (wanted.some((w) => l.toLowerCase().endsWith(' to ' + w.toLowerCase())) ? ' wanted' : ''), l)}>
+                <div key={'s' + i} className={line('line skillbonus' + mark(e.skillRefs?.[i]) + (wanted.some((w) => l.toLowerCase().endsWith(' to ' + w.toLowerCase())) ? ' wanted' : ''), l)}>
                   <SkillLine text={l} />
+                  {yours(e.skillRefs?.[i])}
                 </div>
               ))}
               {e.petLines.map((l, i) => (
@@ -444,8 +504,9 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
               ))}
               {e.modifiers.map((m, i) => (
                 <div key={'m' + i} className={'modifier' + (wanted.includes(m.skill) ? ' wanted' : '')}>
-                  <div className="line skillbonus">
+                  <div className={'line skillbonus' + mark({ skill: m.record, cls: m.mastery })}>
                     <SkillLine text={`Modifies ${m.skill}`} />
+                    {yours({ skill: m.record })}
                   </div>
                   {m.lines.map((l, j) => (
                     <div key={j} className={line('line sub', `${m.skill}: ${l}`)}>
@@ -468,7 +529,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                   ))}
                 </details>
               )}
-              {e.fits && <div className="line note">Fits: {e.fits.join(', ')}</div>}
+              {e.fits && <div className="line note">Goes on: {e.fits.map(fitLabel).join(', ')}</div>}
               {e.sourceLines?.map((l, i) => (
                 <div key={'src' + i} className={line('line source', l)}>
                   {l}
@@ -491,6 +552,11 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                         Roll a drop
                       </button>
                     </>
+                  )}
+                  {onEquip && e.type !== 'prefix' && e.type !== 'suffix' && (
+                    <button className="pick" title={e.type === 'component' || e.type === 'augment' ? 'Attach it to something the character wears' : 'Wear it on the open character, in the app: the game save is not changed'} onClick={() => onEquip(e)}>
+                      Equip
+                    </button>
                   )}
                   {onInspect && (
                     <button className="pick" onClick={() => onInspect(e)}>
