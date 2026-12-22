@@ -7,6 +7,7 @@ import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { api, settled, tex, type CharEntry, type Moved, type SaveAdded, type SavePlace } from './api.ts';
 import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 import { SLOTS_OF } from './EquipAsk.tsx';
+import { AscendPick, classesOf } from './AscendPick.tsx';
 
 const pct = (x: number) => (x >= 0.1 ? `${(x * 100).toFixed(0)}%` : x >= 0.001 ? `${(x * 100).toFixed(1)}%` : x > 0 ? `${(x * 100).toFixed(2)}%` : '0%');
 const ANY = '';
@@ -58,13 +59,14 @@ export function ItemBench({
   charId?: string;
   onClose: () => void;
   /** Put the item, as rolled, on the open character in this slot. */
-  onEquip?: (slot: Slot, affixes: { prefix?: string; suffix?: string }) => void;
+  onEquip?: (slot: Slot, affixes: { prefix?: string; suffix?: string; ascendant?: string }) => void;
 }) {
   const [info, setInfo] = useState<RollInfo>();
   const [error, setError] = useState('');
   const [wish, setWish] = useState({ prefix: ANY, suffix: ANY });
   const [rolled, setRolled] = useState({ prefix: '', suffix: '' });
   const [rolls, setRolls] = useState(0);
+  const [ascendant, setAscendant] = useState('');
   const slots = SLOTS_OF[entry.type] ?? [];
   const [slot, setSlot] = useState<Slot | undefined>(slots[0]);
   const [trial, setTrial] = useState<{ sim: SimResult; moved?: Moved; now?: { sim: SimResult; moved?: Moved } }>();
@@ -100,12 +102,12 @@ export function ItemBench({
     if (!build || !slot) return;
     const mine = ++seq.current;
     const next = structuredClone(build);
-    next.equipment[slot] = { base: entry.record, prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined };
+    next.equipment[slot] = { base: entry.record, prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined, ascendant: ascendant || undefined };
     const listed = !!build.skillPriority?.length;
     Promise.all([api.simulateMoved(next), listed ? api.simulateMoved(build) : undefined])
       .then(([after, now]) => seq.current === mine && setTrial({ sim: after.sim, moved: after.moved, now }))
       .catch((e) => seq.current === mine && setError((e as Error).message));
-  }, [build, slot, rolled.prefix, rolled.suffix]);
+  }, [build, slot, rolled.prefix, rolled.suffix, ascendant]);
 
   const nameOf = (list: AffixChance[] | undefined, rec: string) => list?.find((a) => a.record === rec)?.name ?? '';
   const fullName = [nameOf(info?.prefixes, rolled.prefix), entry.name, nameOf(info?.suffixes, rolled.suffix)].filter(Boolean).join(' ');
@@ -154,6 +156,14 @@ export function ItemBench({
           </>
         )}
 
+        {slots.length > 0 && entry.type !== 'relic' && (
+          <>
+            <h4>Ascend it</h4>
+            <AscendPick record={entry.record} classes={classesOf(sim)} value={ascendant} onChange={setAscendant} />
+            {ascendant && <div className="meta">The ascended bonus counts in the comparison below and when you equip it here. It is not written when the item is added to a game save.</div>}
+          </>
+        )}
+
         <AddToSave entry={entry} rolled={rolled} info={info} fullName={fullName} chars={chars} charId={charId} />
 
         {slots.length > 0 && build && sim && (
@@ -170,7 +180,7 @@ export function ItemBench({
                 </select>
               )}{' '}
               {onEquip && slot && (
-                <button className="ghost" title="Wear it on the open character, in the app: the game save is not changed" onClick={() => onEquip(slot, { prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined })}>
+                <button className="ghost" title="Wear it on the open character, in the app: the game save is not changed" onClick={() => onEquip(slot, { prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined, ascendant: ascendant || undefined })}>
                   Equip in {slot}…
                 </button>
               )}

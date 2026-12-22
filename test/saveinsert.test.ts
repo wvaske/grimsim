@@ -7,7 +7,7 @@ import { addItem, blankItem, Enc, encodeItem, freeCells, tableOf } from '../src/
 import { parseCharacter, parseStash, type ItemSpan } from '../src/core/save/parse.ts';
 import type { SaveItem } from '../src/core/save/types.ts';
 import { GameDB } from '../src/core/gamedb.ts';
-import { rollDrop, rollInfo } from '../src/core/roll.ts';
+import { ascendInfo, rollAscended, rollDrop, rollInfo } from '../src/core/roll.ts';
 import { addToSave, places } from '../src/server/savewrite.ts';
 
 /** A shared stash file made here, in the game's format: `tabs` lists of items in tabs of 8 by 16 cells. */
@@ -179,4 +179,39 @@ test('real saves: reputation with every faction is read whole', { skip: !existsS
     read++;
   }
   assert.ok(read > 0);
+});
+
+test('ascended bonuses: by the formula of the item rarity, held to classes when asked, and counted when worn', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const db = new GameDB(GAME);
+  const head = 'records/items/gearhead/d113_head.dbr';
+  const sum = (l: { chance: number }[]) => l.reduce((a, b) => a + b.chance, 0);
+  const all = ascendInfo(db, head);
+  assert.ok(all.can && all.list.length > 20 && all.classes.length === 10);
+  assert.ok(Math.abs(sum(all.list) - 1) < 1e-9 && Math.abs(all.general + all.ofClass - 1) < 1e-9);
+  assert.ok(Math.abs(sum(all.list.filter((e) => e.group === 'general')) - all.general) < 1e-9);
+  assert.ok(all.list.every((e) => e.label && !/records\//.test(e.label) && (e.group === 'general') === !e.cls));
+  // held to two classes: the general bonuses stay, with the same share
+  const two = ascendInfo(db, head, ['Necromancer', 'occultist']);
+  assert.ok(two.list.length < all.list.length && Math.abs(sum(two.list) - 1) < 1e-9 && two.general === all.general);
+  assert.deepEqual([...new Set(two.list.filter((e) => e.cls).map((e) => e.cls))].sort(), ['Necromancer', 'Occultist']);
+  assert.equal(two.classes.length, 10);
+  // a class no bonus belongs to leaves only the general ones
+  const none = ascendInfo(db, head, ['Nobody']);
+  assert.ok(none.list.length > 0 && none.list.every((e) => e.group === 'general') && none.general === 1);
+  // a roll is one of the list, and the ends of the range are in it
+  const records = new Set(two.list.map((e) => e.record));
+  for (const x of [0, 0.3, 0.6, 0.999999]) assert.ok(records.has(rollAscended(two, () => x)!));
+  assert.equal(rollAscended(two, () => 0), two.list[0].record);
+  // what cannot be ascended
+  assert.equal(ascendInfo(db, 'records/items/gearrelic/d001_relic.dbr').can, false);
+  assert.equal(ascendInfo(db, 'records/nothing.dbr').can, false);
+  assert.equal(rollAscended(ascendInfo(db, 'records/nothing.dbr')), undefined);
+  // worn, the bonus is a part of the item with its lines
+  const { simulate } = await import('../src/core/engine/sim.ts');
+  const { newBuild } = await import('../src/core/newbuild.ts');
+  const general = all.list.find((e) => e.group === 'general')!;
+  const b = newBuild('t', 100);
+  b.equipment.head = { base: head, ascendant: general.record };
+  const part = simulate(db, b).items.find((i) => i.slot === 'head')!.parts.find((p) => p.role === 'ascended affix');
+  assert.ok(part && part.lines.length > 0);
 });

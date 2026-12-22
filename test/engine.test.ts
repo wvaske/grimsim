@@ -98,7 +98,7 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   const mine = new Set([r.items[0].record.toLowerCase()]);
   assert.deepEqual(searchItems(ix, { types: ['ring'], owned: true }, mine).items.map((e) => e.record), [r.items[0].record]);
   assert.equal(searchItems(ix, { types: ['ring'], owned: true }).total, 0);
-  assert.equal(queryProblem({ owned: 'yes' }), 'anySkill, anyAttr and owned must be true or false');
+  assert.equal(queryProblem({ owned: 'yes' }), 'anySkill, anyAttr, owned and seen must be true or false');
   const few = searchItems(ix, { types: ['ring'], attrs: [{ id: petAll, where: 'item', min: 30, max: 40 }], limit: 5000 });
   assert.ok(few.total > 0 && few.total < r.total && few.items.every((e) => e.attrs.item![petAll] <= 40));
   const rings = searchItems(ix, { types: ['ring'], limit: 5000 }).total;
@@ -539,4 +539,20 @@ test('real data: a skill is never shown as a record path', { skip: !existsSync('
   for (const e of buildItemIndex(db)) {
     for (const l of [...e.skills, ...(e.setBonus?.lines ?? []), ...e.modifiers.map((m) => m.skill), e.grants ?? '', e.skill?.name ?? '']) assert.ok(!path.test(l), `${e.record}: ${l}`);
   }
+});
+
+test('item search: seen is what a save has ever held, and what is held now counts too', async () => {
+  const { searchItems, queryProblem } = await import('../src/core/items.ts');
+  const e = (record: string) => ({ record, name: record, type: 'ring', subtype: '', rarity: 'Rare', level: 1, attrs: {}, skills: [], skillRefs: [], skillLevels: {}, modifiers: [], lines: [], petLines: [], text: [record] }) as unknown as Parameters<typeof searchItems>[0][number];
+  const ix = [e('Held'), e('Sold'), e('Never')];
+  const owned = new Set(['held']);
+  const seen = new Set(['sold']);
+  const names = (q: Parameters<typeof searchItems>[1]) => searchItems(ix, q, owned, seen).items.map((x) => x.record).sort();
+  assert.deepEqual(names({ seen: true }), ['Held', 'Sold']);
+  assert.deepEqual(names({ owned: true }), ['Held']);
+  assert.deepEqual(names({ owned: true, seen: true }), ['Held']);
+  assert.deepEqual(names({}), ['Held', 'Never', 'Sold']);
+  // with no record at all nothing has been seen
+  assert.equal(searchItems(ix, { seen: true }).total, 0);
+  assert.ok(queryProblem({ seen: 'yes' }) && !queryProblem({ seen: true }));
 });

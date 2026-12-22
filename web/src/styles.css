@@ -452,3 +452,9 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .equipask .actions { margin-top: 10px; }
 .item .line.found { display: block; margin-bottom: 0; }
 .banner.good { border-left-color: var(--good); }
+.ascend select { max-width: min(520px, 100%); }
+.ascend .ascended { margin: 6px 0; padding: 6px 8px; background: var(--panel2); border-radius: 4px; }
+.ascendask { width: min(720px, 100%) !important; }
+.ascend .rollrow { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 6px 0; }
+.ascend .rollrow select { max-width: min(520px, 100%); }
+.seenonce { color: var(--warn); }

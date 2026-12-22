@@ -1,4 +1,8 @@
 import { num, str, type GameDB } from './gamedb.ts';
+import type { Rec } from './arz.ts';
+import { Bag } from './engine/bag.ts';
+import { extractStats } from './engine/collect.ts';
+import { bagLines, skillDisplayName, skillLines } from './engine/sim.ts';
 
 /**
  * Rolling an item the way the game drops it. A base item is listed in loot tables; each table says
@@ -211,4 +215,148 @@ export function rollDrop(db: GameDB, record: string, wish: RollWish = {}, random
     return pick([...dist], random);
   };
   return { prefix: side(wish.prefix, way.prefix, way.t.prefix[way.prefix] ?? new Map()), suffix: side(wish.suffix, way.suffix, way.t.suffix[way.suffix] ?? new Map()) };
+}
+
+// ---------- ascended bonuses ----------
+
+/** One bonus an item can get when it is ascended. */
+export interface AscendChance {
+  record: string;
+  /** What it gives, in a line. */
+  label: string;
+  /** Its lines one by one. */
+  lines: string[];
+  /** Its chance among the bonuses listed. */
+  chance: number;
+  /** A general bonus, or one that changes a skill of a class. */
+  group: 'general' | 'class';
+  /** The class, for a class bonus. */
+  cls?: string;
+}
+
+export interface AscendInfo {
+  /** False for what the game cannot ascend (a relic, a component). */
+  can: boolean;
+  /** The chance of a general bonus and of a class bonus, before one is drawn within them. */
+  general: number;
+  ofClass: number;
+  list: AscendChance[];
+  /** The classes that have bonuses for this kind of item. */
+  classes: string[];
+}
+
+/** The part of the ascension formula's field names for each class of equipment. */
+function ascendKind(itemClass: string): string | undefined {
+  if (/^ArmorProtective_/i.test(itemClass)) return 'armor';
+  if (/^ArmorJewelry_/i.test(itemClass)) return 'accessory';
+  if (/^WeaponArmor_Offhand$/i.test(itemClass)) return 'offhand';
+  if (/^WeaponArmor_Shield$/i.test(itemClass)) return 'shield';
+  if (/^WeaponMelee_\w+2h$/i.test(itemClass)) return 'twoHandMelee';
+  if (/^WeaponMelee_/i.test(itemClass)) return 'oneHandMelee';
+  if (/^WeaponHunting_Ranged1h$/i.test(itemClass)) return 'oneHandRanged';
+  if (/^WeaponHunting_Ranged2h$/i.test(itemClass)) return 'twoHandRanged';
+  return undefined;
+}
+
+const ASCEND_WINDOW = 'records/ui/itemascension/itemascension_table.dbr';
+const SRC_ASC = { kind: 'item' as const, name: '' };
+const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : v ? [String(v)] : []).filter(Boolean);
+
+function ascendLines(db: GameDB, rec: Record<string, unknown>): string[] {
+  const bag = new Bag();
+  extractStats(rec as Rec, 1, SRC_ASC, bag);
+  const out = bagLines(bag);
+  const pb = db.get(str(rec.petBonusName as string));
+  if (pb) {
+    const pet = new Bag();
+    extractStats(pb, 1, SRC_ASC, pet);
+    out.push(...bagLines(pet).map((l) => `Pets: ${l}`));
+  }
+  for (let i = 1; i <= 6; i++) {
+    const target = str(rec['modifiedSkillName' + i] as string);
+    const mod = db.get(str(rec['modifierSkillName' + i] as string));
+    if (!target || !mod) continue;
+    const { lines, petLines } = skillLines(db, mod, 1, SRC_ASC);
+    out.push(`${skillDisplayName(db, target)}: ${[...lines, ...petLines.map((l) => `Pets: ${l}`)].join(', ') || 'changed'}`);
+  }
+  return out;
+}
+
+/**
+ * The bonuses an item can get when it is ascended, with their chances. The game has a formula for
+ * each rarity: it draws a general bonus or a class bonus by the formula's two weights, then a table
+ * of that group, then a bonus from the table by weight. With `classes` (names), class bonuses are
+ * only those of these classes. The tables are taken as equally likely; the game data gives them no weights.
+ */
+export function ascendInfo(db: GameDB, record: string, classes?: string[]): AscendInfo {
+  const none: AscendInfo = { can: false, general: 0, ofClass: 0, list: [], classes: [] };
+  const item = db.get(record);
+  const kind = item && ascendKind(str(item.Class) || item._class || '');
+  const window = db.get(ASCEND_WINDOW);
+  if (!item || !kind || !window) return none;
+  const rarity = str(item.itemClassification) || 'Common';
+  const formula = db.get(str(window[rarity === 'Legendary' ? 'legendaryRecipe' : rarity === 'Epic' ? 'epicRecipe' : rarity === 'Rare' ? 'rareRecipe' : 'commonRecipe']));
+  if (!formula) return none;
+  const level = num(item.itemLevel) || num(item.levelRequirement) || 1;
+  const want = classes?.length ? new Set(classes.map((c) => c.toLowerCase())) : undefined;
+
+  const entries = (table: string): [string, number][] => {
+    const t = db.get(table);
+    const out: [string, number][] = [];
+    for (const k of Object.keys(t ?? {})) {
+      const m = /^randomizerName(\d+)$/.exec(k);
+      if (!m) continue;
+      const w = num(t![`randomizerWeight${m[1]}`]);
+      const rec = str(t![k]).toLowerCase();
+      if (!rec || w <= 0 || !db.get(rec)) continue;
+      if (level < num(t![`randomizerLevelMin${m[1]}`]) || level > (num(t![`randomizerLevelMax${m[1]}`]) || Infinity)) continue;
+      out.push([rec, w]);
+    }
+    return out;
+  };
+  /** The class a bonus belongs to: the class of the skill it changes, or of the folder it is kept in. */
+  const classOf = (rec: string): string | undefined => {
+    const r = db.get(rec);
+    const folder = /playerclass(\d+)/.exec(str(r?.modifiedSkillName1) || rec)?.[1];
+    const training = folder && db.get(`records/skills/playerclass${folder}/_classtraining_class${folder}.dbr`);
+    return (training && db.tag(training.skillDisplayName)) || undefined;
+  };
+
+  const groups: { group: 'general' | 'class'; weight: number; tables: [string, number][][] }[] = [
+    { group: 'general', weight: num(formula.affixWeight), tables: list(formula[`${kind}TablesAffix`]).map(entries) },
+    { group: 'class', weight: num(formula.masteryWeight), tables: list(formula[`${kind}TablesMastery`]).map(entries) },
+  ];
+  const all = new Set<string>();
+  for (const t of groups[1].tables) for (const [rec] of t) all.add(classOf(rec) ?? '');
+  all.delete('');
+  if (want) groups[1].tables = groups[1].tables.map((t) => t.filter(([rec]) => want.has((classOf(rec) ?? '').toLowerCase())));
+  for (const g of groups) g.tables = g.tables.filter((t) => t.length);
+  const live = groups.filter((g) => g.weight > 0 && g.tables.length);
+  const total = live.reduce((a, g) => a + g.weight, 0);
+  if (!total) return { ...none, classes: [...all].sort() };
+
+  const chance = new Map<string, { chance: number; group: 'general' | 'class' }>();
+  for (const g of live)
+    for (const t of g.tables) {
+      const sum = t.reduce((a, e) => a + e[1], 0);
+      for (const [rec, w] of t) {
+        const c = chance.get(rec) ?? { chance: 0, group: g.group };
+        c.chance += (g.weight / total / g.tables.length) * (w / sum);
+        chance.set(rec, c);
+      }
+    }
+  const out: AscendChance[] = [...chance].map(([rec, c]) => {
+    const lines = ascendLines(db, db.get(rec)!);
+    return { record: rec, label: lines.join(', ') || str(db.get(rec)!.FileDescription) || rec.split('/').pop()!, lines, chance: c.chance, group: c.group, cls: c.group === 'class' ? classOf(rec) : undefined };
+  });
+  out.sort((a, b) => Number(a.group === 'class') - Number(b.group === 'class') || (a.cls ?? '').localeCompare(b.cls ?? '') || a.label.localeCompare(b.label));
+  const share = (g: 'general' | 'class') => (live.find((x) => x.group === g)?.weight ?? 0) / total;
+  return { can: true, general: share('general'), ofClass: share('class'), list: out, classes: [...all].sort() };
+}
+
+/** Draw one ascended bonus by the chances of `ascendInfo`; undefined when the item cannot be ascended. */
+export function rollAscended(info: AscendInfo, random: () => number = Math.random): string | undefined {
+  let x = random() * info.list.reduce((a, e) => a + e.chance, 0);
+  for (const e of info.list) if ((x -= e.chance) < 0) return e.record;
+  return info.list[info.list.length - 1]?.record;
 }

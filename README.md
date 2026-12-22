@@ -62,6 +62,7 @@ The item database covers every item, affix, component and augment.
 - **AND, OR, NOT**: each attribute and skill filter is marked as one of the three. Every AND must hold, at least one OR, and no NOT.
 - **Where it comes from**: random drop, a specific creature, hero, boss or nemesis, chest, vendor, faction, or crafted. The sources are traced through the game's loot tables and listed on each item by name.
 - **Faction**: pick one or more factions to see what their quartermasters sell, with the standing each item takes (Friendly to Revered). Items whose blueprint a faction sells count too. With a character from a game save open, each faction shows that character's standing, and **Only what <character> has the standing to buy** keeps just the items its reputation has unlocked.
+- **Seen**: only what has been in your saves at some time, even if it was since sold or lost. This goes back as far as the item records do (the app's own, and the watcher's on the game machine).
 - **Component or augment for**: pick kinds of equipment (ring, two-handed sword, shield…) to see only the components and augments that can go on them. Each one lists what it goes on.
 - **Your skills stand out**: with a character open, a bonus to a skill of its classes is marked, and a bonus to a skill it has points in is marked more strongly, with the points you have in it.
 - **Equip** puts an item on the open character from the search. It asks which slot, and whether the component and augment of what is worn there move onto the new item or are dropped (one that cannot go on the new item is dropped). A component or augment asks which worn item it goes on and offers only those it fits. This changes the build in the app, not the game save.
@@ -81,6 +82,8 @@ A roll can be **added to a save**: a character's bag or stash tab, or the shared
 - keeps a copy of the old file in `data/backups/` (and, for a save on another machine, there in `~/.local/share/grimsim/backups/`) before putting the new one in place.
 
 The numbers on the item (each stat's roll within its range) come from the item's seed, which is picked at random; the app cannot yet say what a seed will roll. With Steam Cloud, Steam may ask which copy to keep the next time the game starts: keep the local one.
+
+**Ascend it** gives the item an ascended bonus: rolled by the chances of the game's ascension formula for the item's rarity (a general bonus, or one that changes a class skill), or picked from the list. Class bonuses can be held to the open character's classes. The same choice is on every worn item on the Equipment tab. The bonus counts in the simulation; it is not written to a game save.
 
 ### Compare builds
 
