@@ -70,6 +70,13 @@ The item database covers every item, affix, component and augment.
 - Point at any skill bonus on an item to see the skill's class, description and what one point does.
 - **Compare**: any item beside what the open character wears in that slot, line against line, with what it does to damage, health and resistances.
 
+### Seen copies and sets
+
+- An item the saves have held says how many copies were seen. Opening that lists each copy: its prefix and suffix, marked magic or rare, its ascended bonus, component and augment, when it was first and last seen, and whether a save holds it now.
+- On an item's own view, a seen copy can be chosen: it is tried on the character exactly as it was and shown as a third column beside the new item and what is worn.
+- A seen copy no save holds any more can be sent back to a bag or stash. It comes back with its own prefix, suffix and seed, so the same rolls. A component, augment or ascended bonus it had is not written. The server refuses a copy that a save still holds.
+- Wherever a set's bonuses are listed, so are the items of the set, the worn ones marked. **Equip all in set** puts every piece on the open character, keeping components and augments where they fit. The game save is not changed.
+
 ### Boss simulator
 
 The **Boss** tab puts the open character against any boss, nemesis, quest creature or hero in the game data, at a level you choose.

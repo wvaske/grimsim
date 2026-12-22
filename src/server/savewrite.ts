@@ -67,7 +67,7 @@ export interface Written {
 }
 
 /** Add an item to a save file. `backups` is the folder here that keeps the old files. */
-export async function addToSave(target: Target, place: Place, item: SaveItem, sizeOf: SizeOf, backups: string): Promise<Written> {
+export async function addToSave(target: Target, place: Place, item: SaveItem, sizeOf: SizeOf, backups: string, keepSeed = false): Promise<Written> {
   const file = join(target.root, target.rel);
   if (relative(target.root, file).startsWith('..')) throw new Error('invalid save path');
   if (target.ssh) {
@@ -75,7 +75,7 @@ export async function addToSave(target: Target, place: Place, item: SaveItem, si
     await pullFiles(target.ssh, [target.rel], target.root);
   } else if (await gameRunningHere()) throw new Error('Grim Dawn is running on this machine. Quit to the desktop first: the game keeps its saves in memory and would write over the change.');
   const old = readFileSync(file);
-  const added = addItem(old, place, item, sizeOf);
+  const added = addItem(old, place, item, sizeOf, undefined, keepSeed);
   const when = stamp();
   const backup = join(backups, when, target.rel);
   mkdirSync(dirname(backup), { recursive: true });

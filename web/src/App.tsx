@@ -23,6 +23,7 @@ import { Live } from './Live.tsx';
 import { ItemBench } from './ItemBench.tsx';
 import { Boss } from './Boss.tsx';
 import { EquipAsk, hasAttached } from './EquipAsk.tsx';
+import { SetPieces } from './SetPieces.tsx';
 import { AscendPick, classesOf } from './AscendPick.tsx';
 import { fitOfClass, fitLabel } from '../../src/core/fits.ts';
 import { SkillTree } from './SkillTree.tsx';
@@ -181,6 +182,27 @@ export function App() {
         setData((cur) => cur && { ...cur, build: { ...build, name: cur.build.name }, sim: { ...sim, name: cur.build.name } });
       })
       .catch((e) => setError((e as Error).message));
+  };
+  /** Every item of a set on the open character. */
+  const equipSet = async (set: string, keep: boolean): Promise<string> => {
+    const build = buildRef.current;
+    if (!build) throw new Error('no character is open');
+    const r = await api.equipSet(build, set, keep);
+    const slots = Object.entries(r.equipment) as [Slot, ItemRef | null][];
+    if (slots.length)
+      change((b) => {
+        for (const [slot, ref] of slots) {
+          if (ref) b.equipment[slot] = ref;
+          else delete b.equipment[slot];
+        }
+      });
+    return [
+      slots.length ? `${r.placed.length} pieces are on ${build.name} now (${slots.filter(([, x]) => x).length} put on). The game save is not changed.` : 'Every piece was already worn.',
+      r.left.length ? `No slot for: ${r.left.join(', ')}.` : '',
+      r.dropped.length ? `Did not fit and were left off: ${r.dropped.join(', ')}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
   };
 
   /** True when everything changed so far is on the server; false when a write failed (the error is on screen). */
@@ -393,7 +415,7 @@ export function App() {
             </>
           )}
           {pane('Overview', () => <Overview sim={sim} onPets={() => void setTab('Pets')} onDamage={() => void setTab('Damage')} />)}
-          {data && pane('Equipment', () => <Equipment sim={sim} build={data.build} onChange={change} chars={chars} charId={id} />)}
+          {data && pane('Equipment', () => <Equipment sim={sim} build={data.build} onChange={change} chars={chars} charId={id} onEquipSet={loaded ? equipSet : undefined} />)}
           {pane('Compare', () => <Compare chars={chars} currentId={id} onCharsChanged={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} flushRef={compareFlush} />)}
           {data && pane('Skills', () => (
             <>
@@ -413,7 +435,7 @@ export function App() {
           {pane('Item database', () => (
             <>
               {equipped && <div className="banner good">{equipped}</div>}
-              <Items keep="grimsim.items" charId={id} sim={sim} onBench={(entry, roll) => setBench({ entry, roll })} onEquip={data && loaded ? (entry) => setEquipping({ entry }) : undefined} />
+              <Items keep="grimsim.items" charId={id} sim={sim} onBench={(entry, roll) => setBench({ entry, roll })} onEquip={data && loaded ? (entry) => setEquipping({ entry }) : undefined} onEquipSet={data && loaded ? equipSet : undefined} />
               {bench && (
                 <ItemBench
                   key={bench.entry.record}
@@ -603,7 +625,7 @@ const ROLE_KEY: Record<string, keyof ItemRef> = {
 /** For a list of moves: the points nothing on the priority list had room for. */
 const stillPast = (left: number) => (left > 0 ? ` (${left} more had nowhere to go)` : '');
 
-export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimResult; build: Build; onChange: (fn: (b: Build) => void) => void; chars: CharEntry[]; charId?: string }) {
+export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: { sim: SimResult; build: Build; onChange: (fn: (b: Build) => void) => void; chars: CharEntry[]; charId?: string; onEquipSet?: (set: string, keep: boolean) => Promise<string> }) {
   const [picking, setPicking] = useState<{ slot: Slot; part: PartKey }>();
   const bySlot = new Map(sim.items.map((it) => [it.slot, it]));
 
@@ -805,6 +827,7 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
                   {l}
                 </div>
               ))}
+              <SetPieces set={s.record} worn={new Set(s.members.filter((m) => m.worn).map((m) => m.record.toLowerCase()))} onEquipAll={onEquipSet} />
             </Panel>
           ))}
         </div>

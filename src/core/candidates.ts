@@ -65,6 +65,92 @@ function placements(cls: string, build: Build, db: GameDB): Partial<Record<Slot,
   return [];
 }
 
+export interface SetMember {
+  record: string;
+  name: string;
+}
+
+/** The items of a set, in the game's order, with their names. */
+export function setMembers(db: GameDB, setRecord: string): SetMember[] {
+  const m = db.get(setRecord)?.setMembers;
+  const list = Array.isArray(m) ? m : m ? [m] : [];
+  return list.map(String).filter(Boolean).map((record) => {
+    const r = db.get(record);
+    const name = r ? [db.tag(r.itemQualityTag), db.tag(r.itemStyleTag), db.tag(r.itemNameTag) || db.tag(r.description)].filter(Boolean).join(' ') : '';
+    return { record: (r?._path as string | undefined) ?? record, name: name || record.split('/').pop()!.replace(/\.dbr$/, '') };
+  });
+}
+
+export interface SetEquip {
+  /** What each slot holds afterwards, for the slots that change; null empties one. */
+  equipment: Partial<Record<Slot, ItemRef | null>>;
+  /** Each piece and where it went. */
+  placed: { slot: Slot; name: string }[];
+  /** Pieces that found no slot. */
+  left: string[];
+  /** Components and augments that were on the old items and do not fit the new ones. */
+  dropped: string[];
+}
+
+/**
+ * Every item of a set put on a build. A piece already worn stays where it is. With `keep`, a slot's
+ * component and augment move onto the new piece when they fit it.
+ */
+export function equipSet(db: GameDB, build: Build, setRecord: string, keep: boolean): SetEquip {
+  const out: SetEquip = { equipment: {}, placed: [], left: [], dropped: [] };
+  const after = (s: Slot) => (s in out.equipment ? out.equipment[s] ?? undefined : build.equipment[s]);
+  const taken = new Set<Slot>();
+  const members = setMembers(db, setRecord);
+  const same = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  // what is already worn keeps its slot, so a second ring of the set goes to the other finger
+  const todo: SetMember[] = [];
+  for (const m of members) {
+    const at = (Object.keys(build.equipment) as Slot[]).find((s) => !taken.has(s) && same(build.equipment[s]?.base, m.record));
+    if (at) {
+      taken.add(at);
+      out.placed.push({ slot: at, name: m.name });
+    } else todo.push(m);
+  }
+  for (const m of todo) {
+    const cls = classOf(db, m.record);
+    const options: Slot[] = ARMOR_SLOT[cls] ? [ARMOR_SLOT[cls]] : cls === 'ArmorJewelry_Ring' ? ['ring1', 'ring2'] : /^WeaponArmor_/.test(cls) ? ['offhand'] : /^Weapon(Melee|Hunting)_/.test(cls) ? (twoHanded(cls) ? ['mainhand'] : ['mainhand', 'offhand']) : [];
+    const twoInMain = twoHanded(classOf(db, after('mainhand')?.base));
+    // an off-hand piece has no place beside a two-handed piece of the set, and a two-handed one none beside an off-hand piece of it
+    const slot = options.find((s) => !taken.has(s) && !(s === 'offhand' && twoInMain && taken.has('mainhand')) && !(s === 'mainhand' && twoHanded(cls) && taken.has('offhand')));
+    if (!slot) {
+      out.left.push(m.name);
+      continue;
+    }
+    taken.add(slot);
+    const old = build.equipment[slot];
+    const next: ItemRef = { base: m.record };
+    for (const part of ['component', 'augment'] as const) {
+      const r = old?.[part];
+      if (!r) continue;
+      if (keep && canAttach(db, r, m.record)) {
+        next[part] = r;
+        if (part === 'component' && old.relicBonus) next.relicBonus = old.relicBonus;
+      } else if (keep) out.dropped.push(String(db.tag(db.get(r)?.description) || r.split('/').pop()));
+    }
+    out.equipment[slot] = next;
+    out.placed.push({ slot, name: m.name });
+    // a two-handed weapon leaves no second hand, and an off-hand piece cannot stay beside one
+    const clear = (s: Slot) => {
+      const gone = after(s);
+      if (!gone) return;
+      // what was attached to it goes with it, and that is said
+      if (keep) for (const r of [gone.component, gone.augment]) if (r) out.dropped.push(String(db.tag(db.get(r)?.description) || r.split('/').pop()));
+      out.equipment[s] = null;
+    };
+    if (slot === 'mainhand' && twoHanded(cls)) {
+      clear('offhand');
+      taken.add('offhand');
+    }
+    if (slot === 'offhand' && twoInMain) clear('mainhand');
+  }
+  return out;
+}
+
 /** Whether a component or augment can go on an item, by the kinds of equipment the game marks it for; one marked for nothing is not held back. */
 export function canAttach(db: GameDB, attachment: string, base: string): boolean {
   const a = db.get(attachment);
