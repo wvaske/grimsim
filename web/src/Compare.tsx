@@ -276,7 +276,11 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
       if (!build || (fights[c.key]?.build === build && fights[c.key]?.of === bossOf)) continue;
       api
         .boss(build, boss.record, boss.level ?? build.level)
-        .then((fight) => !stale && setFights((cur) => ({ ...cur, [c.key]: { build, of: bossOf, fight } })))
+        .then((fight) => {
+          if (stale) return;
+          setError('');
+          setFights((cur) => ({ ...cur, [c.key]: { build, of: bossOf, fight } }));
+        })
         .catch((e) => !stale && setError((e as Error).message));
     }
     return () => {
