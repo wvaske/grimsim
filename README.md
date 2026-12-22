@@ -70,6 +70,17 @@ The item database covers every item, affix, component and augment.
 - Point at any skill bonus on an item to see the skill's class, description and what one point does.
 - **Compare**: any item beside what the open character wears in that slot, line against line, with what it does to damage, health and resistances.
 
+### Boss simulator
+
+The **Boss** tab puts the open character against any boss, nemesis, quest creature or hero in the game data, at a level you choose.
+
+- **What you and your pets take off its resistances**: the boss's resistance to each damage type, what is left with only the reductions that can be on the whole fight, and what is left with everything on at once, each with the share of a hit that gets through.
+- **What it takes off yours**: the same for your resistances, counted from before the cap, so resistance over the cap is used up first.
+- Every reduction is marked **constant** (an aura, toggle or passive, something with no recharge, or something that lasts at least as long as its recharge, after your cooldown reduction) or **timed**, with how long it lasts and how often it comes. Reductions the game would not count (a lower flat or percent one, the same skill twice) are shown dimmed.
+- Below are all the debuffs each side applies, and the boss's attacks at that level.
+
+The boss is worked out from its record the way a pet is. Its level is yours to set; the numbers have not been checked against the game.
+
 ### Roll a drop, and add it to a save
 
 **Roll a drop** on any item rolls it the way the game drops it. The game's loot tables say, for each item, how often a drop comes plain, with a magic or rare prefix, a suffix or both, and which affixes those can be at the item's level; an item in several tables gets the mean of them. Each affix is listed with the chance that a drop has it. Choose a prefix or a suffix to hold the roll to it: the other side is still rolled, among the drops that have yours. Unique items and components have no affixes, so a drop of one is the item as it is.

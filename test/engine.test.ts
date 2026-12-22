@@ -556,3 +556,56 @@ test('item search: seen is what a save has ever held, and what is held now count
   assert.equal(searchItems(ix, { seen: true }).total, 0);
   assert.ok(queryProblem({ seen: 'yes' }) && !queryProblem({ seen: true }));
 });
+
+test('resistance reduction order: stacking, then percent on what is left above zero, then flat', async () => {
+  const { reduceResist } = await import('../src/core/engine/boss.ts');
+  assert.equal(reduceResist(80, 30, 20, 10), 30);
+  // nothing is left above zero for the percent reduction to scale
+  assert.equal(reduceResist(20, 30, 50, 10), -20);
+  assert.equal(reduceResist(0, 0, 0, 0), 0);
+});
+
+test('when a debuff is on: auras always, long ones kept up, short ones part of the time', async () => {
+  const { debuffTiming } = await import('../src/core/engine/debuffs.ts');
+  const fx = [{ types: [], value: 1, duration: 5, text: '' }];
+  assert.ok(debuffTiming([{ Class: 'Skill_BuffRadiusToggled' }], 1, []).always);
+  assert.ok(debuffTiming([{ Class: 'Skill_AttackWeapon' }], 1, fx).always);
+  const kept = debuffTiming([{ Class: 'Skill_AttackRadius', skillCooldownTime: 4 }], 1, fx);
+  assert.ok(kept.always && kept.uptime === 1);
+  const timed = debuffTiming([{ Class: 'Skill_AttackRadius', skillCooldownTime: 20 }], 1, fx);
+  assert.ok(!timed.always && Math.abs(timed.uptime - 0.25) < 1e-9 && /25% of the time/.test(timed.text));
+  // cooldown reduction can make it constant; a recharge from outside counts when the skill has none
+  assert.ok(debuffTiming([{ Class: 'Skill_AttackRadius', skillCooldownTime: 6 }], 1, fx, { cdr: 20 }).always);
+  assert.ok(!debuffTiming([{ Class: 'Skill_AttackRadius' }], 1, fx, { delay: 12 }).always);
+  // no duration anywhere: timed, and it says the data does not tell
+  const blind = debuffTiming([{ Class: 'Skill_AttackRadius', skillCooldownTime: 9 }], 1, []);
+  assert.ok(!blind.always && blind.uptime === 0);
+  // a chance to land is never constant
+  assert.ok(!debuffTiming([{ Class: 'Skill_AttackWeapon' }], 1, [{ types: [], value: 1, duration: 5, chance: 30, text: '' }]).always);
+});
+
+test('real data: a boss fight shows both sides, with constant and timed reductions told apart', { skip: !existsSync('data/game/database/database.arz') }, async () => {
+  const { bossList, bossFight } = await import('../src/core/engine/boss.ts');
+  const { newBuild } = await import('../src/core/newbuild.ts');
+  const db = new GameDB(GAME);
+  const list = bossList(db);
+  assert.ok(list.length > 500 && list[0].kind === 'SuperBoss' && list.every((b) => b.name && !/^tag/i.test(b.name)));
+  const ravager = list.find((b) => b.name === 'Ravager of Flesh')!;
+  const b = newBuild('t', 100);
+  const fight = bossFight(db, simulate(db, b), ravager.record, 100);
+  assert.equal(fight.boss.level, 100);
+  assert.ok(fight.boss.attacks.length > 0);
+  // a bare character takes nothing off the boss: both columns are its own resistance
+  assert.ok(fight.onBoss.every((r) => r.always === r.base && r.all === r.base && r.parts.length === 0));
+  assert.ok(fight.onBoss.some((r) => r.base > 0));
+  // the boss lowers the character's resistances, and each reduction says when it is on
+  const hit = fight.onYou.filter((r) => r.parts.length);
+  assert.ok(hit.length > 0 && hit.every((r) => r.all <= r.always && r.parts.every((p) => p.when && p.value > 0)));
+  assert.ok(fight.onYou.every((r) => r.cap === undefined || (r.always <= r.cap && r.all <= r.cap)));
+  assert.ok(fight.theirs.length > 0 && fight.theirs.every((s) => s.owner === 'Ravager of Flesh' && s.when));
+  assert.ok(fight.onYou.every((r) => Math.abs(r.takenAll - (1 - r.all / 100)) < 1e-9));
+  // out of its level range the boss is taken at the nearest level it has, and that is said
+  const low = bossFight(db, simulate(db, b), ravager.record, 0);
+  assert.ok(low.boss.level >= ravager.minLevel);
+  assert.throws(() => bossFight(db, simulate(db, b), 'records/items/gearhead/d113_head.dbr', 100), /unknown boss/);
+});

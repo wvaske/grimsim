@@ -25,6 +25,7 @@ import { goneItems, liveRecord, updateLedger, type Ledger } from '../core/ledger
 import { joinLedgers, ledgerFromWatcher } from '../core/watcherlog.ts';
 import { WatcherMirror } from './watchrecord.ts';
 import { ascendInfo, rollDrop, rollInfo } from '../core/roll.ts';
+import { bossFight, bossList } from '../core/engine/boss.ts';
 import { blankItem, type Place } from '../core/save/insert.ts';
 import { texSize } from '../core/tex.ts';
 import { str } from '../core/gamedb.ts';
@@ -522,6 +523,16 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const sim = simulate(d, b as Build);
     // with `moved`, also the numbers after the build's priority list has taken the points past a cap
     return url.searchParams.get('moved') === '1' ? { sim, moved: movedOf(d, b as Build, sim) } : sim;
+  }
+  if (p === '/api/bosses') return bossList(needDb());
+  if (p === '/api/boss' && req.method === 'POST') {
+    const sent = (await body(req)) as { build?: unknown; record?: unknown; level?: unknown };
+    const problem = buildProblem(sent?.build);
+    if (problem) throw new HttpError(400, problem);
+    if (typeof sent.record !== 'string' || typeof sent.level !== 'number' || !Number.isFinite(sent.level)) throw new HttpError(400, 'record must be a string and level a number');
+    const d = needDb();
+    if (d.classOf(sent.record) !== 'Monster') throw new HttpError(404, 'unknown boss');
+    return bossFight(d, simulate(d, sent.build as Build), sent.record, sent.level);
   }
   if (p === '/api/priority' && req.method === 'POST') {
     // what the build's priority list would do with the points gear has pushed past a cap

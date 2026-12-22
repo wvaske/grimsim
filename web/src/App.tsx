@@ -21,6 +21,7 @@ import { sortRows } from './sorting.ts';
 import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { Live } from './Live.tsx';
 import { ItemBench } from './ItemBench.tsx';
+import { Boss } from './Boss.tsx';
 import { EquipAsk, hasAttached } from './EquipAsk.tsx';
 import { AscendPick, classesOf } from './AscendPick.tsx';
 import { fitOfClass, fitLabel } from '../../src/core/fits.ts';
@@ -56,7 +57,7 @@ export function n(x: number, digits = 0): string {
 }
 const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
 
-const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Compare', 'Live', 'Item database'] as const;
+const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Boss', 'Compare', 'Live', 'Item database'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -407,6 +408,7 @@ export function App() {
           {pane('Damage', () => <Damage sim={sim} />)}
           {pane('Debuffs', () => <Debuffs sim={sim} />)}
           {pane('All stats', () => <AllStats sim={sim} />)}
+          {data && pane('Boss', () => <Boss build={data.build} sim={sim} />)}
           {pane('Live', () => <Live chars={chars} currentId={id} />)}
           {pane('Item database', () => (
             <>

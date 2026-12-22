@@ -4,7 +4,7 @@ import { Bag } from './bag.ts';
 import { evalEquation, extractSkillBonuses, extractStats, fmt, type SkillBonuses } from './collect.ts';
 import { runDamage, type DamageResult, type Vec } from './damage.ts';
 import { keyLabel } from './labels.ts';
-import { debuffEffects, summarizeDebuffs, targetsEnemy, type DebuffSource, type DebuffSummary } from './debuffs.ts';
+import { debuffEffects, debuffTiming, summarizeDebuffs, targetsEnemy, type DebuffSource, type DebuffSummary } from './debuffs.ts';
 import type { Build, Contribution, Conversion, ItemRef, Slot, Source } from './types.ts';
 import { DAMAGE_TYPES, DOT_TYPES, ELEMENTAL, SLOTS, TYPE_LABEL } from './types.ts';
 
@@ -1089,7 +1089,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
       const hits = (x: SkillState) => isDebuff(x) || targetsEnemy(x.rec) || targetsEnemy(x.linked);
       const onEnemy = hits(s) || (!!s.parent && hits(s.parent));
       const effects = [...new Set([s.rec, s.statRec])].flatMap((r) => debuffEffects(r, s.level, onEnemy));
-      if (effects.length) debuffSources.push({ owner: 'You', name: s.parent ? `${s.parent.name}: ${s.name}` : s.name, via: s.source.detail && s.kind === 'item' ? `${s.group}, ${s.source.detail}` : s.group, level: s.level, effects });
+      if (effects.length) debuffSources.push({ owner: 'You', name: s.parent ? `${s.parent.name}: ${s.name}` : s.name, via: s.source.detail && s.kind === 'item' ? `${s.group}, ${s.source.detail}` : s.group, level: s.level, effects, timing: debuffTiming([s.rec, s.statRec, s.parent?.rec, s.parent?.statRec], s.level, effects, { cdr }) });
     }
     // a buff's flat damage is added to the attacks of whoever has the buff; the buff itself hits nothing
     const isBuff = /^Skill_Buff/.test(s.cls) && !isDebuff(s);
@@ -1433,7 +1433,7 @@ function makeBonus(bag: Bag, a: AttrBonus): (t: string) => { pct: number; parts:
   };
 }
 
-function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ownerBag: Bag, overrides: Map<string, { level: number; source: Source }>, ownerAttr?: AttrBonus): PetVariant {
+export function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ownerBag: Bag, overrides: Map<string, { level: number; source: Source }>, ownerAttr?: AttrBonus): PetVariant {
   const formulas = db.get('records/game/combatformulas.dbr') ?? {};
   const name = db.tag(pr.description) || str(pr.FileDescription) || pr._path!.split('/').pop()!;
   const lvl = Math.max(1, Math.round(evalEquation(pr.charLevel, { charLevel: playerLevel, averagePlayerLevel: playerLevel }) || playerLevel));
@@ -1444,6 +1444,12 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
   const passives: PetVariant['passives'] = [];
   const attackSkills: { rec: Rec; level: number; name: string; path: string }[] = [];
   const debuffs: DebuffSource[] = [];
+  // a creature waits between uses of its special attacks: that is their recharge when the skill has none
+  const useDelay = new Map<string, number>();
+  for (const n of ['', '2', '3', '4', '5', '6']) {
+    const sp = str(pr[`specialAttack${n}SkillName`]).toLowerCase();
+    if (sp) useDelay.set(sp, num(pr[`specialAttack${n}Delay`]));
+  }
   for (let i = 1; i <= 40; i++) {
     const p = str(pr['skillName' + i]).toLowerCase();
     if (!p) continue;
@@ -1458,7 +1464,7 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
     const src: Source = ov ? { ...ov.source, detail: `level ${level}` } : { kind: 'petskill', name: sname, detail: `level ${level}` };
     const onEnemy = targetsEnemy(sr) || targetsEnemy(linked);
     const effects = [sr, linked].flatMap((r) => (r ? debuffEffects(r, level, onEnemy) : []));
-    if (effects.length) debuffs.push({ owner: name, name: sname.replace(/^petskill_/, '').replace(/_/g, ' '), via: 'pet ability', level, effects });
+    if (effects.length) debuffs.push({ owner: name, name: sname.replace(/^petskill_/, '').replace(/_/g, ' '), via: 'pet ability', level, effects, timing: debuffTiming([sr, linked], level, effects, { delay: useDelay.get(p) }) });
     if (cls === 'Skill_Passive' || cls === 'SkillBuff_Passive') {
       extractStats(sr, level, src, bag);
       passives.push({ name: sname, level, lines: recLines(sr, level, src) });

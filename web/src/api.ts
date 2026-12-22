@@ -8,6 +8,7 @@ import type { LiveRecord } from '../../src/core/ledger.ts';
 import type { Pin } from '../../src/server/pins.ts';
 import type { Faction, Renown } from '../../src/core/sources.ts';
 import type { AscendInfo, RollInfo } from '../../src/core/roll.ts';
+import type { BossFight, BossOption } from '../../src/core/engine/boss.ts';
 import type { Place } from '../../src/core/save/insert.ts';
 
 export interface SavePlace {
@@ -92,6 +93,8 @@ export const api = {
   status: () => call<Status>('/api/status'),
   characters: () => call<CharEntry[]>('/api/characters'),
   character: (id: string, difficulty?: number) => call<CharacterResponse>(`/api/character?id=${encodeURIComponent(id)}${difficulty === undefined ? '' : `&difficulty=${difficulty}`}`),
+  bosses: () => call<BossOption[]>('/api/bosses'),
+  boss: (build: Build, record: string, level: number) => post('/api/boss', { build, record, level }) as Promise<BossFight>,
   simulate: (build: Build) => post('/api/simulate', build) as Promise<SimResult>,
   simulateMoved: (build: Build) => post('/api/simulate?moved=1', build) as Promise<{ sim: SimResult; moved?: Moved }>,
   priority: (build: Build) => post('/api/priority', build) as Promise<{ over: OverCap[]; moves: SkillMove[]; left: number; skills?: Record<string, number> }>,
