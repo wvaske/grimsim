@@ -262,7 +262,7 @@ const ASCEND_WINDOW = 'records/ui/itemascension/itemascension_table.dbr';
 const SRC_ASC = { kind: 'item' as const, name: '' };
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : v ? [String(v)] : []).filter(Boolean);
 
-function ascendLines(db: GameDB, rec: Record<string, unknown>): string[] {
+export function ascendLines(db: GameDB, rec: Record<string, unknown>): string[] {
   const bag = new Bag();
   extractStats(rec as Rec, 1, SRC_ASC, bag);
   const out = bagLines(bag);

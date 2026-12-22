@@ -201,7 +201,7 @@ export function blankItem(base: string, more: Partial<SaveItem> = {}): SaveItem 
  * The save with `item` added at the end of one list, at the first of `cells` that can be written.
  * The item's seed and augment seed are chosen here; `random` gives numbers in [0, 1).
  */
-export function addToSpan(data: Buffer, span: ItemSpan, item: SaveItem, cells: [number, number][], random: () => number = Math.random): Added {
+export function addToSpan(data: Buffer, span: ItemSpan, item: SaveItem, cells: [number, number][], random: () => number = Math.random, keepSeed = false): Added {
   const t = tableOf(data);
   // the list as it is has to come out byte for byte, or this does not understand it well enough to write it
   const check = new Enc(t, span.keyAtCount);
@@ -227,7 +227,9 @@ export function addToSpan(data: Buffer, span: ItemSpan, item: SaveItem, cells: [
     const ends = solver.beforeAll(span.keyAtEnd, plains, 8);
     for (const end of ends) {
       for (let attempt = 0; attempt < 200; attempt++) {
-        const seed = 1 + Math.floor(random() * 0x7ffffffe);
+        const seed = keepSeed ? item.seed : 1 + Math.floor(random() * 0x7ffffffe);
+        // with the item's seed fixed, the seed of the component it does not have is what is varied instead
+        neu.componentSeed = keepSeed && attempt ? 1 + Math.floor(random() * 0x7ffffffe) : 0;
         const f = new Enc(t, e.key);
         f.int(seed);
         itemMid(f, neu);
@@ -249,7 +251,7 @@ export function addToSpan(data: Buffer, span: ItemSpan, item: SaveItem, cells: [
       }
     }
   }
-  throw new Error(cells.length ? 'no free cell there could be written; try another bag or tab' : 'no room there for the item');
+  throw new Error(cells.length ? (keepSeed ? 'the item could not be written there with its own rolls; try another bag or tab' : 'no free cell there could be written; try another bag or tab') : 'no room there for the item');
 }
 
 /** Size of an item in inventory cells, or undefined when it is not known. */
@@ -285,7 +287,7 @@ export type Place = { kind: 'bag'; index: number } | { kind: 'stash'; index: num
  * The save file with `item` added in `place`, checked by reading the result back: the new file
  * has to hold exactly what the old one held, plus the item.
  */
-export function addItem(data: Buffer, place: Place, item: SaveItem, sizeOf: SizeOf, random: () => number = Math.random): Added {
+export function addItem(data: Buffer, place: Place, item: SaveItem, sizeOf: SizeOf, random: () => number = Math.random, keepSeed = false): Added {
   const size = sizeOf(item.base);
   if (!size) throw new Error(`the size of ${item.base} is not known`);
   let span: ItemSpan | undefined;
@@ -306,7 +308,7 @@ export function addItem(data: Buffer, place: Place, item: SaveItem, sizeOf: Size
   const before = reread(data);
   span = before.span;
   if (!span) throw new Error('there is no such bag or tab in this save');
-  const added = addToSpan(data, span, item, freeCells(span, size, sizeOf), random);
+  const added = addToSpan(data, span, item, freeCells(span, size, sizeOf), random, keepSeed);
   const after = reread(added.data);
   const list = after.span?.items ?? [];
   const last = list.length - 1;

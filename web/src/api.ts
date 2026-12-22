@@ -9,6 +9,7 @@ import type { Pin } from '../../src/server/pins.ts';
 import type { Faction, Renown } from '../../src/core/sources.ts';
 import type { AscendInfo, RollInfo } from '../../src/core/roll.ts';
 import type { BossFight, BossOption } from '../../src/core/engine/boss.ts';
+import type { SeenVariant } from '../../src/core/seen.ts';
 import type { Place } from '../../src/core/save/insert.ts';
 
 export interface SavePlace {
@@ -103,7 +104,8 @@ export const api = {
   itemSkills: () => call<SkillOption[]>('/api/items/skills'),
   factions: (id?: string) => call<{ factions: Faction[]; character?: string; renown?: Renown[] }>(`/api/factions${id ? `?id=${encodeURIComponent(id)}` : ''}`),
   itemAttrs: () => call<AttrOption[]>('/api/items/attrs'),
-  searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[]; owned?: Record<string, string[]>; seen?: string[] }>,
+  searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[]; owned?: Record<string, string[]>; seen?: string[]; seenCount?: Record<string, number> }>,
+  seenItems: (record: string) => call<SeenVariant[]>(`/api/items/seen?record=${encodeURIComponent(record)}`),
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,
   /** `unique` lets the server add a number to a new build's name when it is taken. */
   saveBuild: (name: string, build: Build, from?: string, id?: string, unique?: boolean) => post('/api/builds', { name, build, from, id, unique }) as Promise<{ id: string; name: string }>,
@@ -120,7 +122,7 @@ export const api = {
   /** One drop of the item; a wish is an affix's record, or 'none'. */
   roll: (record: string, prefix?: string, suffix?: string) => post('/api/roll', { record, prefix, suffix }) as Promise<{ prefix: string; suffix: string }>,
   savePlaces: (id: string, record: string) => call<{ places: SavePlace[]; problem?: string }>(`/api/save/places?id=${encodeURIComponent(id)}&record=${encodeURIComponent(record)}`),
-  saveAdd: (id: string, place: Place, item: { base: string; prefix?: string; suffix?: string; stack?: number }) => post('/api/save/add', { id, place, item }) as Promise<SaveAdded>,
+  saveAdd: (id: string, place: Place, item: { base: string; prefix?: string; suffix?: string; stack?: number; seenKey?: string }) => post('/api/save/add', { id, place, item }) as Promise<SaveAdded>,
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
 };
 

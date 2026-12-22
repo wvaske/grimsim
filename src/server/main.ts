@@ -20,6 +20,7 @@ import { pullFiles, pullSaves, remoteInfo } from './ssh.ts';
 import { sourcesChangeProblem } from './access.ts';
 import { BuildStore, buildProblem } from './builds.ts';
 import { LedgerStore } from './ledgers.ts';
+import { copyKey, describeSeen, seenCopies, type SeenCopy, type SeenLedger } from '../core/seen.ts';
 import { PinStore } from './pins.ts';
 import { goneItems, liveRecord, updateLedger, type Ledger } from '../core/ledger.ts';
 import { joinLedgers, ledgerFromWatcher } from '../core/watcherlog.ts';
@@ -278,7 +279,7 @@ async function live(id: string, asked = true): Promise<{ id: string; modified: n
   return { id, modified, stashModified, checked: w.checked, error: w.error, saves: w.saves, copies: w.copies, remote };
 }
 
-let ownedCache: { stamp: string; records: Map<string, Set<string>> } | undefined;
+let ownedCache: { stamp: string; records: Map<string, Set<string>>; keys: Set<string> } | undefined;
 /**
  * Every database record the player's characters hold, lower case, with who holds it: items worn,
  * in bags and stashes, and the affixes, components and augments on them. Read again when a save changes.
@@ -306,9 +307,12 @@ function readOwned(): Map<string, Set<string>> {
   const stamp = files.map((f) => `${f.file}:${statSync(f.file).mtimeMs}:${statSync(f.file).size}`).join('|');
   if (ownedCache?.stamp === stamp) return ownedCache.records;
   const records = new Map<string, Set<string>>();
+  // every copy a save holds now, by the key the item records use
+  const keys = new Set<string>();
   let failed = false;
-  const add = (who: string, it: { base: string; prefix: string; suffix: string; component: string; augment: string; relicBonus: string } | undefined) => {
+  const add = (who: string, it: SaveItem | undefined) => {
     if (!it?.base) return;
+    keys.add(copyKey(it));
     for (const r of [it.base, it.prefix, it.suffix, it.component, it.augment, it.relicBonus]) {
       if (!r) continue;
       const k = r.toLowerCase();
@@ -330,11 +334,21 @@ function readOwned(): Map<string, Set<string>> {
     }
   }
   // a save that could not be read just now (being written) is tried again at the next search
-  ownedCache = { stamp: failed ? '' : stamp, records };
+  ownedCache = { stamp: failed ? '' : stamp, records, keys };
   return records;
 }
 
-let seenCache: { stamp: string; records: Set<string> } | undefined;
+let seenCache: { stamp: string; records: Set<string>; copies: Map<string, SeenCopy[]> } | undefined;
+/** Every copy the item records hold, by base record. */
+function seenByBase(): Map<string, SeenCopy[]> {
+  seenRecords();
+  return seenCache?.copies ?? new Map();
+}
+/** Whether a save holds this very copy now. */
+function heldNow(key: string): boolean {
+  ownedRecords();
+  return ownedCache?.keys.has(key) ?? false;
+}
 /**
  * Every database record a save has held since the item records began, lower case: from the app's own
  * record of each watched character and from the watcher's record on the game machine. What is held
@@ -360,19 +374,21 @@ function seenRecords(): Set<string> {
     const stamp = `${watcher.version}:${watcher.lines.length}|` + files.map((f) => `${f}:${stat(f)}`).join('|');
     if (seenCache?.stamp === stamp) return seenCache.records;
     const records = new Set<string>();
+    const read: SeenLedger[] = [];
     const add = (it: Partial<SaveItem> | null | undefined) => {
       for (const r of [it?.base, it?.prefix, it?.suffix, it?.component, it?.augment, it?.relicBonus]) if (typeof r === 'string' && r) records.add(r.toLowerCase());
     };
     for (const f of files) {
       try {
-        const l = JSON.parse(readFileSync(f, 'utf8')) as { items?: Record<string, { item?: SaveItem }> };
+        const l = JSON.parse(readFileSync(f, 'utf8')) as SeenLedger;
+        read.push(l);
         for (const it of Object.values(l.items ?? {})) add(it?.item);
       } catch (e) {
         console.warn(`seen items: cannot read ${f}: ${(e as Error).message}`);
       }
     }
     for (const line of watcher.lines) add(line.item);
-    seenCache = { stamp, records };
+    seenCache = { stamp, records, copies: seenCopies(read, watcher.lines) };
     return records;
   } catch (e) {
     console.warn(`seen items: ${(e as Error).message}`);
@@ -593,12 +609,22 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     // who holds each of the items shown, and which were held once and are not now
     const owned: Record<string, string[]> = {};
     const seen: string[] = [];
+    // how many copies of each shown item the records hold
+    const seenCount: Record<string, number> = {};
+    const copies = seenByBase();
     for (const e of r.items) {
       const by = mine.get(e.record.toLowerCase());
       if (by) owned[e.record] = [...by];
       else if (before.has(e.record.toLowerCase())) seen.push(e.record);
+      const n = copies.get(e.record.toLowerCase())?.length;
+      if (n) seenCount[e.record] = n;
     }
-    return { ...r, owned, seen };
+    return { ...r, owned, seen, seenCount };
+  }
+  if (p === '/api/items/seen') {
+    // every copy of one item the records hold, as it was: affixes, what was on it, when, and whether a save holds it now
+    const d = needDb();
+    return (seenByBase().get((url.searchParams.get('record') ?? '').toLowerCase()) ?? []).map((c) => describeSeen(d, c, heldNow));
   }
   if (p === '/api/factions') {
     // the factions that sell something, and with `id` that character's standing with each
@@ -638,7 +664,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   if (p === '/api/save/add' && req.method === 'POST') {
     const problem = saveEditProblem(req);
     if (problem) throw new HttpError(403, problem);
-    const sent = (await body(req)) as { id?: unknown; place?: { kind?: unknown; index?: unknown }; item?: { base?: unknown; prefix?: unknown; suffix?: unknown; stack?: unknown } };
+    const sent = (await body(req)) as { id?: unknown; place?: { kind?: unknown; index?: unknown }; item?: { base?: unknown; prefix?: unknown; suffix?: unknown; stack?: unknown; seenKey?: unknown } };
     const entry = listCharacters().find((c) => c.id === sent.id);
     if (!entry) throw new HttpError(404, 'unknown character');
     const kind = sent.place?.kind;
@@ -651,22 +677,32 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const known = items().find((e) => e.record.toLowerCase() === (it.base as string).toLowerCase());
     if (!known || known.type === 'prefix' || known.type === 'suffix' || known.type === 'augment') throw new HttpError(400, 'that is not an item that can be added');
     const info = rollInfo(d, known.record);
-    const prefix = (it.prefix ?? '').toLowerCase();
-    const suffix = (it.suffix ?? '').toLowerCase();
-    if (prefix && !info.prefixes.some((a) => a.record === prefix)) throw new HttpError(400, 'no drop of this item has that prefix');
-    if (suffix && !info.suffixes.some((a) => a.record === suffix)) throw new HttpError(400, 'no drop of this item has that suffix');
+    // a copy the records have seen comes back as it was: its own affixes and its own rolls, and only when no save holds it
+    let again: SeenCopy | undefined;
+    if (it.seenKey !== undefined) {
+      again = typeof it.seenKey === 'string' ? seenByBase().get(known.record.toLowerCase())?.find((c) => c.key === it.seenKey) : undefined;
+      if (!again) throw new HttpError(404, 'the records have no such copy of this item');
+      if (heldNow(again.key)) throw new HttpError(409, 'a save still holds that copy');
+    }
+    const prefix = again ? again.item.prefix : ((it.prefix as string | undefined) ?? '').toLowerCase();
+    const suffix = again ? again.item.suffix : ((it.suffix as string | undefined) ?? '').toLowerCase();
+    // what a save once held needs no drop table to allow it
+    if (!again) {
+      if (prefix && !info.prefixes.some((a) => a.record === prefix)) throw new HttpError(400, 'no drop of this item has that prefix');
+      if (suffix && !info.suffixes.some((a) => a.record === suffix)) throw new HttpError(400, 'no drop of this item has that suffix');
+    }
     try {
-      rollDrop(d, known.record, { prefix: prefix || 'none', suffix: suffix || 'none' });
+      if (!again) rollDrop(d, known.record, { prefix: prefix || 'none', suffix: suffix || 'none' });
     } catch {
       throw new HttpError(400, prefix || suffix ? 'no drop of this item has that prefix and suffix together' : 'no drop of this item comes without a prefix or suffix: roll it first');
     }
-    const stack = it.stack === undefined ? 1 : it.stack;
+    const stack = again ? Math.min(again.item.stack || 1, info.maxStack) : it.stack === undefined ? 1 : it.stack;
     if (!Number.isInteger(stack) || (stack as number) < 1 || (stack as number) > info.maxStack) throw new HttpError(400, `the stack has to be from 1 to ${info.maxStack}`);
     const root = entry.source === 'ssh' ? REMOTE_MIRROR : config.saveDir;
     if (entry.source === 'ssh' && !config.ssh) throw new HttpError(400, 'No SSH source configured.');
     const rel = kind === 'shared' ? (entry.hardcore ? 'transfer.gsh' : 'transfer.gst') : entry.id.replace(/^\w+:/, '') + '/player.gdc';
     try {
-      const done = await addToSave({ root, rel, ssh: entry.source === 'ssh' ? config.ssh : undefined }, { kind, index } as Place, blankItem(str(d.get(known.record)?._path) || known.record, { prefix, suffix, stack: stack as number }), itemSize, BACKUPS);
+      const done = await addToSave({ root, rel, ssh: entry.source === 'ssh' ? config.ssh : undefined }, { kind, index } as Place, blankItem(str(d.get(known.record)?._path) || known.record, { prefix, suffix, stack: stack as number, ...(again ? { seed: again.item.seed, modifier: again.item.modifier, transmute: again.item.transmute } : {}) }), itemSize, BACKUPS, !!again);
       console.log(`save edit: added ${known.record} to ${entry.id} ${kind} ${index}; old file kept at ${done.backup}`);
       return { ok: true, name: known.name, x: done.item.x, y: done.item.y, seed: done.item.seed, backup: done.backup, remoteBackup: done.remoteBackup };
     } catch (e) {

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import type { SeenVariant } from '../../src/core/seen.ts';
+import { SeenList } from './SeenList.tsx';
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import type { Build, Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
@@ -71,6 +73,22 @@ export function ItemBench({
   const [slot, setSlot] = useState<Slot | undefined>(slots[0]);
   const [trial, setTrial] = useState<{ sim: SimResult; moved?: Moved; now?: { sim: SimResult; moved?: Moved } }>();
   const seq = useRef(0);
+  const [seenAll, setSeenAll] = useState<SeenVariant[]>();
+  const [seen, setSeen] = useState<SeenVariant>();
+  const [seenTrial, setSeenTrial] = useState<{ sim: SimResult; moved?: Moved }>();
+  const seenSeq = useRef(0);
+  // the seen copy, exactly as it was, tried on the character too
+  useEffect(() => {
+    setSeenTrial(undefined);
+    if (!build || !slot || !seen) return;
+    const mine = ++seenSeq.current;
+    const next = structuredClone(build);
+    next.equipment[slot] = seen.ref;
+    api
+      .simulateMoved(next)
+      .then((r) => seenSeq.current === mine && setSeenTrial(r))
+      .catch((e) => seenSeq.current === mine && setError((e as Error).message));
+  }, [build, slot, seen?.key]);
 
   const roll = (w = wish) => {
     setError('');
@@ -166,6 +184,14 @@ export function ItemBench({
 
         <AddToSave entry={entry} rolled={rolled} info={info} fullName={fullName} chars={chars} charId={charId} />
 
+        <h4>
+          Copies your saves have held <small className="dim">{seenAll ? `${seenAll.length} seen` : ''}</small>
+        </h4>
+        <SeenList record={entry.record} picked={seen?.key} onPick={setSeen} onLoaded={setSeenAll} />
+        {seenAll && seenAll.length > 0 && <div className="meta">Choose one to put it beside the new item and what is worn. Click it again to let it go.</div>}
+        {seen && !seen.held && <AddToSave entry={entry} rolled={rolled} info={info} fullName={seen.name} chars={chars} charId={charId} seen={seen} />}
+        {seen?.held && <div className="meta">A save holds this copy now{seen.places.length ? ` (${seen.places.join(', ')})` : ''}, so there is nothing to send back.</div>}
+
         {slots.length > 0 && build && sim && (
           <>
             <h4>
@@ -190,7 +216,12 @@ export function ItemBench({
               <>
                 <Deltas now={metricsOf(settled(now))} after={metricsOf(settled(trial))} />
                 <SkillPointsLine points={skillPointChange(settled(now), settled(trial))} />
-                <ItemCompare next={trial.sim.items.find((i) => i.slot === slot)} current={sim.items.filter((i) => i.slot === slot)} />
+                {seen && seenTrial && (
+                  <div className="seendelta">
+                    <b>The seen copy instead:</b> <Deltas now={metricsOf(settled(now))} after={metricsOf(settled(seenTrial))} />
+                  </div>
+                )}
+                <ItemCompare next={trial.sim.items.find((i) => i.slot === slot)} current={sim.items.filter((i) => i.slot === slot)} third={seen && seenTrial?.sim.items.find((i) => i.slot === slot)} thirdTitle="Seen copy" />
               </>
             )}
           </>
@@ -201,7 +232,7 @@ export function ItemBench({
   );
 }
 
-function AddToSave({ entry, rolled, info, fullName, chars, charId }: { entry: ItemEntry; rolled: { prefix: string; suffix: string }; info?: RollInfo; fullName: string; chars: CharEntry[]; charId?: string }) {
+function AddToSave({ entry, rolled, info, fullName, chars, charId, seen }: { entry: ItemEntry; rolled: { prefix: string; suffix: string }; info?: RollInfo; fullName: string; chars: CharEntry[]; charId?: string; /** A copy the saves once held, to send back as it was. */ seen?: SeenVariant }) {
   // the saves the game plays from first, then copies kept on this machine
   const real = [...chars.filter((c) => c.source === 'ssh'), ...chars.filter((c) => c.source === 'local')];
   const [to, setTo] = useState(real.find((c) => c.id === charId)?.id ?? real[0]?.id ?? '');
@@ -231,7 +262,8 @@ function AddToSave({ entry, rolled, info, fullName, chars, charId }: { entry: It
     if (!real.some((c) => c.id === to) && real.length) setTo(real.find((c) => c.id === charId)?.id ?? real[0].id);
   }, [real.map((c) => c.id).join('|')]);
   useEffect(load, [to]);
-  useEffect(() => setAsking(false), [to, place, rolled.prefix, rolled.suffix, stack]);
+  useEffect(() => setAsking(false), [to, place, rolled.prefix, rolled.suffix, stack, seen?.key]);
+  useEffect(() => setDone(undefined), [seen?.key]);
 
   const who = real.find((c) => c.id === to);
   const chosen = places?.[place];
@@ -241,7 +273,7 @@ function AddToSave({ entry, rolled, info, fullName, chars, charId }: { entry: It
     setError('');
     setDone(undefined);
     api
-      .saveAdd(to, chosen.place, { base: entry.record, prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined, stack })
+      .saveAdd(to, chosen.place, seen ? { base: entry.record, seenKey: seen.key } : { base: entry.record, prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined, stack })
       .then((r) => {
         setDone({ ...r, where: `${chosen.place.kind === 'shared' ? '' : `${who?.name}: `}${chosen.label}` });
         load();
@@ -256,7 +288,12 @@ function AddToSave({ entry, rolled, info, fullName, chars, charId }: { entry: It
   if (!real.length) return null;
   return (
     <>
-      <h4>Add to a save</h4>
+      <h4>{seen ? 'Send the seen copy back to a save' : 'Add to a save'}</h4>
+      {seen && (
+        <div className="meta">
+          It comes back with its own prefix, suffix and rolls (its seed).{seen.component || seen.augment || seen.ascendant ? ' What was attached to it is not written: ' + [seen.component && 'its component', seen.augment && 'its augment', seen.ascendant && 'its ascended bonus'].filter(Boolean).join(', ') + '.' : ''}
+        </div>
+      )}
       <div className="rollrow">
         <label>
           Character{' '}
@@ -280,14 +317,14 @@ function AddToSave({ entry, rolled, info, fullName, chars, charId }: { entry: It
             ))}
           </select>
         </label>
-        {(info?.maxStack ?? 1) > 1 && (
+        {!seen && (info?.maxStack ?? 1) > 1 && (
           <label>
             How many <input type="number" min={1} max={info!.maxStack} value={stack} onChange={(e) => setStack(Math.max(1, Math.min(info!.maxStack, Math.floor(Number(e.target.value)) || 1)))} />
           </label>
         )}
         {!asking && (
           <button disabled={!chosen?.room || !!problem || busy} onClick={() => setAsking(true)}>
-            Add it…
+            {seen ? 'Send it…' : 'Add it…'}
           </button>
         )}
       </div>

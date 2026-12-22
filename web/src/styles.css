@@ -483,3 +483,14 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .compareboss { margin: 8px 0; }
 .compareboss summary { cursor: pointer; margin-bottom: 6px; }
 .boss .bosscols > * { min-width: 0; }
+
+.seenlist { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; margin: 4px 0; }
+.seenpick { display: flex; gap: 8px; align-items: flex-start; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
+.seenpick.on { border-color: var(--accent, var(--good)); }
+.seenrow .affix small { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.seenrow .good { color: var(--good); } .seenrow .warnc { color: var(--warn); }
+.seenrow .ascended { color: var(--text); }
+.itemcompare .withthird { display: grid; grid-template-columns: 2fr 1fr; gap: 0 16px; align-items: start; }
+.itemcompare .withthird > * { min-width: 0; }
+.seendelta { margin: 4px 0; }
+.seendelta .deltas { display: inline-flex; }

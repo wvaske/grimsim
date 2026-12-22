@@ -93,7 +93,7 @@ function cells(rows: DiffRow[]): [Cell | undefined, Cell | undefined][] {
  * A new item beside the worn item (or items) it would replace, line against line:
  * what is added, what is removed, and what stays with other numbers.
  */
-export function ItemCompare({ next, current }: { next?: ItemView; current: ItemView[] }) {
+export function ItemCompare({ next, current, third, thirdTitle }: { next?: ItemView; current: ItemView[]; /** Another item for the same slot, listed beside the two with its lines marked against the worn one. */ third?: ItemView; thirdTitle?: string }) {
   const sections = diffItems(next, current);
   const count = diffCount(sections);
   const skills = (it?: ItemView) => it?.parts.filter((p) => p.skill) ?? [];
@@ -105,6 +105,7 @@ export function ItemCompare({ next, current }: { next?: ItemView; current: ItemV
         <span className="chg">{count.changed} changed</span>
         <span className="meta">{count.same} the same</span>
       </div>
+      <div className={third ? 'withthird' : undefined}>
       <div className="cols">
         <div className="colhead">New</div>
         <div className="colhead">Worn now</div>
@@ -146,6 +147,29 @@ export function ItemCompare({ next, current }: { next?: ItemView; current: ItemV
         <div>
           {current.flatMap((c) => skills(c).map((p) => <GrantedSkillView key={c.slot + p.role} skill={p.skill!} />))}
         </div>
+      </div>
+      {third && (
+        <div className="thirdcol">
+          <div className="colhead">{thirdTitle ?? 'Seen copy'}</div>
+          <Head it={third} empty="Nothing" />
+          {diffItems(third, current).map((sec, i) => (
+            <Fragment key={i}>
+              {sec.role !== 'base' && sec.nextName && <h4>{`${sec.role}: ${sec.nextName}`}</h4>}
+              {sec.rows
+                .filter((r) => r.next)
+                .map((r, k) => (
+                  <div key={k} className={`line ${r.status}` + (r.next!.startsWith('Pets:') ? ' pet' : '')} title={SAID[r.status] + ' against what is worn'}>
+                    <i aria-hidden>{MARK[r.status][0]}</i>
+                    <SkillLine text={r.next!} />
+                  </div>
+                ))}
+            </Fragment>
+          ))}
+          {skills(third).map((p) => (
+            <GrantedSkillView key={p.role} skill={p.skill!} />
+          ))}
+        </div>
+      )}
       </div>
     </div>
   );
