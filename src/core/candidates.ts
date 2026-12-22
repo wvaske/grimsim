@@ -1,4 +1,5 @@
-import type { GameDB } from './gamedb.ts';
+import { num, type GameDB } from './gamedb.ts';
+import { FITS, fitOfClass } from './fits.ts';
 import type { CharacterSave, SaveItem, StashSave } from './save/types.ts';
 import { itemRefFromSave } from './engine/build.ts';
 import { extractSkillBonuses, type SkillBonuses } from './engine/collect.ts';
@@ -62,6 +63,14 @@ function placements(cls: string, build: Build, db: GameDB): Partial<Record<Slot,
   // a shield or off-hand needs a free second hand: a two-handed weapon comes off for it
   if (/^WeaponArmor_/.test(cls)) return [twoHanded(classOf(db, build.equipment.mainhand?.base)) ? { offhand: 'item', mainhand: null } : { offhand: 'item' }];
   return [];
+}
+
+/** Whether a component or augment can go on an item, by the kinds of equipment the game marks it for; one marked for nothing is not held back. */
+export function canAttach(db: GameDB, attachment: string, base: string): boolean {
+  const a = db.get(attachment);
+  const kind = fitOfClass(classOf(db, base));
+  if (!a || !kind) return false;
+  return num(a[kind]) > 0 || !FITS.some((f) => num(a[f]) > 0);
 }
 
 const sameRef = (a?: ItemRef, b?: ItemRef) => !!a && !!b && (['base', 'prefix', 'suffix', 'modifier', 'component', 'relicBonus', 'augment', 'ascendant', 'seed'] as const).every((k) => (a[k] ?? '') === (b[k] ?? ''));
@@ -166,7 +175,12 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
       const slot = (Object.keys(way) as Slot[]).find((s) => way[s] === 'item')!;
       const old = build.equipment[slot];
       if (sameRef(old, ref)) continue;
-      const worn: ItemRef = opts.keepAttachments && old ? { ...ref, component: old.component, relicBonus: old.relicBonus, augment: old.augment } : ref;
+      // what is moved over has to be able to go on the new item; otherwise the item keeps its own
+      const moves = (r: string | undefined) => !!r && canAttach(db, r, ref.base);
+      const worn: ItemRef =
+        opts.keepAttachments && old
+          ? { ...ref, ...(moves(old.component) ? { component: old.component, relicBonus: old.relicBonus } : {}), ...(moves(old.augment) ? { augment: old.augment } : {}) }
+          : ref;
       const next: Build = { ...build, equipment: { ...build.equipment } };
       const equip: Candidate['equip'] = {};
       const replaced: ItemView[] = [];

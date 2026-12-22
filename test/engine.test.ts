@@ -471,3 +471,70 @@ test('factions: what each quartermaster sells at which standing, a character\'s 
   assert.match(queryProblem({ standing: { User0: 'high' } })!, /standing/);
   assert.match(queryProblem({ factions: 'User0' })!, /factions/);
 });
+
+test('kinds of equipment by class, and what a component marked for some of them can go on', async () => {
+  const { fitOfClass, fitsClass, fitLabel } = await import('../src/core/fits.ts');
+  assert.equal(fitOfClass('WeaponMelee_Sword2h'), 'sword2h');
+  assert.equal(fitOfClass('ArmorProtective_Head'), 'head');
+  assert.equal(fitOfClass('weaponarmor_shield'), 'shield');
+  assert.equal(fitOfClass('WeaponHunting_Ranged1h'), 'ranged1h');
+  assert.equal(fitOfClass('ItemArtifact'), undefined);
+  assert.equal(fitOfClass('ArmorProtective_constructor'), undefined);
+  assert.ok(fitsClass(['head', 'chest'], 'ArmorProtective_Chest') && !fitsClass(['head', 'chest'], 'ArmorJewelry_Ring'));
+  // one the game marks for nothing is not held back, but nothing goes on a relic
+  assert.ok(fitsClass(undefined, 'ArmorJewelry_Ring') && !fitsClass(undefined, 'ItemArtifact'));
+  assert.equal(fitLabel('sword2h'), 'two-handed sword');
+  assert.equal(fitLabel('toString'), 'toString');
+});
+
+test('real data: components and augments are found by what they go on, and skill bonuses say what they are to', { skip: !existsSync('data/game/database/database.arz') }, async () => {
+  const { buildItemIndex, searchItems, queryProblem } = await import('../src/core/items.ts');
+  const { FITS } = await import('../src/core/fits.ts');
+  const ix = buildItemIndex(new GameDB(GAME));
+  const n = (q: Parameters<typeof searchItems>[1]) => searchItems(ix, { ...q, limit: 50000 });
+  const rings = n({ fits: ['ring'] });
+  assert.ok(rings.total > 20);
+  assert.ok(rings.items.every((e) => (e.type === 'component' || e.type === 'augment') && (!e.fits || e.fits.includes('ring'))));
+  assert.ok(rings.items.some((e) => e.type === 'component') && rings.items.some((e) => e.type === 'augment'));
+  // an augment for jewelry is not offered for a two-handed weapon
+  const twoHand = new Set(n({ fits: ['sword2h'], types: ['augment'] }).items.map((e) => e.record));
+  const jewel = n({ fits: ['ring'], types: ['augment'] }).items.filter((e) => e.fits);
+  assert.ok(twoHand.size > 0 && jewel.length > 0 && jewel.every((e) => !twoHand.has(e.record)));
+  // either kind is enough
+  assert.ok(n({ fits: ['ring', 'sword2h'] }).total >= Math.max(rings.total, twoHand.size));
+  // nearly every component and augment is marked, with kinds the app knows
+  const parts = ix.filter((e) => e.type === 'component' || e.type === 'augment');
+  assert.ok(parts.filter((e) => !e.fits).length < parts.length / 20);
+  assert.ok(parts.every((e) => (e.fits ?? []).every((f) => (FITS as readonly string[]).includes(f))));
+  // equipment says what it counts as
+  assert.ok(ix.filter((e) => e.type === 'weapon' || e.type === 'ring' || e.type === 'head' || e.type === 'shield').every((e) => e.fitsAs && (FITS as readonly string[]).includes(e.fitsAs)));
+  assert.ok(ix.filter((e) => e.type === 'relic' || e.type === 'prefix').every((e) => !e.fitsAs));
+  // by record, whatever the case
+  const one = parts[0];
+  assert.deepEqual(n({ records: [one.record.toUpperCase()] }).items.map((e) => e.record), [one.record]);
+  assert.equal(n({ records: [] }).total, 0);
+  assert.ok(queryProblem({ fits: 'ring' }) && queryProblem({ records: [1] }) && !queryProblem({ fits: ['ring'], records: ['x'] }));
+  // each skill line has what it is a bonus to
+  assert.ok(ix.every((e) => e.skillRefs.length === e.skills.length));
+  const skel = ix.find((e) => e.skills.some((l) => /to Raise Skeletons$/.test(l)))!;
+  const ref = skel.skillRefs[skel.skills.findIndex((l) => /to Raise Skeletons$/.test(l))];
+  assert.equal(ref.cls, 'Necromancer');
+  assert.ok(ref.skill && ref.skill === ref.skill.toLowerCase());
+  const wide = ix.find((e) => e.skills.some((l) => /to all skills in Necromancer$/.test(l)))!;
+  assert.deepEqual(wide.skillRefs[wide.skills.findIndex((l) => /to all skills in Necromancer$/.test(l))], { cls: 'Necromancer' });
+  const all = ix.find((e) => e.skills.some((l) => /to all skills$/.test(l)))!;
+  assert.deepEqual(all.skillRefs[all.skills.findIndex((l) => /to all skills$/.test(l))], { all: true });
+  assert.ok(ix.some((e) => e.modifiers.some((m) => m.record && m.mastery)));
+});
+
+test('real data: a component or augment moves onto another item only if it can go on it', { skip: !existsSync('data/game/database/database.arz') }, async () => {
+  const { canAttach } = await import('../src/core/candidates.ts');
+  const db = new GameDB(GAME);
+  const jewelAugment = 'records/items/enchants/b13a_enchant.dbr';
+  assert.ok(canAttach(db, jewelAugment, 'records/items/gearaccessories/rings/a008_ring02.dbr'));
+  assert.ok(!canAttach(db, jewelAugment, 'records/items/gearhead/d113_head.dbr'));
+  assert.ok(canAttach(db, 'records/items/materia/compb_livingarmor.dbr', 'records/items/gearhead/d113_head.dbr'));
+  assert.ok(!canAttach(db, 'records/items/materia/compb_livingarmor.dbr', 'records/items/gearweapons/caster/d115_scepter.dbr'));
+  // nothing goes on a relic, and a record that is not there goes nowhere
+  assert.ok(!canAttach(db, jewelAugment, 'records/items/gearrelic/d001_relic.dbr') && !canAttach(db, 'records/none.dbr', 'records/items/gearhead/d113_head.dbr'));
+});

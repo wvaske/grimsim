@@ -48,6 +48,7 @@ The Equipment tab shows each worn item with its affixes, component and augment. 
 - Each comparison counts the skill levels gained and lost, since points freed on one skill can be spent on another.
 - Narrow the list to items with a bonus to a skill the build has points in.
 - "Change item" on a slot starts with your own items for that slot, then the search over every item in the game.
+- Changing an item that has a component or augment asks whether to keep them. Choosing a component or augment for a slot lists only those that can go on the item worn there.
 
 ### Search every item
 
@@ -61,6 +62,9 @@ The item database covers every item, affix, component and augment.
 - **AND, OR, NOT**: each attribute and skill filter is marked as one of the three. Every AND must hold, at least one OR, and no NOT.
 - **Where it comes from**: random drop, a specific creature, hero, boss or nemesis, chest, vendor, faction, or crafted. The sources are traced through the game's loot tables and listed on each item by name.
 - **Faction**: pick one or more factions to see what their quartermasters sell, with the standing each item takes (Friendly to Revered). Items whose blueprint a faction sells count too. With a character from a game save open, each faction shows that character's standing, and **Only what <character> has the standing to buy** keeps just the items its reputation has unlocked.
+- **Component or augment for**: pick kinds of equipment (ring, two-handed sword, shield…) to see only the components and augments that can go on them. Each one lists what it goes on.
+- **Your skills stand out**: with a character open, a bonus to a skill of its classes is marked, and a bonus to a skill it has points in is marked more strongly, with the points you have in it.
+- **Equip** puts an item on the open character from the search. It asks which slot, and whether the component and augment of what is worn there move onto the new item or are dropped (one that cannot go on the new item is dropped). A component or augment asks which worn item it goes on and offers only those it fits. This changes the build in the app, not the game save.
 - **Pins**: pin anything you are after. A pinned item is marked wherever your own items are listed and in the Live tab when it turns up.
 - Point at any skill bonus on an item to see the skill's class, description and what one point does.
 - **Compare**: any item beside what the open character wears in that slot, line against line, with what it does to damage, health and resistances.

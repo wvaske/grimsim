@@ -5,6 +5,7 @@ import { Bag } from './engine/bag.ts';
 import { extractSkillBonuses, extractStats, type SkillBonuses } from './engine/collect.ts';
 import { debuffEffects, targetsEnemy } from './engine/debuffs.ts';
 import { bagLines, grantedSkill, skillLines, type GrantedSkill } from './engine/sim.ts';
+import { FITS, fitLabel, fitOfClass } from './fits.ts';
 import { attrAt, attrGroup, attrLabel, GROUPS, isRange, matchTerms, parseTerms, SCOPES, SKILL_FIELDS, type Scope } from './itemattrs.ts';
 
 /** Where an item can go. Weapons carry their weapon kind in `subtype`. */
@@ -12,6 +13,16 @@ export type ItemType = 'head' | 'shoulders' | 'chest' | 'hands' | 'legs' | 'feet
 
 /** Attribute id -> value. */
 export type Attrs = Record<string, number>;
+
+/** What a skill bonus goes to. */
+export interface SkillRef {
+  /** The record of the one skill, lower case. */
+  skill?: string;
+  /** The class of that skill, or the class whose skills all get it. */
+  cls?: string;
+  /** Every skill of every class. */
+  all?: boolean;
+}
 
 export interface ItemEntry {
   record: string;
@@ -31,8 +42,10 @@ export interface ItemEntry {
   sources?: SourceKind[];
   /** The same in words: who drops it, who sells it, whether it is crafted. */
   sourceLines?: string[];
-  /** What a component can be attached to. */
+  /** What a component or augment can be attached to: kinds of equipment, see `FITS`. */
   fits?: string[];
+  /** For a piece of equipment: the kind it counts as for components and augments, see `FITS`. */
+  fitsAs?: string;
   /** The item's own text, such as what an augment can be applied to. */
   note?: string;
   /** Inventory picture (a resource path for /api/tex). */
@@ -41,13 +54,15 @@ export interface ItemEntry {
   attrs: Partial<Record<Scope, Attrs>>;
   /** "+2 to Raise Skeletons" style lines. */
   skills: string[];
+  /** What each of those lines is a bonus to: a skill (its record, lower case) and its class, a whole class, or every skill. */
+  skillRefs: SkillRef[];
   /** Levels given, by what they are given to: a skill's name, "All skills in <mastery>" or "All skills". */
   skillLevels: Record<string, number>;
   grants?: string;
   /** Details of the granted skill. */
   skill?: GrantedSkill;
   /** Changes the item makes to the character's skills. */
-  modifiers: { skill: string; /** The class the skill belongs to. */ mastery?: string; lines: string[] }[];
+  modifiers: { skill: string; /** The skill's record, lower case. */ record?: string; /** The class the skill belongs to. */ mastery?: string; lines: string[] }[];
   /** What the item's set gives, each line with the number of pieces it needs. */
   setBonus?: { pieces: number; lines: string[] };
   lines: string[];
@@ -240,8 +255,6 @@ function setInfo(db: GameDB, path: string, cache: Map<string, SetInfo | undefine
   return info;
 }
 
-const FITS = ['head', 'shoulders', 'chest', 'hands', 'legs', 'feet', 'waist', 'amulet', 'ring', 'medal', 'offhand', 'shield', 'sword', 'axe', 'mace', 'dagger', 'scepter', 'sword2h', 'axe2h', 'mace2h', 'spear2h', 'ranged1h', 'ranged2h'];
-
 function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: string, sets: Map<string, SetInfo | undefined>): ItemEntry | undefined {
   const affix = type === 'prefix' || type === 'suffix';
   const name = affix
@@ -274,6 +287,11 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
   const sb: SkillBonuses = { skills: [], masteries: [], all: [] };
   extractSkillBonuses(rec, SRC, sb);
   const skills = [...sb.skills.map((s) => `+${s.levels} to ${skillName(db, s.skill)}`), ...sb.masteries.map((s) => `+${s.levels} to all skills in ${skillName(db, s.mastery)}`), ...sb.all.map((s) => `+${s.levels} to all skills`)];
+  const skillRefs: SkillRef[] = [
+    ...sb.skills.map((s) => ({ skill: s.skill.toLowerCase(), cls: classOfSkill(db, s.skill) })),
+    ...sb.masteries.map((s) => ({ cls: skillName(db, s.mastery) })),
+    ...sb.all.map(() => ({ all: true })),
+  ];
   const skillLevels: Record<string, number> = {};
   const give = (to: string, levels: number) => (skillLevels[to] = (skillLevels[to] ?? 0) + levels);
   // "any skill in a class": the most levels the item gives to one skill of the class. Bonuses to the
@@ -311,7 +329,7 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
     const mod = db.get(str(rec['modifierSkillName' + i]));
     if (!target || !mod) continue;
     const { lines: own, petLines } = skillLines(db, mod, 1, SRC);
-    modifiers.push({ skill: skillName(db, str(rec['modifiedSkillName' + i])), mastery: classOfSkill(db, str(rec['modifiedSkillName' + i])), lines: [...own, ...petLines.map((l) => `Pets: ${l}`)] });
+    modifiers.push({ skill: skillName(db, str(rec['modifiedSkillName' + i])), record: str(rec['modifiedSkillName' + i]).toLowerCase(), mastery: classOfSkill(db, str(rec['modifiedSkillName' + i])), lines: [...own, ...petLines.map((l) => `Pets: ${l}`)] });
     skillAttrs(db, mod, 1, ofMods, targetsEnemy(target) || targetsEnemy(db.get(str(target.buffSkillName))));
   }
 
@@ -334,7 +352,7 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
   const source = str(rec.factionSource);
   const factionTag = source ? db.tag('tagFaction' + source) : '';
   const faction = source ? (factionTag && factionTag !== 'tagFaction' + source ? factionTag : source) : undefined;
-  const fits = type === 'component' ? FITS.filter((f) => num(rec[f]) > 0) : [];
+  const fits = type === 'component' || type === 'augment' ? FITS.filter((f) => num(rec[f]) > 0) : [];
   const note = cleanText(db.tag(rec.itemText)) || undefined;
   const rarity = affix ? (path.includes('/b_') || /\/b[a-z]?\d/.test(path.split('/').pop()!) ? 'Rare' : 'Magical') : str(rec.itemClassification) || 'Common';
   const text = [
@@ -344,7 +362,7 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
     rarity,
     armor && `${armor} armor`,
     faction && `faction: ${faction}`,
-    fits.length ? `fits: ${fits.join(', ')}` : '',
+    fits.length ? `fits: ${fits.map(fitLabel).join(', ')}` : '',
     note,
     ...lines,
     ...petLines.map((l) => `pets: ${l}`),
@@ -366,10 +384,12 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
     armor,
     faction,
     fits: fits.length ? fits : undefined,
+    fitsAs: fitOfClass(str(rec.Class) || rec._class || ''),
     note,
     bitmap: str(rec.bitmap) || str(rec.artifactBitmap) || str(rec.relicBitmap) || undefined,
     attrs,
     skills,
+    skillRefs,
     skillLevels,
     grants,
     skill,
@@ -447,6 +467,10 @@ export interface ItemQuery {
   /** Search terms, see `parseTerms`. */
   text?: string;
   types?: string[];
+  /** Only these records (any case). */
+  records?: string[];
+  /** Kinds of equipment (see `FITS`): only the components and augments that can go on one of them. */
+  fits?: string[];
   rarities?: string[];
   /** Ways of coming by the item (see `SOURCE_KINDS`); any one is enough. */
   sources?: string[];
@@ -480,6 +504,8 @@ export function queryProblem(q: unknown): string | undefined {
   const scope = (v: unknown) => v === undefined || (SCOPES as readonly unknown[]).includes(v);
   if (o.text !== undefined && typeof o.text !== 'string') return 'text must be a string';
   if (o.types !== undefined && !strings(o.types)) return 'types must be a list of strings';
+  if (o.records !== undefined && !strings(o.records)) return 'records must be a list of strings';
+  if (o.fits !== undefined && !strings(o.fits)) return 'fits must be a list of strings';
   if (o.rarities !== undefined && !strings(o.rarities)) return 'rarities must be a list of strings';
   if (o.sources !== undefined && !strings(o.sources)) return 'sources must be a list of strings';
   if (o.factions !== undefined && !strings(o.factions)) return 'factions must be a list of strings';
@@ -528,8 +554,12 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
     const m = modeOf(s);
     (m === 'not' ? never : m === 'or' ? either : s.mode === undefined && q.anySkill ? anySkills : must).push(t);
   }
+  const records = q.records && new Set(q.records.map((r) => r.toLowerCase()));
   const hits = index.filter((e) => {
     if (q.types?.length && !q.types.includes(e.type)) return false;
+    if (records && !records.has(e.record.toLowerCase())) return false;
+    // a component or augment the game marks for nothing is not held back
+    if (q.fits?.length && !((e.type === 'component' || e.type === 'augment') && (!e.fits || e.fits.some((f) => q.fits!.includes(f))))) return false;
     if (q.rarities?.length && !q.rarities.includes(e.rarity)) return false;
     if (q.sources?.length && !(e.sources ?? []).some((k) => q.sources!.includes(k))) return false;
     if (q.factions?.length && !(e.factions ?? []).some((o) => q.factions!.includes(o.faction))) return false;

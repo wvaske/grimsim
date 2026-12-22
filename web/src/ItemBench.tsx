@@ -6,24 +6,7 @@ import type { AffixChance, RollInfo } from '../../src/core/roll.ts';
 import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { api, settled, tex, type CharEntry, type Moved, type SaveAdded, type SavePlace } from './api.ts';
 import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
-
-/** The slots an item of each type can be worn in. */
-const SLOTS_OF: Record<string, Slot[]> = {
-  head: ['head'],
-  amulet: ['amulet'],
-  chest: ['chest'],
-  legs: ['legs'],
-  feet: ['feet'],
-  hands: ['hands'],
-  ring: ['ring1', 'ring2'],
-  waist: ['waist'],
-  shoulders: ['shoulders'],
-  medal: ['medal'],
-  relic: ['relic'],
-  weapon: ['mainhand', 'offhand'],
-  offhand: ['offhand'],
-  shield: ['offhand'],
-};
+import { SLOTS_OF } from './EquipAsk.tsx';
 
 const pct = (x: number) => (x >= 0.1 ? `${(x * 100).toFixed(0)}%` : x >= 0.001 ? `${(x * 100).toFixed(1)}%` : x > 0 ? `${(x * 100).toFixed(2)}%` : '0%');
 const ANY = '';
@@ -57,7 +40,26 @@ function AffixSelect({ label, list, value, onChange }: { label: string; list: Af
  * One item of the item database, opened: beside what the character wears in its slot, rolled as
  * the game would drop it, and added to a character's bags or stash or to the shared stash.
  */
-export function ItemBench({ entry, startRolled, build, sim, chars, charId, onClose }: { entry: ItemEntry; startRolled: boolean; build?: Build; sim?: SimResult; chars: CharEntry[]; charId?: string; onClose: () => void }) {
+export function ItemBench({
+  entry,
+  startRolled,
+  build,
+  sim,
+  chars,
+  charId,
+  onClose,
+  onEquip,
+}: {
+  entry: ItemEntry;
+  startRolled: boolean;
+  build?: Build;
+  sim?: SimResult;
+  chars: CharEntry[];
+  charId?: string;
+  onClose: () => void;
+  /** Put the item, as rolled, on the open character in this slot. */
+  onEquip?: (slot: Slot, affixes: { prefix?: string; suffix?: string }) => void;
+}) {
   const [info, setInfo] = useState<RollInfo>();
   const [error, setError] = useState('');
   const [wish, setWish] = useState({ prefix: ANY, suffix: ANY });
@@ -166,6 +168,11 @@ export function ItemBench({ entry, startRolled, build, sim, chars, charId, onClo
                     </option>
                   ))}
                 </select>
+              )}{' '}
+              {onEquip && slot && (
+                <button className="ghost" title="Wear it on the open character, in the app: the game save is not changed" onClick={() => onEquip(slot, { prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined })}>
+                  Equip in {slot}…
+                </button>
               )}
             </h4>
             {!trial && <div className="meta">Trying it on…</div>}

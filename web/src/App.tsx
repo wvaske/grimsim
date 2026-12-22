@@ -21,6 +21,8 @@ import { sortRows } from './sorting.ts';
 import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { Live } from './Live.tsx';
 import { ItemBench } from './ItemBench.tsx';
+import { EquipAsk, hasAttached } from './EquipAsk.tsx';
+import { fitOfClass, fitLabel } from '../../src/core/fits.ts';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
 
@@ -63,6 +65,11 @@ export function App() {
   const [data, setData] = useState<CharacterResponse>();
   // an item of the item database opened to compare, roll or add to a save
   const [bench, setBench] = useState<{ entry: ItemEntry; roll: boolean }>();
+  // an item of the item database about to be put on the open character
+  const [equipping, setEquipping] = useState<{ entry: ItemEntry; slot?: Slot; affixes?: { prefix?: string; suffix?: string } }>();
+  /** What was last put on from the item database, in words. */
+  const [equipped, setEquipped] = useState('');
+  useEffect(() => setEquipped(''), [id]);
   const [tab, setTabNow] = useState<Tab>(() => readKept<Tab>('grimsim.tab', 'Overview', (v) => (TABS as readonly unknown[]).includes(v)));
   /** Tabs that have been opened: they stay as they were left, hidden, until they are opened again. */
   const [seen, setSeen] = useState<Set<Tab>>(() => new Set([tab]));
@@ -402,8 +409,36 @@ export function App() {
           {pane('Live', () => <Live chars={chars} currentId={id} />)}
           {pane('Item database', () => (
             <>
-              <Items keep="grimsim.items" charId={id} onBench={(entry, roll) => setBench({ entry, roll })} />
-              {bench && <ItemBench key={bench.entry.record} entry={bench.entry} startRolled={bench.roll} build={data?.build} sim={sim} chars={chars} charId={id} onClose={() => setBench(undefined)} />}
+              {equipped && <div className="banner good">{equipped}</div>}
+              <Items keep="grimsim.items" charId={id} sim={sim} onBench={(entry, roll) => setBench({ entry, roll })} onEquip={data && loaded ? (entry) => setEquipping({ entry }) : undefined} />
+              {bench && (
+                <ItemBench
+                  key={bench.entry.record}
+                  entry={bench.entry}
+                  startRolled={bench.roll}
+                  build={data?.build}
+                  sim={sim}
+                  chars={chars}
+                  charId={id}
+                  onClose={() => setBench(undefined)}
+                  onEquip={data && loaded ? (slot, affixes) => setEquipping({ entry: bench.entry, slot, affixes }) : undefined}
+                />
+              )}
+              {equipping && data && sim && (
+                <EquipAsk
+                  key={equipping.entry.record}
+                  {...equipping}
+                  build={data.build}
+                  sim={sim}
+                  onClose={() => setEquipping(undefined)}
+                  onEquip={(fn, done) => {
+                    change(fn);
+                    setEquipping(undefined);
+                    setBench(undefined);
+                    setEquipped(`${done} on ${data.build.name}. It is on the Equipment tab; the game save is not changed.`);
+                  }}
+                />
+              )}
             </>
           ))}
         </main>
@@ -584,12 +619,21 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
     return () => window.removeEventListener('keydown', key);
   }, [!!trial]);
 
+  // an item chosen for a slot whose item has a component or augment: asked whether they move onto it
+  const [asking, setAsking] = useState<ItemEntry>();
   const pick = (e: ItemEntry) => {
     if (!picking) return;
     const { slot, part } = picking;
+    if (part === 'base' && hasAttached(build, slot)) {
+      closeTrial();
+      setAsking(e);
+      return;
+    }
     onChange((b) => applyPick(b, slot, part, e.record));
     setPicking(undefined);
   };
+  /** What a component or augment has to fit to go on the item in the slot. */
+  const fitOf = (slot: Slot) => fitOfClass(bySlot.get(slot)?.itemClass ?? '');
   const tryOn = (e: ItemEntry) => {
     if (!picking) return;
     const mine = ++trialSeq.current;
@@ -614,14 +658,42 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
             Cancel
           </button>
         </div>
-        {picking.part !== 'base' && <div className="note">Affixes, components and augments are not filtered by which slots they can go on.</div>}
+        {(picking.part === 'prefix' || picking.part === 'suffix') && <div className="note">Affixes are not filtered by which items they can be on.</div>}
+        {(picking.part === 'component' || picking.part === 'augment') && fitOf(picking.slot) && (
+          <div className="note">
+            Only the {picking.part}s that can go on {bySlot.get(picking.slot)?.name ?? 'this item'} ({fitLabel(fitOf(picking.slot)!)}).
+          </div>
+        )}
         {picking.part === 'base' && (
           <>
             <FoundItems key={picking.slot} build={build} chars={chars} charId={charId} onChange={onChange} forSlot={picking.slot} onWorn={() => setPicking(undefined)} title={`Your own items for ${picking.slot}`} />
             <h3 className="or">Or any item in the game</h3>
           </>
         )}
-        <Items fixedTypes={picking.part === 'base' ? SLOT_TYPES[picking.slot] : [picking.part]} onPick={pick} pickLabel="Equip" onInspect={tryOn} inspectLabel="Compare" />
+        <Items
+          fixedTypes={picking.part === 'base' ? SLOT_TYPES[picking.slot] : [picking.part]}
+          fixedFits={(picking.part === 'component' || picking.part === 'augment') && fitOf(picking.slot) ? [fitOf(picking.slot)!] : undefined}
+          sim={sim}
+          onPick={pick}
+          pickLabel="Equip"
+          onInspect={tryOn}
+          inspectLabel="Compare"
+        />
+        {asking && (
+          <EquipAsk
+            key={asking.record}
+            entry={asking}
+            build={build}
+            sim={sim}
+            slot={picking.slot}
+            onClose={() => setAsking(undefined)}
+            onEquip={(fn) => {
+              onChange(fn);
+              setAsking(undefined);
+              setPicking(undefined);
+            }}
+          />
+        )}
         {trial && (
           <div className="overlay" onClick={closeTrial}>
             <section className="panel trial" role="dialog" aria-label={`${trial.entry.name} beside what is worn`} onClick={(e) => e.stopPropagation()}>
@@ -670,7 +742,7 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
               <div className="slot">{slot}</div>
               {it ? <ItemBody it={it} onRemovePart={(role) => onChange((b) => void (b.equipment[slot] && delete b.equipment[slot][ROLE_KEY[role]]))} /> : <div className="meta">Empty</div>}
               <div className="actions">
-                {PART_KEYS.filter((k) => k === 'base' || ref).map((k) => (
+                {PART_KEYS.filter((k) => k === 'base' || (ref && (!(k === 'component' || k === 'augment') || fitOf(slot)))).map((k) => (
                   <button key={k} className="ghost" onClick={() => setPicking({ slot, part: k })}>
                     {k === 'base' ? (ref ? 'Change item' : 'Add item') : ref?.[k] ? `Change ${k}` : `+ ${k}`}
                   </button>
