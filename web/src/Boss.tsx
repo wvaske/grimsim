@@ -348,7 +348,7 @@ function DpsPanel({ fight }: { fight: BossFight }) {
           <div className="meta">A pet's row is one pet of that kind taking every attack.</div>
         </div>
       </div>
-      <div className="meta">The first number has only the constant reductions on. A second, smaller number is with every timed reduction on at once.</div>
+      <div className="meta">The first number has only the constant reductions on. A second number in small print is with every timed reduction on at once.</div>
     </section>
   );
 }
@@ -436,7 +436,7 @@ export function Boss({ build, sim }: { build: Build; sim: SimResult }) {
                 .
               </div>
             )}
-            <div className="meta">The first number has only the constant reductions on; a second, smaller one is with every timed reduction on at once.</div>
+            <div className="meta">The first number has only the constant reductions on; a second one in small print is with every timed reduction on at once.</div>
             {fight.boss.passives.length > 0 && (
               <details>
                 <summary>Its passive skills ({fight.boss.passives.length})</summary>

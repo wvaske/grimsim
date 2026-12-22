@@ -267,9 +267,12 @@ export function bossFight(db: GameDB, sim: SimResult, record: string, level: num
   for (const p of sim.pets) {
     const share = p.variants.reduce((a, v) => a + v.share, 0) || 1;
     const mean = (f: (v: (typeof p.variants)[number]) => number) => p.variants.reduce((a, v) => a + f(v) * v.share, 0) / share;
-    const own = (t: string) => mean((v) => v.resistances.find((r) => r.type === t)?.value ?? 0);
+    // each variant is capped and reduced on its own, then they are averaged: the cap makes that differ from averaging first
+    const each = p.variants.map((v) => both(fights(theirs, (t) => ({ value: v.resistances.find((r) => r.type === t)?.value ?? 0, cap: PET_CAP }))));
+    const resist: Record<string, Both> = {};
+    for (const t of Object.keys(each[0] ?? {})) resist[t] = { always: p.variants.reduce((a, v, i) => a + each[i][t].always * v.share, 0) / share, all: p.variants.reduce((a, v, i) => a + each[i][t].all * v.share, 0) / share };
     const health = mean((v) => v.stats.find((x) => x.key === 'characterLife')?.value ?? 0);
-    targets.push({ key: p.skill, name: p.skillName, kind: 'pet', count: p.count, health, resist: both(fights(theirs, (t) => ({ value: own(t), cap: PET_CAP }))) });
+    targets.push({ key: p.skill, name: p.skillName, kind: 'pet', count: p.count, health, resist });
   }
   const after = (type: string, raw: number): Both[] => targets.map((t) => ({ always: raw * through(t.resist[resistOf(type)]?.always), all: raw * through(t.resist[resistOf(type)]?.all) }));
   const sum = (rows: AttackDamage[]) => ({ raw: rows.reduce((a, r) => a + r.raw, 0), after: targets.map((_, i) => ({ always: rows.reduce((a, r) => a + r.after[i].always, 0), all: rows.reduce((a, r) => a + r.after[i].all, 0) })) });
