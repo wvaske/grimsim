@@ -49,7 +49,7 @@ export function EquipAsk({ entry, build, sim, slot: only, affixes, onEquip, onCl
   const worn = new Map(sim.items.map((it) => [it.slot, it]));
   const slots: Slot[] = part
     ? sim.items.filter((it) => build.equipment[it.slot] && (!only || it.slot === only) && fitsClass(entry.fits, it.itemClass)).map((it) => it.slot)
-    : (SLOTS_OF[entry.type] ?? []).filter((s) => !only || s === only);
+    : (SLOTS_OF[entry.type] ?? []).filter((s) => (!only || s === only) && !(s === 'offhand' && /2h$/.test(entry.fitsAs ?? '')));
   // an empty slot first, so that nothing is replaced without need
   const [slot, setSlot] = useState<Slot | undefined>(() => (part ? (slots.find((s) => !build.equipment[s]?.[part]) ?? slots[0]) : (slots.find((s) => !build.equipment[s]) ?? slots[0])));
   const [keep, setKeep] = useState({ component: true, augment: true });
@@ -64,7 +64,8 @@ export function EquipAsk({ entry, build, sim, slot: only, affixes, onEquip, onCl
     let stale = false;
     api
       .searchItems({ records: attached, limit: 10 })
-      .then((r) => !stale && setFits((was) => new Map([...(was ?? []), ...r.items.map((e) => [e.record.toLowerCase(), e.fits] as const)])))
+      // a record the game data no longer has is known too: nothing says what it fits
+      .then((r) => !stale && setFits((was) => new Map([...(was ?? []), ...attached.map((a) => [a.toLowerCase(), undefined] as const), ...r.items.map((e) => [e.record.toLowerCase(), e.fits] as const)])))
       .catch((e) => !stale && setError((e as Error).message));
     return () => {
       stale = true;
@@ -83,7 +84,8 @@ export function EquipAsk({ entry, build, sim, slot: only, affixes, onEquip, onCl
     const f = record ? fits?.get(record.toLowerCase()) : undefined;
     return !f?.length || !entry.fitsAs || f.includes(entry.fitsAs);
   };
-  const waiting = !part && attached.some((r) => !fits?.has(r.toLowerCase())) && !error;
+  // until it is known what the worn component and augment fit, nothing is equipped: not on a failed look either
+  const waiting = !part && attached.some((r) => !fits?.has(r.toLowerCase()));
 
   const equip = () => {
     if (!slot) return;
@@ -134,7 +136,7 @@ export function EquipAsk({ entry, build, sim, slot: only, affixes, onEquip, onCl
             Cancel
           </button>
         </div>
-        {error && <div className="banner bad">{error}</div>}
+        {error && <div className="banner bad">{error}{waiting ? ' Whether the component and augment fit could not be checked: close this and try again.' : ''}</div>}
         {!slots.length && <div className="meta">{part ? `${build.name} wears nothing this ${part} can go on${entry.fits ? ` (${entry.fits.map(fitLabel).join(', ')})` : ''}.` : 'This cannot be worn.'}</div>}
         {slots.length > 0 && slot && (
           <>

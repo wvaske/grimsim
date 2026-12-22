@@ -526,3 +526,15 @@ test('real data: components and augments are found by what they go on, and skill
   assert.deepEqual(all.skillRefs[all.skills.findIndex((l) => /to all skills$/.test(l))], { all: true });
   assert.ok(ix.some((e) => e.modifiers.some((m) => m.record && m.mastery)));
 });
+
+test('real data: a component or augment moves onto another item only if it can go on it', { skip: !existsSync('data/game/database/database.arz') }, async () => {
+  const { canAttach } = await import('../src/core/candidates.ts');
+  const db = new GameDB(GAME);
+  const jewelAugment = 'records/items/enchants/b13a_enchant.dbr';
+  assert.ok(canAttach(db, jewelAugment, 'records/items/gearaccessories/rings/a008_ring02.dbr'));
+  assert.ok(!canAttach(db, jewelAugment, 'records/items/gearhead/d113_head.dbr'));
+  assert.ok(canAttach(db, 'records/items/materia/compb_livingarmor.dbr', 'records/items/gearhead/d113_head.dbr'));
+  assert.ok(!canAttach(db, 'records/items/materia/compb_livingarmor.dbr', 'records/items/gearweapons/caster/d115_scepter.dbr'));
+  // nothing goes on a relic, and a record that is not there goes nowhere
+  assert.ok(!canAttach(db, jewelAugment, 'records/items/gearrelic/d001_relic.dbr') && !canAttach(db, 'records/none.dbr', 'records/items/gearhead/d113_head.dbr'));
+});
