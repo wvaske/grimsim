@@ -94,8 +94,76 @@ export interface BossFight {
   yours: BossSource[];
   /** Everything the boss puts on the character. */
   theirs: BossSource[];
+  /** Who the boss can hit: the character first, then one entry for each kind of pet. */
+  targets: FightTarget[];
+  /** Each of the boss's attacks, with what is left of it on each target. */
+  attacks: BossAttack[];
+  dps: FightDps;
   notes: string[];
 }
+
+/** A number with only the constant reductions on, and with everything on at once. */
+export interface Both {
+  always: number;
+  all: number;
+}
+
+export interface FightTarget {
+  key: string;
+  name: string;
+  kind: 'you' | 'pet';
+  /** How many of them there are. */
+  count: number;
+  /** Health of one of them. */
+  health: number;
+  /** Resistance to each damage type after what the boss takes off, in %. */
+  resist: Record<string, Both>;
+}
+
+/** One damage type of one attack: before resistances, and on each target in the order of `targets`. */
+export interface AttackDamage {
+  type: string;
+  label: string;
+  /** Damage over time: the numbers are per second. */
+  dot: boolean;
+  raw: number;
+  after: Both[];
+}
+
+export interface BossAttack {
+  name: string;
+  cooldown?: number;
+  notes: string[];
+  rows: AttackDamage[];
+  /** The hit and the damage over time per second, each summed over the types. */
+  hit: { raw: number; after: Both[] };
+  dot: { raw: number; after: Both[] };
+}
+
+/** Damage per second before resistances, and after them. */
+export interface Dps extends Both {
+  raw: number;
+}
+
+export interface FightDps {
+  /** The character's best attack with a known rate against this boss; undefined when it has none. */
+  you?: Dps & { attack: string };
+  /** Each kind of pet, all of that kind together. */
+  pets: (Dps & { name: string; count: number })[];
+  /** The character and every pet together. */
+  toBoss: Dps;
+  bossHealth: number;
+  /** Seconds for that damage to go through the boss's health; undefined when nothing gets through. */
+  killSeconds?: Both;
+  /** What the boss deals to each target when it is the only one hit, in the order of `targets`, with the seconds its health lasts. */
+  fromBoss: (Dps & { seconds?: Both })[];
+}
+
+/** The resistance a damage type is held against: damage over time goes by the type it is of. */
+const resistOf = (type: string) => type.replace(/^Slow/, '');
+/** The share of damage that gets through a resistance in %. */
+const through = (res: number | undefined) => 1 - (res ?? 0) / 100;
+const PET_CAP = 80;
 
 /** The game's order: the stacking amount comes off first, then the percent reduction scales what is left above zero, then the flat one comes off. */
 export function reduceResist(base: number, stack: number, percent: number, flat: number): number {
@@ -187,10 +255,70 @@ export function bossFight(db: GameDB, sim: SimResult, record: string, level: num
     'The boss is taken at the level given; the game sets it from the area and your level. Its resistances are its own plus its passive skills; a buff it casts on itself in the fight is not counted.',
   ];
   if (lvl !== Math.round(level)) notes.push(`This boss only exists from level ${opt.minLevel} to ${opt.maxLevel}: taken at ${lvl}.`);
+  notes.push(
+    'Damage is after resistances only: armor, absorption, blocking, dodging, hit chance, critical hits, healing and leech are not counted. Each estimate takes one target as the only thing hit.',
+    `A pet's resistances are capped at ${PET_CAP}%. The boss's damage per second is its basic attack at its attack speed plus each special attack as often as its recharge allows.`,
+  );
+  const onBoss = fights(sim.debuffs.sources, (t) => ({ value: bossResist.get(t) ?? 0 }));
+  const onYou = fights(theirs, (t) => ({ value: mine.get(t)?.total ?? 0, cap: mine.get(t)?.cap }));
+  const both = (rows: ResistFight[]): Record<string, Both> => Object.fromEntries(rows.map((r) => [r.type, { always: r.always, all: r.all }]));
+  const sheet = new Map(sim.sheet.flatMap((g) => g.stats).map((x) => [x.key, x.value]));
+  const targets: FightTarget[] = [{ key: 'you', name: sim.name, kind: 'you', count: 1, health: sheet.get('health') ?? 0, resist: both(onYou) }];
+  for (const p of sim.pets) {
+    const share = p.variants.reduce((a, v) => a + v.share, 0) || 1;
+    const mean = (f: (v: (typeof p.variants)[number]) => number) => p.variants.reduce((a, v) => a + f(v) * v.share, 0) / share;
+    // each variant is capped and reduced on its own, then they are averaged: the cap makes that differ from averaging first
+    const each = p.variants.map((v) => both(fights(theirs, (t) => ({ value: v.resistances.find((r) => r.type === t)?.value ?? 0, cap: PET_CAP }))));
+    const resist: Record<string, Both> = {};
+    for (const t of Object.keys(each[0] ?? {})) resist[t] = { always: p.variants.reduce((a, v, i) => a + each[i][t].always * v.share, 0) / share, all: p.variants.reduce((a, v, i) => a + each[i][t].all * v.share, 0) / share };
+    const health = mean((v) => v.stats.find((x) => x.key === 'characterLife')?.value ?? 0);
+    targets.push({ key: p.skill, name: p.skillName, kind: 'pet', count: p.count, health, resist });
+  }
+  const after = (type: string, raw: number): Both[] => targets.map((t) => ({ always: raw * through(t.resist[resistOf(type)]?.always), all: raw * through(t.resist[resistOf(type)]?.all) }));
+  const sum = (rows: AttackDamage[]) => ({ raw: rows.reduce((a, r) => a + r.raw, 0), after: targets.map((_, i) => ({ always: rows.reduce((a, r) => a + r.after[i].always, 0), all: rows.reduce((a, r) => a + r.after[i].all, 0) })) });
+  const attacks: BossAttack[] = b.attacks.map((a) => {
+    const rows: AttackDamage[] = a.damage.lines
+      .map((l) => ({ type: l.type, raw: (l.finalMin + l.finalMax) / 2 }))
+      .filter((l) => l.raw > 0)
+      .map((l) => ({ ...l, label: (l.type.startsWith('Slow') ? `${TYPE_LABEL[l.type] ?? TYPE_LABEL[resistOf(l.type)] ?? l.type}` : TYPE_LABEL[l.type]) ?? l.type, dot: l.type.startsWith('Slow'), after: after(l.type, l.raw) }));
+    return { name: a.name, cooldown: a.cooldown, notes: a.notes, rows, hit: sum(rows.filter((r) => !r.dot)), dot: sum(rows.filter((r) => r.dot)) };
+  });
+
+  // what the two sides deal per second
+  const bossRes = both(onBoss);
+  const onto = (types: { type: string; total: number }[], scale = 1): Dps => ({
+    raw: types.reduce((a, t) => a + t.total, 0) * scale,
+    always: types.reduce((a, t) => a + t.total * through(bossRes[resistOf(t.type)]?.always), 0) * scale,
+    all: types.reduce((a, t) => a + t.total * through(bossRes[resistOf(t.type)]?.all), 0) * scale,
+  });
+  let you: FightDps['you'];
+  for (const row of sim.attacks) {
+    if (row.ceiling || !row.rate) continue;
+    // a hit lands at the attack's rate; damage over time is refreshed, and runs all the time only when the attack comes every 3 seconds
+    const types = row.attack.damage.lines.map((l) => ({ type: l.type, total: ((l.finalMin + l.finalMax) / 2) * (l.type.startsWith('Slow') ? Math.min(1, 3 * row.rate!) : row.rate!) }));
+    const d = onto(types);
+    if (!you || d.always > you.always) you = { ...d, attack: row.name };
+  }
+  const pets = sim.petSummary.rows.map((r) => ({ ...onto(r.types, r.count), name: r.name, count: r.count }));
+  const add = (k: keyof Dps) => (you?.[k] ?? 0) + pets.reduce((a, p) => a + p[k], 0);
+  const toBoss: Dps = { raw: add('raw'), always: add('always'), all: add('all') };
+  const bossHealth = b.stats.find((x) => x.key === 'characterLife')?.value ?? 0;
+  const lasts = (health: number, d: Both): Both | undefined => (health > 0 && d.always > 0 && d.all > 0 ? { always: health / d.always, all: health / d.all } : undefined);
+  const fromBoss = targets.map((t) => {
+    const d: Dps = {
+      raw: b.damage.reduce((a, x) => a + x.total, 0),
+      always: b.damage.reduce((a, x) => a + x.total * through(t.resist[resistOf(x.type)]?.always), 0),
+      all: b.damage.reduce((a, x) => a + x.total * through(t.resist[resistOf(x.type)]?.all), 0),
+    };
+    return { ...d, seconds: lasts(t.health, d) };
+  });
   return {
     boss: { record: opt.record, name: opt.name, kind: opt.kind, note: opt.note, level: b.level, stats: b.stats, attacks: b.attacks, passives: b.passives },
-    onBoss: fights(sim.debuffs.sources, (t) => ({ value: bossResist.get(t) ?? 0 })),
-    onYou: fights(theirs, (t) => ({ value: mine.get(t)?.total ?? 0, cap: mine.get(t)?.cap })),
+    onBoss,
+    onYou,
+    targets,
+    attacks,
+    dps: { you, pets, toBoss, bossHealth, killSeconds: lasts(bossHealth, toBoss), fromBoss },
     yours: mark(sim.debuffs.sources),
     theirs: mark(theirs),
     notes,

@@ -545,7 +545,9 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     if (typeof sent.record !== 'string' || typeof sent.level !== 'number' || !Number.isFinite(sent.level)) throw new HttpError(400, 'record must be a string and level a number');
     const d = needDb();
     if (d.classOf(sent.record) !== 'Monster') throw new HttpError(404, 'unknown boss');
-    return bossFight(d, simulate(d, sent.build as Build), sent.record, sent.level);
+    // the numbers the rest of the app shows: after the build's priority list has taken the points past a cap
+    const plain = simulate(d, sent.build as Build);
+    return bossFight(d, movedOf(d, sent.build as Build, plain)?.sim ?? plain, sent.record, sent.level);
   }
   if (p === '/api/priority' && req.method === 'POST') {
     // what the build's priority list would do with the points gear has pushed past a cap
