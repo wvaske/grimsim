@@ -10,6 +10,7 @@ import type { Faction, Renown } from '../../src/core/sources.ts';
 import type { AscendInfo, RollInfo } from '../../src/core/roll.ts';
 import type { BossFight, BossOption } from '../../src/core/engine/boss.ts';
 import type { SeenVariant } from '../../src/core/seen.ts';
+import type { SetEquip, SetMember } from '../../src/core/candidates.ts';
 import type { Place } from '../../src/core/save/insert.ts';
 
 export interface SavePlace {
@@ -94,6 +95,8 @@ export const api = {
   status: () => call<Status>('/api/status'),
   characters: () => call<CharEntry[]>('/api/characters'),
   character: (id: string, difficulty?: number) => call<CharacterResponse>(`/api/character?id=${encodeURIComponent(id)}${difficulty === undefined ? '' : `&difficulty=${difficulty}`}`),
+  equipSet: (build: Build, set: string, keep: boolean) => post('/api/set/equip', { build, set, keep }) as Promise<SetEquip>,
+  setMembers: (set: string) => call<SetMember[]>(`/api/set?record=${encodeURIComponent(set)}`),
   bosses: () => call<BossOption[]>('/api/bosses'),
   boss: (build: Build, record: string, level: number) => post('/api/boss', { build, record, level }) as Promise<BossFight>,
   simulate: (build: Build) => post('/api/simulate', build) as Promise<SimResult>,

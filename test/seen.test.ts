@@ -62,3 +62,43 @@ test('real data: a seen copy is described with its affixes and how rare they are
   const back = parseCharacter(done.data).inventory!.sacks.flat().find((x) => x.seed === 1236520443 && x.base === it.base)!;
   assert.equal(back.suffix, it.suffix);
 });
+
+test('real data: a whole set goes on, pieces already worn stay, and only attachments that fit are kept', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { equipSet, setMembers } = await import('../src/core/candidates.ts');
+  const { buildItemIndex } = await import('../src/core/items.ts');
+  const { newBuild } = await import('../src/core/newbuild.ts');
+  const { simulate } = await import('../src/core/engine/sim.ts');
+  const db = new GameDB(GAME);
+  const ix = buildItemIndex(db);
+  const withSet = ix.filter((e) => e.setBonus && e.setBonus.members.length >= 4);
+  assert.ok(withSet.length > 100);
+  const e = withSet.find((x) => x.type === 'head')!;
+  const members = setMembers(db, e.setBonus!.record);
+  assert.deepEqual(members, e.setBonus!.members);
+  assert.ok(members.every((m) => m.name && !m.name.includes('/')) && members.some((m) => m.record.toLowerCase() === e.record.toLowerCase()));
+  const b = newBuild('t', 100);
+  // the helm is worn with a jewelry augment that cannot go on armor: nothing of the set replaces a worn piece
+  b.equipment.head = { base: e.record };
+  b.equipment.chest = { base: 'records/items/geartorso/a12_torso001.dbr', component: 'records/items/materia/compb_livingarmor.dbr', augment: 'records/items/enchants/b13a_enchant.dbr' };
+  const r = equipSet(db, b, e.setBonus!.record, true);
+  assert.ok(!('head' in r.equipment));
+  assert.equal(r.placed.length + r.left.length, members.length);
+  const next = structuredClone(b);
+  for (const [slot, ref] of Object.entries(r.equipment)) {
+    if (ref) (next.equipment as Record<string, unknown>)[slot] = ref;
+    else delete (next.equipment as Record<string, unknown>)[slot];
+  }
+  const sim = simulate(db, next);
+  const set = sim.sets.find((s) => s.record.toLowerCase() === e.setBonus!.record.toLowerCase())!;
+  assert.equal(set.count, r.placed.length);
+  assert.ok(set.members.filter((m) => m.worn).length === set.count);
+  if (r.equipment.chest) {
+    // the armor component came over; the jewelry augment did not
+    assert.equal(r.equipment.chest.component, 'records/items/materia/compb_livingarmor.dbr');
+    assert.equal(r.equipment.chest.augment, undefined);
+    assert.equal(r.dropped.length, 1);
+  }
+  // without keeping, nothing is carried and nothing is reported dropped
+  const bare = equipSet(db, b, e.setBonus!.record, false);
+  assert.ok(Object.values(bare.equipment).every((x) => !x || (!x.component && !x.augment)) && bare.dropped.length === 0);
+});

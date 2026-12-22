@@ -494,3 +494,8 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .itemcompare .withthird > * { min-width: 0; }
 .seendelta { margin: 4px 0; }
 .seendelta .deltas { display: inline-flex; }
+
+.setpieces { margin-top: 6px; }
+.setpieces .wornpiece { color: var(--good); }
+.setequip { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 6px 0 2px; font-size: 12px; }
+.meta.good { color: var(--good); }

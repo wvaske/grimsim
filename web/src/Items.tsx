@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SeenList } from './SeenList.tsx';
+import { SetPieces } from './SetPieces.tsx';
 import { readKept, useKept } from './kept.ts';
 import { SkillLine } from './SkillTip.tsx';
 import { SOURCE_KINDS, SOURCE_LABEL, standingName, type Faction, type FactionOffer, type Renown, type SourceKind } from '../../src/core/sources.ts';
@@ -81,6 +82,8 @@ export interface ItemsProps {
   fixedFits?: string[];
   /** Show "Equip" on each result that can be worn or attached. */
   onEquip?: (e: ItemEntry) => void;
+  /** Put every item of a set on the open character; answers with what was done. */
+  onEquipSet?: (set: string, keep: boolean) => Promise<string>;
 }
 
 /** The character's classes, and the class skills it has points in. */
@@ -102,6 +105,9 @@ function skillsOf(sim: SimResult | undefined) {
   return { classes, points, pointed };
 }
 
+/** The records of a set's items the character wears now. */
+const wornOf = (sim: SimResult | undefined, set: string) => sim && new Set(sim.sets.find((s) => s.record.toLowerCase() === set.toLowerCase())?.members.filter((m) => m.worn).map((m) => m.record.toLowerCase()));
+
 /** The seen copies of one item, fetched once its list is opened. */
 function SeenWhenOpen({ record }: { record: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -117,7 +123,7 @@ function SeenWhenOpen({ record }: { record: string }) {
   return <div ref={ref}>{open && <SeenList record={record} />}</div>;
 }
 
-export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep, onBench, charId, sim, fixedFits, onEquip }: ItemsProps = {}) {
+export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep, onBench, charId, sim, fixedFits, onEquip, onEquipSet }: ItemsProps = {}) {
   const k = (name: string) => (keep ? `${keep}.${name}` : undefined);
   const pins = usePins();
   const [options, setOptions] = useState<AttrOption[]>([]);
@@ -559,6 +565,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                       {l}
                     </div>
                   ))}
+                  <SetPieces set={e.setBonus.record} members={e.setBonus.members} worn={wornOf(sim, e.setBonus.record)} onEquipAll={onEquipSet} />
                 </details>
               )}
               {e.fits && <div className="line note">Goes on: {e.fits.map(fitLabel).join(', ')}</div>}

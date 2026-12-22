@@ -6,6 +6,7 @@ import { extractSkillBonuses, extractStats, type SkillBonuses } from './engine/c
 import { debuffEffects, targetsEnemy } from './engine/debuffs.ts';
 import { bagLines, grantedSkill, skillDisplayName, skillLines, type GrantedSkill } from './engine/sim.ts';
 import { FITS, fitLabel, fitOfClass } from './fits.ts';
+import { setMembers, type SetMember } from './candidates.ts';
 import { attrAt, attrGroup, attrLabel, GROUPS, isRange, matchTerms, parseTerms, SCOPES, SKILL_FIELDS, type Scope } from './itemattrs.ts';
 
 /** Where an item can go. Weapons carry their weapon kind in `subtype`. */
@@ -64,7 +65,7 @@ export interface ItemEntry {
   /** Changes the item makes to the character's skills. */
   modifiers: { skill: string; /** The skill's record, lower case. */ record?: string; /** The class the skill belongs to. */ mastery?: string; lines: string[] }[];
   /** What the item's set gives, each line with the number of pieces it needs. */
-  setBonus?: { pieces: number; lines: string[] };
+  setBonus?: { pieces: number; lines: string[]; /** The set's record and its items by name. */ record: string; members: SetMember[] };
   lines: string[];
   petLines: string[];
   /** Lower-case lines of everything written on the item, for text search. */
@@ -202,6 +203,8 @@ function skillAttrs(db: GameDB, rec: Rec, level: number, out: Attrs, hitsEnemy =
 
 interface SetInfo {
   name: string;
+  record: string;
+  members: SetMember[];
   pieces: number;
   lines: string[];
   attrs: Attrs;
@@ -244,7 +247,7 @@ function setInfo(db: GameDB, path: string, cache: Map<string, SetInfo | undefine
       put(attrs, 'has:skill', 1);
       skillAttrs(db, sr, skill.level, attrs);
     }
-    info = { name, pieces, lines, attrs };
+    info = { name, pieces, lines, attrs, record: (rec._path as string | undefined) ?? path, members: setMembers(db, path) };
   }
   cache.set(key, info);
   return info;
@@ -389,7 +392,7 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
     grants,
     skill,
     modifiers,
-    setBonus: set && set.lines.length ? { pieces: set.pieces, lines: set.lines } : undefined,
+    setBonus: set && set.lines.length ? { pieces: set.pieces, lines: set.lines, record: set.record, members: set.members } : undefined,
     lines,
     petLines,
     text,

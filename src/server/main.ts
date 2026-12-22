@@ -6,7 +6,7 @@ import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { GameDB } from '../core/gamedb.ts';
 import { parseCharacter, parseStash } from '../core/save/parse.ts';
 import type { StashSave } from '../core/save/types.ts';
-import { candidates, foundItems, type FoundItem } from '../core/candidates.ts';
+import { candidates, equipSet, foundItems, setMembers, type FoundItem } from '../core/candidates.ts';
 import { buildFromSave } from '../core/engine/build.ts';
 import { simulate } from '../core/engine/sim.ts';
 import { SLOTS, type Build, type Slot } from '../core/engine/types.ts';
@@ -552,6 +552,21 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const sim = simulate(d, b as Build);
     // with `moved`, also the numbers after the build's priority list has taken the points past a cap
     return url.searchParams.get('moved') === '1' ? { sim, moved: movedOf(d, b as Build, sim) } : sim;
+  }
+  if (p === '/api/set/equip' && req.method === 'POST') {
+    // every item of a set on a build: which slots change, and what of the old attachments does not fit
+    const sent = (await body(req)) as { build?: unknown; set?: unknown; keep?: unknown };
+    const problem = buildProblem(sent?.build);
+    if (problem) throw new HttpError(400, problem);
+    const d = needDb();
+    if (typeof sent.set !== 'string' || !d.get(sent.set)?.setMembers) throw new HttpError(404, 'unknown set');
+    return equipSet(d, sent.build as Build, sent.set, sent.keep !== false);
+  }
+  if (p === '/api/set') {
+    const d = needDb();
+    const set = url.searchParams.get('record') ?? '';
+    if (!d.get(set)?.setMembers) throw new HttpError(404, 'unknown set');
+    return setMembers(d, set);
   }
   if (p === '/api/bosses') return bossList(needDb());
   if (p === '/api/boss' && req.method === 'POST') {

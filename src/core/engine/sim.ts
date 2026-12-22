@@ -257,7 +257,7 @@ export interface SimResult {
   allStats: StatValue[];
   conversions: { from: string; to: string; pct: number; source: Source }[];
   items: ItemView[];
-  sets: { name: string; count: number; total: number; lines: string[]; skill?: GrantedSkill }[];
+  sets: { name: string; count: number; total: number; lines: string[]; skill?: GrantedSkill; /** The set's record. */ record: string; /** Its items' records, with whether each is worn. */ members: { record: string; worn: boolean }[] }[];
   skills: SkillView[];
   /** The weapon attack and every skill that deals damage, one row each. */
   attacks: AttackRow[];
@@ -670,7 +670,8 @@ export function simulate(db: GameDB, build: Build): SimResult {
     for (const s of sb.skills) lines.push(`+${s.levels} to ${skillDisplayName(db, s.skill)}`);
     const skill = grantedSkill(db, rec, count);
     if (skill) lines.push(`Grants skill: ${skill.name} (level ${skill.level})`);
-    sets.push({ name, count, total: Array.isArray(rec.setMembers) ? rec.setMembers.length : 0, lines, skill });
+    const every = (Array.isArray(rec.setMembers) ? rec.setMembers : rec.setMembers ? [rec.setMembers] : []).map(String);
+    sets.push({ name, count, total: every.length, lines, skill, record: path, members: every.map((r) => ({ record: r, worn: members.has(r.toLowerCase()) })) });
   }
 
   // ----- skills: discover, link modifiers to their base skill, compute levels -----
