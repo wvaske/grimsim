@@ -126,6 +126,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const [byRenown, setByRenown] = useKept(k('byRenown'), false, (v) => typeof v === 'boolean');
   const [factionList, setFactionList] = useState<{ factions: Faction[]; character?: string; renown?: Renown[] }>({ factions: [] });
   const [owned, setOwned] = useKept(k('owned'), false, (v) => typeof v === 'boolean');
+  const [seen, setSeen] = useKept(k('seen'), false, (v) => typeof v === 'boolean');
   const [minLevel, setMinLevel] = useKept(k('minLevel'), '', (v) => typeof v === 'string');
   const [maxLevel, setMaxLevel] = useKept(k('maxLevel'), '', (v) => typeof v === 'string');
   const [keptRows, setRows] = useKept<AttrRow[]>(k('rows'), [], Array.isArray);
@@ -137,7 +138,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   /** "" for the usual order, "level", "name", "skills" or "attr:<row number>". */
   const [sortBy, setSortBy] = useKept(k('sortBy'), '', (v) => typeof v === 'string');
   const [asc, setAsc] = useKept(k('asc'), false, (v) => typeof v === 'boolean');
-  const [result, setResult] = useState<{ total: number; items: ItemEntry[]; owned?: Record<string, string[]> }>();
+  const [result, setResult] = useState<{ total: number; items: ItemEntry[]; owned?: Record<string, string[]>; seen?: string[] }>();
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -185,6 +186,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       factions: factions.length ? factions : undefined,
       standing,
       owned: owned || undefined,
+      seen: seen || undefined,
       minLevel: number(minLevel),
       maxLevel: number(maxLevel),
       attrs,
@@ -192,7 +194,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       sort,
       limit: 150,
     };
-  }, [text, types, fixedTypes, fits, fixedFits, rarities, sources, factions, standing, owned, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
+  }, [text, types, fixedTypes, fits, fixedFits, rarities, sources, factions, standing, owned, seen, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
   useEffect(() => {
     let stale = false;
     const t = setTimeout(() => {
@@ -226,6 +228,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setFactions([]);
     setByRenown(false);
     setOwned(false);
+    setSeen(false);
     setMinLevel('');
     setMaxLevel('');
     setRows([]);
@@ -233,7 +236,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setSortBy('');
     setAsc(false);
   };
-  const filtered = !!(text || types.length || fits.length || rarities.length || sources.length || factions.length || standing || owned || minLevel || maxLevel || rows.length || skills.length);
+  const filtered = !!(text || types.length || fits.length || rarities.length || sources.length || factions.length || standing || owned || seen || minLevel || maxLevel || rows.length || skills.length);
 
   const shown = (query.attrs ?? []).filter((f) => f.mode !== 'not');
   const wanted = (query.skills ?? []).filter((f) => f.mode !== 'not').map((f) => f.name);
@@ -308,6 +311,10 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
         <label className="picker ownedonly" title="Things your characters hold: worn, in a bag or a stash, or on such an item (an affix, a component, an augment). From every game save the app can see, and the shared stash.">
           <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
           <span>Owned: only what my characters have</span>
+        </label>
+        <label className="picker ownedonly" title="Things a game save has held at some time, as far back as the item records go: what your characters have now, and what was since sold, used up or lost. The records are the app's own, kept while a character is watched on the Live tab, and the watcher's on the game machine.">
+          <input type="checkbox" checked={seen} onChange={(e) => setSeen(e.target.checked)} />
+          <span>Seen: only what has been in my saves, even if since sold</span>
         </label>
         <h4>Required level</h4>
         <div className="lvl">
@@ -470,6 +477,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
               <h3 className={'rarity-' + e.rarity.toLowerCase()}>{e.name}</h3>
               {e.set && <div className="meta">{e.set}</div>}
               {result.owned?.[e.record] && <div className="meta ownedby">Owned: {result.owned[e.record].join(', ')}</div>}
+              {result.seen?.includes(e.record) && <div className="meta seenonce">Seen in your saves; not held now</div>}
               {shown.length > 0 && (
                 <div className="hit">
                   {shown.map((s, i) => {

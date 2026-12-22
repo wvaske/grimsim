@@ -4,7 +4,7 @@ import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
 import { extractSkillBonuses, extractStats, type SkillBonuses } from './engine/collect.ts';
 import { debuffEffects, targetsEnemy } from './engine/debuffs.ts';
-import { bagLines, grantedSkill, skillLines, type GrantedSkill } from './engine/sim.ts';
+import { bagLines, grantedSkill, skillDisplayName, skillLines, type GrantedSkill } from './engine/sim.ts';
 import { FITS, fitLabel, fitOfClass } from './fits.ts';
 import { attrAt, attrGroup, attrLabel, GROUPS, isRange, matchTerms, parseTerms, SCOPES, SKILL_FIELDS, type Scope } from './itemattrs.ts';
 
@@ -121,12 +121,7 @@ function classOfSkill(db: GameDB, path: string): string | undefined {
   return m.get(path.toLowerCase().replace(/[^/]+$/, ''));
 }
 
-function skillName(db: GameDB, path: string): string {
-  const r = db.get(path);
-  if (!r) return path.split('/').pop() ?? path;
-  const linked = db.get(str(r.buffSkillName)) ?? db.get(str(r.petSkillName));
-  return db.tag(r.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(r.FileDescription) || path;
-}
+const skillName = skillDisplayName;
 
 const SRC = { kind: 'item' as const, name: '' };
 const round = (v: number) => Math.round(v * 100) / 100;
@@ -480,6 +475,8 @@ export interface ItemQuery {
   standing?: Record<string, number>;
   /** Only what the player's characters hold: worn, in a bag or a stash, or on an item that is (an affix, a component, an augment). */
   owned?: boolean;
+  /** Only what a save has ever held, as far as the item record goes back: what is owned now, and what was since sold, used or lost. */
+  seen?: boolean;
   minLevel?: number;
   maxLevel?: number;
   /** Attributes the item must have; all of them, or any one with `anyAttr`. Excluded ones always apply. */
@@ -513,7 +510,7 @@ export function queryProblem(q: unknown): string | undefined {
   if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
   if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where) && mode(s.mode)))) return 'attrs must be a list of { id, where?, min?, max?, not?, mode? }';
   if (o.skills !== undefined && !(Array.isArray(o.skills) && o.skills.every((s) => s && typeof s === 'object' && typeof s.name === 'string' && number(s.min) && (s.how === undefined || ['levels', 'modifier', 'either'].includes(s.how)) && mode(s.mode)))) return 'skills must be a list of { name, min?, how?, mode? }';
-  if (!flag(o.anySkill) || !flag(o.anyAttr) || !flag(o.owned)) return 'anySkill, anyAttr and owned must be true or false';
+  if (!flag(o.anySkill) || !flag(o.anyAttr) || !flag(o.owned) || !flag(o.seen)) return 'anySkill, anyAttr, owned and seen must be true or false';
   if (o.sort !== undefined) {
     const s = o.sort as { by?: unknown; id?: unknown; where?: unknown; asc?: unknown };
     if (!s || typeof s !== 'object' || !['level', 'name', 'attr', 'skills'].includes(s.by as string) || (s.id !== undefined && typeof s.id !== 'string') || (s.by === 'attr' && typeof s.id !== 'string') || !scope(s.where) || !flag(s.asc)) return 'sort must be { by: level | name | attr | skills, id?, where?, asc? }';
@@ -524,8 +521,8 @@ export function queryProblem(q: unknown): string | undefined {
 /** Levels an item gives to a skill by name; only its own entries count, not what every object has. */
 const given = (e: ItemEntry, name: string) => (Object.hasOwn(e.skillLevels, name) ? e.skillLevels[name] : 0);
 
-/** `owned`: the records the player's characters hold, lower case; without it nothing counts as owned. */
-export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(record: string): boolean }): { total: number; items: ItemEntry[] } {
+/** `owned`: the records the player's characters hold, lower case; `seen`: those a save has ever held. Without them nothing counts as owned or seen. */
+export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(record: string): boolean }, seen?: { has(record: string): boolean }): { total: number; items: ItemEntry[] } {
   const terms = parseTerms(q.text ?? '');
   const modeOf = (f: { mode?: FilterMode; not?: boolean }): FilterMode => f.mode ?? (f.not ? 'not' : 'and');
   const wanted = (q.attrs ?? []).filter((f) => modeOf(f) !== 'not');
@@ -566,6 +563,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
     // a standing the game data does not give counts as Friendly, the least any quartermaster asks
     if (q.standing && !(e.factions ?? []).some((o) => (!q.factions?.length || q.factions.includes(o.faction)) && Object.hasOwn(q.standing!, o.faction) && q.standing![o.faction] >= (o.standing || 5))) return false;
     if (q.owned && !owned?.has(e.record.toLowerCase())) return false;
+    if (q.seen && !seen?.has(e.record.toLowerCase()) && !owned?.has(e.record.toLowerCase())) return false;
     if (q.minLevel != null && e.level < q.minLevel) return false;
     if (q.maxLevel != null && e.level > q.maxLevel) return false;
     if (must.some((t) => !t(e)) || never.some((t) => t(e))) return false;

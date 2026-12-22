@@ -21,7 +21,9 @@ import { sortRows } from './sorting.ts';
 import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { Live } from './Live.tsx';
 import { ItemBench } from './ItemBench.tsx';
+import { Boss } from './Boss.tsx';
 import { EquipAsk, hasAttached } from './EquipAsk.tsx';
+import { AscendPick, classesOf } from './AscendPick.tsx';
 import { fitOfClass, fitLabel } from '../../src/core/fits.ts';
 import { SkillTree } from './SkillTree.tsx';
 import { Devotions } from './Devotions.tsx';
@@ -55,7 +57,7 @@ export function n(x: number, digits = 0): string {
 }
 const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
 
-const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Compare', 'Live', 'Item database'] as const;
+const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Boss', 'Compare', 'Live', 'Item database'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App() {
@@ -66,7 +68,7 @@ export function App() {
   // an item of the item database opened to compare, roll or add to a save
   const [bench, setBench] = useState<{ entry: ItemEntry; roll: boolean }>();
   // an item of the item database about to be put on the open character
-  const [equipping, setEquipping] = useState<{ entry: ItemEntry; slot?: Slot; affixes?: { prefix?: string; suffix?: string } }>();
+  const [equipping, setEquipping] = useState<{ entry: ItemEntry; slot?: Slot; affixes?: { prefix?: string; suffix?: string; ascendant?: string } }>();
   /** What was last put on from the item database, in words. */
   const [equipped, setEquipped] = useState('');
   useEffect(() => setEquipped(''), [id]);
@@ -406,6 +408,7 @@ export function App() {
           {pane('Damage', () => <Damage sim={sim} />)}
           {pane('Debuffs', () => <Debuffs sim={sim} />)}
           {pane('All stats', () => <AllStats sim={sim} />)}
+          {data && pane('Boss', () => <Boss build={data.build} sim={sim} />)}
           {pane('Live', () => <Live chars={chars} currentId={id} />)}
           {pane('Item database', () => (
             <>
@@ -632,6 +635,8 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
     onChange((b) => applyPick(b, slot, part, e.record));
     setPicking(undefined);
   };
+  // the slot whose item is being ascended, and the bonus chosen so far
+  const [ascending, setAscending] = useState<{ slot: Slot; value: string }>();
   /** What a component or augment has to fit to go on the item in the slot. */
   const fitOf = (slot: Slot) => fitOfClass(bySlot.get(slot)?.itemClass ?? '');
   const tryOn = (e: ItemEntry) => {
@@ -747,6 +752,11 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
                     {k === 'base' ? (ref ? 'Change item' : 'Add item') : ref?.[k] ? `Change ${k}` : `+ ${k}`}
                   </button>
                 ))}
+                {ref && slot !== 'relic' && (
+                  <button className="ghost" onClick={() => setAscending({ slot, value: ref.ascendant ?? '' })}>
+                    {ref.ascendant ? 'Change ascended bonus' : '+ ascended bonus'}
+                  </button>
+                )}
                 {ref && (
                   <button className="ghost" onClick={() => onChange((b) => void delete b.equipment[slot])}>
                     Unequip
@@ -757,6 +767,35 @@ export function Equipment({ sim, build, onChange, chars, charId }: { sim: SimRes
           );
         })}
       </div>
+      {ascending && build.equipment[ascending.slot] && (
+        <div className="overlay" onClick={() => setAscending(undefined)}>
+          <section className="panel trial equipask ascendask" role="dialog" aria-label="Ascended bonus" onClick={(e) => e.stopPropagation()}>
+            <div className="title">
+              <h3>Ascend {bySlot.get(ascending.slot)?.name ?? ascending.slot}</h3>
+              <button className="ghost" onClick={() => setAscending(undefined)}>
+                Cancel
+              </button>
+            </div>
+            <AscendPick record={build.equipment[ascending.slot]!.base} classes={classesOf(sim)} value={ascending.value} onChange={(value) => setAscending({ ...ascending, value })} />
+            <div className="actions">
+              <button
+                onClick={() => {
+                  const { slot, value } = ascending;
+                  onChange((b) => {
+                    const on = b.equipment[slot];
+                    if (!on) return;
+                    if (value) on.ascendant = value;
+                    else delete on.ascendant;
+                  });
+                  setAscending(undefined);
+                }}
+              >
+                {ascending.value ? 'Use this bonus' : 'No ascended bonus'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {sim.sets.length > 0 && (
         <div className="grid">
           {sim.sets.map((s) => (

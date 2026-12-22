@@ -7,7 +7,8 @@ import type { OverCap, SkillMove } from '../../src/core/priority.ts';
 import type { LiveRecord } from '../../src/core/ledger.ts';
 import type { Pin } from '../../src/server/pins.ts';
 import type { Faction, Renown } from '../../src/core/sources.ts';
-import type { RollInfo } from '../../src/core/roll.ts';
+import type { AscendInfo, RollInfo } from '../../src/core/roll.ts';
+import type { BossFight, BossOption } from '../../src/core/engine/boss.ts';
 import type { Place } from '../../src/core/save/insert.ts';
 
 export interface SavePlace {
@@ -92,6 +93,8 @@ export const api = {
   status: () => call<Status>('/api/status'),
   characters: () => call<CharEntry[]>('/api/characters'),
   character: (id: string, difficulty?: number) => call<CharacterResponse>(`/api/character?id=${encodeURIComponent(id)}${difficulty === undefined ? '' : `&difficulty=${difficulty}`}`),
+  bosses: () => call<BossOption[]>('/api/bosses'),
+  boss: (build: Build, record: string, level: number) => post('/api/boss', { build, record, level }) as Promise<BossFight>,
   simulate: (build: Build) => post('/api/simulate', build) as Promise<SimResult>,
   simulateMoved: (build: Build) => post('/api/simulate?moved=1', build) as Promise<{ sim: SimResult; moved?: Moved }>,
   priority: (build: Build) => post('/api/priority', build) as Promise<{ over: OverCap[]; moves: SkillMove[]; left: number; skills?: Record<string, number> }>,
@@ -100,7 +103,7 @@ export const api = {
   itemSkills: () => call<SkillOption[]>('/api/items/skills'),
   factions: (id?: string) => call<{ factions: Faction[]; character?: string; renown?: Renown[] }>(`/api/factions${id ? `?id=${encodeURIComponent(id)}` : ''}`),
   itemAttrs: () => call<AttrOption[]>('/api/items/attrs'),
-  searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[]; owned?: Record<string, string[]> }>,
+  searchItems: (q: ItemQuery) => post('/api/items/search', q) as Promise<{ total: number; items: ItemEntry[]; owned?: Record<string, string[]>; seen?: string[] }>,
   saveConfig: (c: Partial<Status['config']>) => post('/api/config', c) as Promise<{ ok: boolean; ready: boolean; error: string }>,
   /** `unique` lets the server add a number to a new build's name when it is taken. */
   saveBuild: (name: string, build: Build, from?: string, id?: string, unique?: boolean) => post('/api/builds', { name, build, from, id, unique }) as Promise<{ id: string; name: string }>,
@@ -112,6 +115,7 @@ export const api = {
   liveRecord: (id: string, since: number) => call<LiveRecord>(`/api/live/record?id=${encodeURIComponent(id)}&since=${Math.floor(since)}`),
   pins: () => call<{ pins: Pin[] }>('/api/pins'),
   setPin: (record: string, on: boolean) => post('/api/pins', { record, on }) as Promise<{ pins: Pin[] }>,
+  ascendInfo: (record: string, classes: string[]) => call<AscendInfo>(`/api/ascend/info?record=${encodeURIComponent(record)}&classes=${encodeURIComponent(classes.join('|'))}`),
   rollInfo: (record: string) => call<RollInfo>(`/api/roll/info?record=${encodeURIComponent(record)}`),
   /** One drop of the item; a wish is an affix's record, or 'none'. */
   roll: (record: string, prefix?: string, suffix?: string) => post('/api/roll', { record, prefix, suffix }) as Promise<{ prefix: string; suffix: string }>,

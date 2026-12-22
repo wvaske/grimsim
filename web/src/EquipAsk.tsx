@@ -33,7 +33,7 @@ export interface EquipAskProps {
   /** Only this slot; otherwise any the item can go in. */
   slot?: Slot;
   /** A prefix and suffix the item was rolled with. */
-  affixes?: { prefix?: string; suffix?: string };
+  affixes?: { prefix?: string; suffix?: string; ascendant?: string };
   /** The change to make to the build, and words for what it was. */
   onEquip: (fn: (b: Build) => void, done: string) => void;
   onClose: () => void;
@@ -105,7 +105,7 @@ export function EquipAsk({ entry, build, sim, slot: only, affixes, onEquip, onCl
     const a = keep.augment && canGo(cur?.augment);
     onEquip((b) => {
       const was = b.equipment[slot];
-      b.equipment[slot] = { base: entry.record, prefix: affixes?.prefix || undefined, suffix: affixes?.suffix || undefined, component: c ? was?.component : undefined, relicBonus: c ? was?.relicBonus : undefined, augment: a ? was?.augment : undefined };
+      b.equipment[slot] = { base: entry.record, prefix: affixes?.prefix || undefined, suffix: affixes?.suffix || undefined, ascendant: affixes?.ascendant || undefined, component: c ? was?.component : undefined, relicBonus: c ? was?.relicBonus : undefined, augment: a ? was?.augment : undefined };
     }, `Equipped ${entry.name} in ${slot}`);
   };
 

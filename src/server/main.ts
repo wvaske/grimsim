@@ -1,6 +1,7 @@
 import { movedOf, overCap, rebalance } from '../core/priority.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import type { SaveItem } from '../core/save/types.ts';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { GameDB } from '../core/gamedb.ts';
 import { parseCharacter, parseStash } from '../core/save/parse.ts';
@@ -23,7 +24,8 @@ import { PinStore } from './pins.ts';
 import { goneItems, liveRecord, updateLedger, type Ledger } from '../core/ledger.ts';
 import { joinLedgers, ledgerFromWatcher } from '../core/watcherlog.ts';
 import { WatcherMirror } from './watchrecord.ts';
-import { rollDrop, rollInfo } from '../core/roll.ts';
+import { ascendInfo, rollDrop, rollInfo } from '../core/roll.ts';
+import { bossFight, bossList } from '../core/engine/boss.ts';
 import { blankItem, type Place } from '../core/save/insert.ts';
 import { texSize } from '../core/tex.ts';
 import { str } from '../core/gamedb.ts';
@@ -332,6 +334,52 @@ function readOwned(): Map<string, Set<string>> {
   return records;
 }
 
+let seenCache: { stamp: string; records: Set<string> } | undefined;
+/**
+ * Every database record a save has held since the item records began, lower case: from the app's own
+ * record of each watched character and from the watcher's record on the game machine. What is held
+ * now is not in it unless a record saw it; the search counts that as seen as well.
+ */
+function seenRecords(): Set<string> {
+  try {
+    // one record that cannot be read does not hide the other
+    try {
+      watcher.load();
+    } catch (e) {
+      console.warn(`seen items: the watcher's record: ${(e as Error).message}`);
+    }
+    const files = existsSync(ledgers.dir) ? readdirSync(ledgers.dir).filter((f) => f.endsWith('.json')).map((f) => join(ledgers.dir, f)) : [];
+    const stat = (f: string) => {
+      try {
+        const s = statSync(f);
+        return `${s.mtimeMs}:${s.size}`;
+      } catch {
+        return 'gone';
+      }
+    };
+    const stamp = `${watcher.version}:${watcher.lines.length}|` + files.map((f) => `${f}:${stat(f)}`).join('|');
+    if (seenCache?.stamp === stamp) return seenCache.records;
+    const records = new Set<string>();
+    const add = (it: Partial<SaveItem> | null | undefined) => {
+      for (const r of [it?.base, it?.prefix, it?.suffix, it?.component, it?.augment, it?.relicBonus]) if (typeof r === 'string' && r) records.add(r.toLowerCase());
+    };
+    for (const f of files) {
+      try {
+        const l = JSON.parse(readFileSync(f, 'utf8')) as { items?: Record<string, { item?: SaveItem }> };
+        for (const it of Object.values(l.items ?? {})) add(it?.item);
+      } catch (e) {
+        console.warn(`seen items: cannot read ${f}: ${(e as Error).message}`);
+      }
+    }
+    for (const line of watcher.lines) add(line.item);
+    seenCache = { stamp, records };
+    return records;
+  } catch (e) {
+    console.warn(`seen items: ${(e as Error).message}`);
+    return seenCache?.records ?? new Set();
+  }
+}
+
 /** The shared stash that goes with a character file (softcore or hardcore), when there is one. */
 function sharedStash(characterFile: string, hardcore: boolean): StashSave | undefined {
   // <save>/main/_Name/player.gdc -> <save>/transfer.gst
@@ -489,6 +537,16 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     // with `moved`, also the numbers after the build's priority list has taken the points past a cap
     return url.searchParams.get('moved') === '1' ? { sim, moved: movedOf(d, b as Build, sim) } : sim;
   }
+  if (p === '/api/bosses') return bossList(needDb());
+  if (p === '/api/boss' && req.method === 'POST') {
+    const sent = (await body(req)) as { build?: unknown; record?: unknown; level?: unknown };
+    const problem = buildProblem(sent?.build);
+    if (problem) throw new HttpError(400, problem);
+    if (typeof sent.record !== 'string' || typeof sent.level !== 'number' || !Number.isFinite(sent.level)) throw new HttpError(400, 'record must be a string and level a number');
+    const d = needDb();
+    if (d.classOf(sent.record) !== 'Monster') throw new HttpError(404, 'unknown boss');
+    return bossFight(d, simulate(d, sent.build as Build), sent.record, sent.level);
+  }
   if (p === '/api/priority' && req.method === 'POST') {
     // what the build's priority list would do with the points gear has pushed past a cap
     const b = await body(req);
@@ -528,14 +586,17 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const problem = queryProblem(q);
     if (problem) throw new HttpError(400, problem);
     const mine = ownedRecords();
-    const r = searchItems(items(), q as ItemQuery, mine);
-    // who holds each of the items shown
+    const before = seenRecords();
+    const r = searchItems(items(), q as ItemQuery, mine, before);
+    // who holds each of the items shown, and which were held once and are not now
     const owned: Record<string, string[]> = {};
+    const seen: string[] = [];
     for (const e of r.items) {
       const by = mine.get(e.record.toLowerCase());
       if (by) owned[e.record] = [...by];
+      else if (before.has(e.record.toLowerCase())) seen.push(e.record);
     }
-    return { ...r, owned };
+    return { ...r, owned, seen };
   }
   if (p === '/api/factions') {
     // the factions that sell something, and with `id` that character's standing with each
@@ -549,6 +610,10 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     if (!entry) return { factions };
     const save = parseCharacter(readFileSync(entry.file));
     return { factions, character: save.name, renown: save.factions ? renown(d, save.factions, factions) : undefined };
+  }
+  if (p === '/api/ascend/info') {
+    const classes = (url.searchParams.get('classes') ?? '').split('|').filter(Boolean);
+    return ascendInfo(needDb(), url.searchParams.get('record') ?? '', classes);
   }
   if (p === '/api/roll/info') return rollInfo(needDb(), url.searchParams.get('record') ?? '');
   if (p === '/api/roll' && req.method === 'POST') {

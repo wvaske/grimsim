@@ -98,7 +98,7 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   const mine = new Set([r.items[0].record.toLowerCase()]);
   assert.deepEqual(searchItems(ix, { types: ['ring'], owned: true }, mine).items.map((e) => e.record), [r.items[0].record]);
   assert.equal(searchItems(ix, { types: ['ring'], owned: true }).total, 0);
-  assert.equal(queryProblem({ owned: 'yes' }), 'anySkill, anyAttr and owned must be true or false');
+  assert.equal(queryProblem({ owned: 'yes' }), 'anySkill, anyAttr, owned and seen must be true or false');
   const few = searchItems(ix, { types: ['ring'], attrs: [{ id: petAll, where: 'item', min: 30, max: 40 }], limit: 5000 });
   assert.ok(few.total > 0 && few.total < r.total && few.items.every((e) => e.attrs.item![petAll] <= 40));
   const rings = searchItems(ix, { types: ['ring'], limit: 5000 }).total;
@@ -527,6 +527,89 @@ test('real data: components and augments are found by what they go on, and skill
   assert.ok(ix.some((e) => e.modifiers.some((m) => m.record && m.mastery)));
 });
 
+test('real data: a skill is never shown as a record path', { skip: !existsSync('data/game/database/database.arz') }, async () => {
+  const { buildItemIndex } = await import('../src/core/items.ts');
+  const { skillDisplayName } = await import('../src/core/engine/sim.ts');
+  const db = new GameDB(GAME);
+  // a pet modifier keeps its name two records on: the pet's skill, then that skill's buff
+  assert.equal(skillDisplayName(db, 'records/skills/playerclass06/totem2_petmodifier.dbr'), 'Blood Pact');
+  assert.ok(!/[/.]/.test(skillDisplayName(db, 'records/skills/nonplayerskillsgdx2/bossskills/final/p1_gazeofkorvaak.dbr')));
+  assert.equal(skillDisplayName(db, 'records/nothing/there_at_all.dbr'), 'there at all');
+  const path = /records\/|\.dbr/;
+  for (const e of buildItemIndex(db)) {
+    for (const l of [...e.skills, ...(e.setBonus?.lines ?? []), ...e.modifiers.map((m) => m.skill), e.grants ?? '', e.skill?.name ?? '']) assert.ok(!path.test(l), `${e.record}: ${l}`);
+  }
+});
+
+test('item search: seen is what a save has ever held, and what is held now counts too', async () => {
+  const { searchItems, queryProblem } = await import('../src/core/items.ts');
+  const e = (record: string) => ({ record, name: record, type: 'ring', subtype: '', rarity: 'Rare', level: 1, attrs: {}, skills: [], skillRefs: [], skillLevels: {}, modifiers: [], lines: [], petLines: [], text: [record] }) as unknown as Parameters<typeof searchItems>[0][number];
+  const ix = [e('Held'), e('Sold'), e('Never')];
+  const owned = new Set(['held']);
+  const seen = new Set(['sold']);
+  const names = (q: Parameters<typeof searchItems>[1]) => searchItems(ix, q, owned, seen).items.map((x) => x.record).sort();
+  assert.deepEqual(names({ seen: true }), ['Held', 'Sold']);
+  assert.deepEqual(names({ owned: true }), ['Held']);
+  assert.deepEqual(names({ owned: true, seen: true }), ['Held']);
+  assert.deepEqual(names({}), ['Held', 'Never', 'Sold']);
+  // with no record at all nothing has been seen
+  assert.equal(searchItems(ix, { seen: true }).total, 0);
+  assert.ok(queryProblem({ seen: 'yes' }) && !queryProblem({ seen: true }));
+});
+
+test('resistance reduction order: stacking, then percent on what is left above zero, then flat', async () => {
+  const { reduceResist } = await import('../src/core/engine/boss.ts');
+  assert.equal(reduceResist(80, 30, 20, 10), 30);
+  // nothing is left above zero for the percent reduction to scale
+  assert.equal(reduceResist(20, 30, 50, 10), -20);
+  assert.equal(reduceResist(0, 0, 0, 0), 0);
+});
+
+test('when a debuff is on: auras always, long ones kept up, short ones part of the time', async () => {
+  const { debuffTiming } = await import('../src/core/engine/debuffs.ts');
+  const fx = [{ types: [], value: 1, duration: 5, text: '' }];
+  assert.ok(debuffTiming([{ Class: 'Skill_BuffRadiusToggled' }], 1, []).always);
+  assert.ok(debuffTiming([{ Class: 'Skill_AttackWeapon' }], 1, fx).always);
+  const kept = debuffTiming([{ Class: 'Skill_AttackRadius', skillCooldownTime: 4 }], 1, fx);
+  assert.ok(kept.always && kept.uptime === 1);
+  const timed = debuffTiming([{ Class: 'Skill_AttackRadius', skillCooldownTime: 20 }], 1, fx);
+  assert.ok(!timed.always && Math.abs(timed.uptime - 0.25) < 1e-9 && /25% of the time/.test(timed.text));
+  // cooldown reduction can make it constant; a recharge from outside counts when the skill has none
+  assert.ok(debuffTiming([{ Class: 'Skill_AttackRadius', skillCooldownTime: 6 }], 1, fx, { cdr: 20 }).always);
+  assert.ok(!debuffTiming([{ Class: 'Skill_AttackRadius' }], 1, fx, { delay: 12 }).always);
+  // no duration anywhere: timed, and it says the data does not tell
+  const blind = debuffTiming([{ Class: 'Skill_AttackRadius', skillCooldownTime: 9 }], 1, []);
+  assert.ok(!blind.always && blind.uptime === 0);
+  // a chance to land is never constant
+  assert.ok(!debuffTiming([{ Class: 'Skill_AttackWeapon' }], 1, [{ types: [], value: 1, duration: 5, chance: 30, text: '' }]).always);
+});
+
+test('real data: a boss fight shows both sides, with constant and timed reductions told apart', { skip: !existsSync('data/game/database/database.arz') }, async () => {
+  const { bossList, bossFight } = await import('../src/core/engine/boss.ts');
+  const { newBuild } = await import('../src/core/newbuild.ts');
+  const db = new GameDB(GAME);
+  const list = bossList(db);
+  assert.ok(list.length > 500 && list[0].kind === 'SuperBoss' && list.every((b) => b.name && !/^tag/i.test(b.name)));
+  const ravager = list.find((b) => b.name === 'Ravager of Flesh')!;
+  const b = newBuild('t', 100);
+  const fight = bossFight(db, simulate(db, b), ravager.record, 100);
+  assert.equal(fight.boss.level, 100);
+  assert.ok(fight.boss.attacks.length > 0);
+  // a bare character takes nothing off the boss: both columns are its own resistance
+  assert.ok(fight.onBoss.every((r) => r.always === r.base && r.all === r.base && r.parts.length === 0));
+  assert.ok(fight.onBoss.some((r) => r.base > 0));
+  // the boss lowers the character's resistances, and each reduction says when it is on
+  const hit = fight.onYou.filter((r) => r.parts.length);
+  assert.ok(hit.length > 0 && hit.every((r) => r.all <= r.always && r.parts.every((p) => p.when && p.value > 0)));
+  assert.ok(fight.onYou.every((r) => r.cap === undefined || (r.always <= r.cap && r.all <= r.cap)));
+  assert.ok(fight.theirs.length > 0 && fight.theirs.every((s) => s.owner === 'Ravager of Flesh' && s.when));
+  assert.ok(fight.onYou.every((r) => Math.abs(r.takenAll - (1 - r.all / 100)) < 1e-9));
+  // out of its level range the boss is taken at the nearest level it has, and that is said
+  const low = bossFight(db, simulate(db, b), ravager.record, 0);
+  assert.ok(low.boss.level >= ravager.minLevel);
+  assert.throws(() => bossFight(db, simulate(db, b), 'records/items/gearhead/d113_head.dbr', 100), /unknown boss/);
+});
+
 test('real data: a component or augment moves onto another item only if it can go on it', { skip: !existsSync('data/game/database/database.arz') }, async () => {
   const { canAttach } = await import('../src/core/candidates.ts');
   const db = new GameDB(GAME);
@@ -537,4 +620,35 @@ test('real data: a component or augment moves onto another item only if it can g
   assert.ok(!canAttach(db, 'records/items/materia/compb_livingarmor.dbr', 'records/items/gearweapons/caster/d115_scepter.dbr'));
   // nothing goes on a relic, and a record that is not there goes nowhere
   assert.ok(!canAttach(db, jewelAugment, 'records/items/gearrelic/d001_relic.dbr') && !canAttach(db, 'records/none.dbr', 'records/items/gearhead/d113_head.dbr'));
+});
+
+test('boss fight: each effect is constant or timed on its own, and what the game counts once is marked once', async () => {
+  const { fights } = await import('../src/core/engine/boss.ts');
+  const rr = (reduction: 'stack' | 'flat' | 'percent', value: number, more: object = {}) => ({ reduction, types: ['Fire'], value, text: '', ...more });
+  const fire = (sources: Parameters<typeof fights>[0], base = 50) => fights(sources, () => ({ value: base })).find((r) => r.type === 'Fire')!;
+  // the same skill from two sources: one is counted, the other is not
+  const twice = fire([
+    { owner: 'You', name: 'Curse', via: '', effects: [rr('stack', 20)], timing: { always: true, uptime: 1, text: 'aura' } },
+    { owner: 'You', name: 'Curse', via: '', effects: [rr('stack', 20)], timing: { always: true, uptime: 1, text: 'aura' } },
+  ]);
+  assert.equal(twice.always, 30);
+  assert.deepEqual(twice.parts.map((p) => p.counted.all), [true, false]);
+  assert.deepEqual(twice.parts.map((p) => p.counted.always), [true, false]);
+  // one skill, recharge 5s: a 10s flat reduction is constant, a 2s stacking one is timed
+  const mixed = fire([{ owner: 'You', name: 'Blast', via: '', effects: [rr('flat', 10, { duration: 10 }), rr('stack', 20, { duration: 2 })], timing: { always: true, uptime: 1, duration: 10, recharge: 5, text: 'lasts 10s, recharge 5s: can be kept up' } }]);
+  assert.equal(mixed.always, 40);
+  assert.equal(mixed.all, 20);
+  assert.deepEqual(mixed.parts.map((p) => [p.kind, p.always]), [['flat', true], ['stack', false]]);
+  assert.match(mixed.parts[1].when, /2s of every 5s/);
+  // a chance on one effect does not make the sure one timed
+  const chancy = fire([{ owner: 'You', name: 'Hit', via: '', effects: [rr('flat', 10, { duration: 5, chance: 30 }), rr('stack', 20)], timing: { always: false, uptime: 0.3, duration: 5, text: '' } }]);
+  assert.equal(chancy.always, 30);
+  assert.equal(chancy.all, 20);
+  // a lower flat reduction is outdone by a higher one
+  const two = fire([
+    { owner: 'You', name: 'A', via: '', effects: [rr('flat', 10)] },
+    { owner: 'Pet', name: 'B', via: '', effects: [rr('flat', 25)] },
+  ]);
+  assert.equal(two.all, 25);
+  assert.deepEqual(two.parts.map((p) => [p.value, p.counted.all]), [[25, true], [10, false]]);
 });

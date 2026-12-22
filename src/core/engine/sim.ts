@@ -4,7 +4,7 @@ import { Bag } from './bag.ts';
 import { evalEquation, extractSkillBonuses, extractStats, fmt, type SkillBonuses } from './collect.ts';
 import { runDamage, type DamageResult, type Vec } from './damage.ts';
 import { keyLabel } from './labels.ts';
-import { debuffEffects, summarizeDebuffs, targetsEnemy, type DebuffSource, type DebuffSummary } from './debuffs.ts';
+import { debuffEffects, debuffTiming, summarizeDebuffs, targetsEnemy, type DebuffSource, type DebuffSummary } from './debuffs.ts';
 import type { Build, Contribution, Conversion, ItemRef, Slot, Source } from './types.ts';
 import { DAMAGE_TYPES, DOT_TYPES, ELEMENTAL, SLOTS, TYPE_LABEL } from './types.ts';
 
@@ -683,7 +683,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
     }
     const linked = db.get(str(rec.buffSkillName)) ?? db.get(str(rec.petSkillName));
     const cls = str(rec.Class) || rec._class || '';
-    const name = db.tag(rec.skillDisplayName) || db.tag(linked?.skillDisplayName) || db.tag(db.get(str(linked?.buffSkillName))?.skillDisplayName) || str(rec.FileDescription) || path.split('/').pop()!;
+    const name = skillDisplayName(db, path);
     const group = kind === 'devotion' ? 'Devotion' : kind === 'item' ? 'Granted by items' : masteryName(db, path);
     const s: SkillState = {
       path,
@@ -1089,7 +1089,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
       const hits = (x: SkillState) => isDebuff(x) || targetsEnemy(x.rec) || targetsEnemy(x.linked);
       const onEnemy = hits(s) || (!!s.parent && hits(s.parent));
       const effects = [...new Set([s.rec, s.statRec])].flatMap((r) => debuffEffects(r, s.level, onEnemy));
-      if (effects.length) debuffSources.push({ owner: 'You', name: s.parent ? `${s.parent.name}: ${s.name}` : s.name, via: s.source.detail && s.kind === 'item' ? `${s.group}, ${s.source.detail}` : s.group, level: s.level, effects });
+      if (effects.length) debuffSources.push({ owner: 'You', name: s.parent ? `${s.parent.name}: ${s.name}` : s.name, via: s.source.detail && s.kind === 'item' ? `${s.group}, ${s.source.detail}` : s.group, level: s.level, effects, timing: debuffTiming([s.rec, s.statRec, s.parent?.rec, s.parent?.statRec], s.level, effects, { cdr }) });
     }
     // a buff's flat damage is added to the attacks of whoever has the buff; the buff itself hits nothing
     const isBuff = /^Skill_Buff/.test(s.cls) && !isDebuff(s);
@@ -1351,12 +1351,23 @@ function hasCharacterStats(rec: Rec, db: GameDB): boolean {
   return b.stats.size > 0 || !!db.get(str(rec.petBonusName));
 }
 
+/** A record's file name made readable, for a skill the game gives no name: "summon_raven2.dbr" is "summon raven2". */
+const fileName = (path: string) => (path.split('/').pop() ?? path).replace(/\.dbr$/i, '').replace(/_+/g, ' ').trim();
+
+/**
+ * A skill's name. A skill that works through a buff or a pet's skill may keep its name there, or
+ * one record further on (a pet modifier points at the pet's skill, and that at its buff). Never a path.
+ */
 export function skillDisplayName(db: GameDB, path: string): string {
-  const r = db.get(path);
-  if (!r) return path.split('/').pop() ?? path;
-  const linked = db.get(str(r.buffSkillName)) ?? db.get(str(r.petSkillName));
-  // a pet skill's name can sit one record further on, in that skill's buff
-  return db.tag(r.skillDisplayName) || db.tag(linked?.skillDisplayName) || db.tag(db.get(str(linked?.buffSkillName))?.skillDisplayName) || str(r.FileDescription) || path.split('/').pop()!;
+  let r = db.get(path);
+  if (!r) return fileName(path);
+  const first = r;
+  for (let hop = 0; r && hop < 4; hop++) {
+    const name = db.tag(r.skillDisplayName);
+    if (name) return name;
+    r = db.get(str(r.buffSkillName)) ?? db.get(str(r.petSkillName));
+  }
+  return str(first.FileDescription) || fileName(path);
 }
 
 function masteryName(db: GameDB, path: string): string {
@@ -1422,7 +1433,7 @@ function makeBonus(bag: Bag, a: AttrBonus): (t: string) => { pct: number; parts:
   };
 }
 
-function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ownerBag: Bag, overrides: Map<string, { level: number; source: Source }>, ownerAttr?: AttrBonus): PetVariant {
+export function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ownerBag: Bag, overrides: Map<string, { level: number; source: Source }>, ownerAttr?: AttrBonus): PetVariant {
   const formulas = db.get('records/game/combatformulas.dbr') ?? {};
   const name = db.tag(pr.description) || str(pr.FileDescription) || pr._path!.split('/').pop()!;
   const lvl = Math.max(1, Math.round(evalEquation(pr.charLevel, { charLevel: playerLevel, averagePlayerLevel: playerLevel }) || playerLevel));
@@ -1433,6 +1444,12 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
   const passives: PetVariant['passives'] = [];
   const attackSkills: { rec: Rec; level: number; name: string; path: string }[] = [];
   const debuffs: DebuffSource[] = [];
+  // a creature waits between uses of its special attacks: that is their recharge when the skill has none
+  const useDelay = new Map<string, number>();
+  for (const n of ['', '2', '3', '4', '5', '6']) {
+    const sp = str(pr[`specialAttack${n}SkillName`]).toLowerCase();
+    if (sp) useDelay.set(sp, num(pr[`specialAttack${n}Delay`]));
+  }
   for (let i = 1; i <= 40; i++) {
     const p = str(pr['skillName' + i]).toLowerCase();
     if (!p) continue;
@@ -1442,12 +1459,12 @@ function simulatePet(db: GameDB, pr: Rec, share: number, playerLevel: number, ow
     const sr = db.get(p);
     if (!sr) continue;
     const linked = db.get(str(sr.buffSkillName));
-    const sname = db.tag(sr.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(sr.FileDescription) || p.split('/').pop()!.replace('.dbr', '');
+    const sname = skillDisplayName(db, p);
     const cls = str(sr.Class);
     const src: Source = ov ? { ...ov.source, detail: `level ${level}` } : { kind: 'petskill', name: sname, detail: `level ${level}` };
     const onEnemy = targetsEnemy(sr) || targetsEnemy(linked);
     const effects = [sr, linked].flatMap((r) => (r ? debuffEffects(r, level, onEnemy) : []));
-    if (effects.length) debuffs.push({ owner: name, name: sname.replace(/^petskill_/, '').replace(/_/g, ' '), via: 'pet ability', level, effects });
+    if (effects.length) debuffs.push({ owner: name, name: sname.replace(/^petskill_/, '').replace(/_/g, ' '), via: 'pet ability', level, effects, timing: debuffTiming([sr, linked], level, effects, { delay: useDelay.get(p) }) });
     if (cls === 'Skill_Passive' || cls === 'SkillBuff_Passive') {
       extractStats(sr, level, src, bag);
       passives.push({ name: sname, level, lines: recLines(sr, level, src) });

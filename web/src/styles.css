@@ -452,3 +452,24 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .equipask .actions { margin-top: 10px; }
 .item .line.found { display: block; margin-bottom: 0; }
 .banner.good { border-left-color: var(--good); }
+.ascend select { max-width: min(520px, 100%); }
+.ascend .ascended { margin: 6px 0; padding: 6px 8px; background: var(--panel2); border-radius: 4px; }
+.ascendask { width: min(720px, 100%) !important; }
+.ascend .rollrow { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 6px 0; }
+.ascend .rollrow select { max-width: min(520px, 100%); }
+.seenonce { color: var(--warn); }
+.boss .bosspick { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+.boss .bosspick .search { flex: 1 1 260px; margin: 0; }
+.boss .bosspick .picker input { width: 70px; }
+.boss .bosslist { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font-size: 13px; }
+.boss .bosslist option { padding: 2px 6px; }
+.boss h4 { margin: 14px 0 4px; }
+.boss .when { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; border-radius: 4px; padding: 1px 5px; border: 1px solid var(--line); }
+.boss .when.always { color: var(--good); border-color: var(--good); }
+.boss .when.timed { color: var(--warn); border-color: var(--warn); }
+.boss td.worse { color: var(--warn); }
+.boss .outdone { opacity: 0.6; }
+.boss .bosssource { margin: 6px 0; }
+.boss .line.rr { color: var(--text); }
+.boss .bosscols { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
+.boss .whengroup + .whengroup { margin-top: 12px; }
