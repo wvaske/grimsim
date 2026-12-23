@@ -157,6 +157,14 @@ export function PetDamageTable({ summary }: { summary: PetSummary }) {
               <b>{n(summary.total)}</b>
             </td>
           </tr>
+          {summary.types.length > 0 && (
+            <tr className="petdetail pettotal">
+              <td colSpan={COLUMNS.length}>
+                <div className="meta">All summoned pets together, by damage type</div>
+                <TypeBreakdown types={summary.types} total={summary.total} />
+              </td>
+            </tr>
+          )}
         </tfoot>
       </table>
     </section>
