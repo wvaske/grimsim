@@ -499,3 +499,6 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 .setpieces .wornpiece { color: var(--good); }
 .setequip { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 6px 0 2px; font-size: 12px; }
 .meta.good { color: var(--good); }
+table.sortable tfoot tr.pettotal > td { border-top: 0; }
+table.sortable tfoot table.typebreak td { border-top: 0; color: inherit; }
+table.sortable tfoot tr.pettotal .meta { margin-bottom: 4px; }
