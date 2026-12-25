@@ -36,7 +36,8 @@ python3 grimsim_sync.py
 
 `--init` writes `~/.config/grimsim-sync.json`, readable by you only. The save folder is found by
 itself (Steam on Linux, `Documents\My Games\Grim Dawn\save` on Windows); give it with `--save` when
-there is more than one: left to itself it uses the one the game wrote last, and says so. On Windows
+there is more than one: at a keyboard it asks which (the one written last first), otherwise it
+stops and lists them. On Windows
 it also looks under Steam's `userdata` folder, where the saves are with Steam Cloud on. `--once` does
 one pass and stops; `--log FILE` also writes what happens to a file.
 
@@ -54,6 +55,10 @@ On Windows, run it from a terminal, or add a Task Scheduler task that runs
 `pythonw grimsim_sync.py` at sign-in.
 
 ## What it will not do
+
+- Run twice at once on one machine (a second one stops with a message).
+- Read or replace a save that was written in the last two seconds: the game may be in the middle of it.
+- Clear out anything in the backups folder but the folders it made itself.
 
 - Write a save while the game runs, or when it cannot tell whether it runs.
 - Write a file that is not exactly what the server said it has (by SHA-256).

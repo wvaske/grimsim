@@ -108,11 +108,70 @@ test('a change that cannot be made again to a newer save still waits, and the it
     const id = v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(B), '', one);
     // the player moved B to a tab where nothing plain lies beside it, and sent that
     const r = v.receive(wes.id, save, backups, 'transfer.gst', stashFile(79, [[A, C], [{ ...B, x: 0, y: 0 }]]), one);
-    assert.equal(r.pending, true);
+    // nothing for the machine to fetch, but the item is in two places: the stored one stays held back
+    assert.equal(r.pending, false);
     assert.equal(r.notes.length, 1);
-    assert.equal(v.files(wes.id, save)[0].pending, true);
     assert.equal(v.storageOf(wes.id)[0].leaving, 'transfer.gst');
+    assert.equal(v.storageOf(wes.id)[0].stuck, true);
     refuses(() => v.take(wes.id, save, backups, id, 'transfer.gst', shared(0), one), 409);
+    // saying the file was taken does not let it go
+    assert.equal(v.taken(wes.id, save, 'transfer.gst', v.files(wes.id, save)[0].hash), true);
+    assert.equal(v.storageOf(wes.id)[0].stuck, true);
+    // a save where it can be taken out: it is, and once the machine has that file the stored one is free
+    const r2 = v.receive(wes.id, save, backups, 'transfer.gst', stashFile(80, [[A, { ...B, x: 1, y: 0 }, C], []]), one);
+    assert.equal(r2.pending, true);
+    assert.deepEqual(bases(v.read(save, 'transfer.gst')).sort(), ['a.dbr', 'c.dbr']);
+    assert.deepEqual([v.storageOf(wes.id)[0].leaving, v.storageOf(wes.id)[0].stuck], ['transfer.gst', undefined]);
+    assert.equal(v.taken(wes.id, save, 'transfer.gst', v.files(wes.id, save)[0].hash), true);
+    assert.equal(v.storageOf(wes.id)[0].leaving, undefined);
+  } finally {
+    done();
+  }
+});
+
+test('an item in storage is taken out of whatever save it turns up in, also an old one sent again', async () => {
+  const { v, wes, ann, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    const first = stashFile(77, [[A, B, C], []]);
+    v.receive(wes.id, save, backups, 'transfer.gst', first, one);
+    v.receive(wes.id, save, backups, 'transfer.gsh', stashFile(5, [[A, C], []]), one);
+    const id = v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(B), '', one);
+    // before syncing, the player moved B into another save file
+    assert.equal(v.receive(wes.id, save, backups, 'transfer.gst', stashFile(78, [[A, C], []]), one).pending, false);
+    const r = v.receive(wes.id, save, backups, 'transfer.gsh', stashFile(6, [[A, B, C], []]), one);
+    assert.equal(r.pending, true);
+    assert.deepEqual(bases(v.read(save, 'transfer.gsh')).sort(), ['a.dbr', 'c.dbr']);
+    assert.equal(v.storageOf(wes.id)[0].leaving, 'transfer.gsh');
+    assert.equal(v.taken(wes.id, save, 'transfer.gsh', v.files(wes.id, save).find((x) => x.path === 'transfer.gsh')!.hash), true);
+    assert.equal(v.storageOf(wes.id)[0].leaving, undefined);
+    // it is given away, and then the very first file is sent again (another machine, an old cloud copy)
+    v.answer(ann.id, v.offer(wes.id, ann.id, [id], [], ''), 'accept');
+    const again = v.receive(wes.id, save, backups, 'transfer.gst', first, one);
+    assert.equal(again.pending, true);
+    assert.deepEqual(bases(v.read(save, 'transfer.gst')).sort(), ['a.dbr', 'c.dbr']);
+    assert.equal(v.storageOf(ann.id).length, 1);
+    assert.equal(v.storageOf(ann.id)[0].leaving, undefined);
+  } finally {
+    done();
+  }
+});
+
+test('an item put into a save and taken out again before the machine had it is in storage once', async () => {
+  const { v, wes, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    v.receive(wes.id, save, backups, 'transfer.gst', stashFile(77, [[A, B, C], []]), one);
+    const id = v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(B), '', one);
+    v.taken(wes.id, save, 'transfer.gst', v.files(wes.id, save)[0].hash);
+    const put = v.take(wes.id, save, backups, id, 'transfer.gst', shared(0), one);
+    v.put(wes.id, save, backups, 'transfer.gst', shared(0), { key: pick(B).key, x: put.x ?? 0, y: put.y ?? 0 }, '', one);
+    // the machine sends a newer file that never had B
+    const D = held('records/items/d.dbr', 3, 0, { seed: 44 });
+    v.receive(wes.id, save, backups, 'transfer.gst', stashFile(81, [[A, C, D], []]), one);
+    assert.deepEqual(bases(v.read(save, 'transfer.gst')).sort(), ['a.dbr', 'c.dbr', 'd.dbr']);
+    assert.equal(v.storageOf(wes.id).length, 1);
+    assert.equal(v.storageOf(wes.id)[0].leaving, undefined);
   } finally {
     done();
   }

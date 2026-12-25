@@ -26,11 +26,12 @@ function store(): Promise<IDBDatabase> {
   });
 }
 /** The folder chosen before, when the browser kept it. It may need the player's leave again. */
-export async function rememberedFolder(): Promise<Dir | undefined> {
+export async function rememberedFolder(who: string): Promise<Dir | undefined> {
   try {
     const db = await store();
     return await new Promise((done) => {
-      const r = db.transaction(STORE).objectStore(STORE).get('save');
+      // each player's own: another player signing in in this browser does not get this one's folder
+      const r = db.transaction(STORE).objectStore(STORE).get(`save:${who}`);
       r.onsuccess = () => done(r.result as Dir | undefined);
       r.onerror = () => done(undefined);
     });
@@ -38,27 +39,27 @@ export async function rememberedFolder(): Promise<Dir | undefined> {
     return undefined;
   }
 }
-async function remember(dir: Dir | undefined): Promise<void> {
+async function remember(who: string, dir: Dir | undefined): Promise<void> {
   try {
     const db = await store();
     const s = db.transaction(STORE, 'readwrite').objectStore(STORE);
-    if (dir) s.put(dir, 'save');
-    else s.delete('save');
+    if (dir) s.put(dir, `save:${who}`);
+    else s.delete(`save:${who}`);
   } catch {
     // it is asked for again next time
   }
 }
-export const forgetFolder = () => remember(undefined);
+export const forgetFolder = (who: string) => remember(who, undefined);
 
 /** Ask for the save folder. The one that holds `main` is wanted; one above it that holds `save` will do. */
-export async function chooseFolder(): Promise<Dir> {
+export async function chooseFolder(who: string): Promise<Dir> {
   let dir = await (window as unknown as { showDirectoryPicker: Picker }).showDirectoryPicker({ id: 'grimsim-save', mode: 'readwrite' });
   try {
     dir = (await dir.getDirectoryHandle('save')) as Dir;
   } catch {
     // it is the save folder itself
   }
-  await remember(dir);
+  await remember(who, dir);
   return dir;
 }
 /** Whether the page may use the folder now; with `ask`, the browser asks the player (only on a click). */
@@ -119,8 +120,11 @@ export async function syncFolder(dir: Dir, mayWrite: (files: SaveFile[]) => bool
   const local = await saveFiles(dir);
   if (!local.size) throw new Error('No Grim Dawn saves in that folder. Choose the save folder: the one that holds "main" and "transfer.gst".');
   const out: SyncResult = { sent: 0, changed: 0, written: [], waiting: [], notes: [] };
+  /** Each file as it was when it was sent. */
+  const sentAs = new Map<string, string>();
   for (const [path, f] of local) {
     const data = await (await (await f.in.getFileHandle(f.name)).getFile()).arrayBuffer();
+    sentAs.set(path, await hex(data));
     try {
       const r = await api.sendSave(path, data);
       out.sent++;
@@ -143,16 +147,25 @@ export async function syncFolder(dir: Dir, mayWrite: (files: SaveFile[]) => bool
     const at = local.get(f.path)!;
     const data = await api.getSave(f.path);
     const hash = await hex(data);
-    // one copy of the file as it was is kept beside it
     const old = await (await (await at.in.getFileHandle(at.name)).getFile()).arrayBuffer();
+    // the game wrote it since it was sent (closing the game does), or the server changed it again: not written over, the next sync takes it
+    if ((await hex(old)) !== sentAs.get(f.path) || hash !== f.hash) {
+      out.waiting.push(f);
+      out.notes.push(`${f.path} changed while syncing: sync again.`);
+      continue;
+    }
+    // one copy of the file as it was is kept beside it
     const keep = await (await at.in.getFileHandle(`${at.name}.before-grimsim`, { create: true })).createWritable();
     await keep.write(old);
     await keep.close();
     const w = await (await at.in.getFileHandle(at.name)).createWritable();
     await w.write(data);
     await w.close();
-    await api.saveTaken(f.path, hash);
-    out.written.push(f.path);
+    if ((await api.saveTaken(f.path, hash)).ok) out.written.push(f.path);
+    else {
+      out.waiting.push(f);
+      out.notes.push(`${f.path} was changed on the server again while it was written: sync again.`);
+    }
   }
   return out;
 }
@@ -161,16 +174,22 @@ export async function syncFolder(dir: Dir, mayWrite: (files: SaveFile[]) => bool
 export async function sendPicked(files: FileList): Promise<{ sent: number; notes: string[] }> {
   let sent = 0;
   const notes: string[] = [];
+  const found = new Map<string, File>();
   for (const f of Array.from(files)) {
     const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
     const m = /(?:^|\/)((?:main|user)\/[^/]+\/player\.gdc|transfer\.gs[th])$/.exec(rel);
     if (!m) continue;
+    // two save folders under the one chosen (a backup beside the real one): which is meant cannot be told
+    if (found.has(m[1])) throw new Error(`That folder holds more than one save folder (${m[1]} is in it twice). Choose the save folder itself: the one that holds "main" and "transfer.gst".`);
+    found.set(m[1], f);
+  }
+  for (const [path, f] of found) {
     try {
-      const r = await api.sendSave(m[1], await f.arrayBuffer());
+      const r = await api.sendSave(path, await f.arrayBuffer());
       sent++;
       notes.push(...r.notes);
     } catch (e) {
-      notes.push(`${m[1]}: ${(e as Error).message}.`);
+      notes.push(`${path}: ${(e as Error).message}.`);
     }
   }
   if (!sent && !notes.length) throw new Error('No Grim Dawn saves among those files. Choose the save folder: the one that holds "main" and "transfer.gst".');

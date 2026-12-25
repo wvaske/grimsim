@@ -28,10 +28,13 @@ import argparse
 import glob
 import hashlib
 import json
+import http.client
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -39,7 +42,10 @@ import urllib.request
 
 CONFIG = os.path.expanduser("~/.config/grimsim-sync.json")
 KEEP_BACKUPS = 100
-MAX_SAVE = 16 * 1024 * 1024
+MAX_SAVE = 8 * 1024 * 1024
+# a save is left alone until it has been still this long (seconds): the game may be in the middle of writing it
+STEADY = 2.0
+LOCK = os.path.expanduser("~/.config/grimsim-sync.lock")
 
 
 LOG = ""
@@ -104,11 +110,25 @@ def find_save_dir() -> str:
     found = sorted(set(os.path.realpath(d) for d in found))
     if not found:
         raise SystemExit("No Grim Dawn save folder found. Give it with --save (the folder that holds main/ and transfer.gst).")
-    if len(found) > 1:
-        # with cloud saves on, the game writes under Steam's userdata and an older folder may be left in Documents
-        found.sort(key=newest, reverse=True)
-        print("More than one save folder found. Using the one written last:\n  " + found[0] + "\nnot:\n  " + "\n  ".join(found[1:]) + "\nChoose another with --save.")
-    return found[0]
+    if len(found) == 1:
+        return found[0]
+    # several: another Steam account on this machine, or an older folder left in Documents. Which is yours is for you to say.
+    found.sort(key=newest, reverse=True)
+    return choose(found)
+
+
+def choose(found: list[str], ask=None) -> str:
+    """Ask which of several save folders to sync (the one written last first). Without a keyboard to ask at, stop and list them."""
+    lines = [f"  {i}. {d}  (last written {time.strftime('%Y-%m-%d %H:%M', time.localtime(newest(d)))})" for i, d in enumerate(found, 1)]
+    if ask is None:
+        if sys.stdin is None or not sys.stdin.isatty():
+            raise SystemExit("More than one save folder found; choose one with --save:\n" + "\n".join(lines))
+        ask = input
+    print("More than one Grim Dawn save folder is on this machine:\n" + "\n".join(lines))
+    while True:
+        said = ask(f"Which one is yours to sync? (1-{len(found)}) ").strip()
+        if said.isdigit() and 1 <= int(said) <= len(found):
+            return found[int(said) - 1]
 
 
 def save_files(save_dir: str) -> dict[str, str]:
@@ -133,14 +153,25 @@ def game_running() -> bool:
     """Whether Grim Dawn runs on this machine. When that cannot be told, it counts as running: nothing is written."""
     try:
         if os.name == "nt":
-            out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=20).stdout
-            return "grim dawn.exe" in out.lower()
+            r = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=20)
+            # a list that could not be had, or is empty, tells nothing: that counts as running
+            if r.returncode != 0 or "exe" not in r.stdout.lower():
+                return True
+            return "grim dawn.exe" in r.stdout.lower()
         r = subprocess.run(["pgrep", "-fi", "[G]rim [D]awn.exe"], capture_output=True, text=True, timeout=20)
         if r.returncode not in (0, 1):
             return True
         return r.stdout.strip() != ""
     except Exception:  # noqa: BLE001
         return True
+
+
+class ServerError(RuntimeError):
+    """What the server answered when it refused."""
+
+    def __init__(self, code: int, msg: str):
+        super().__init__(f"the server said {code}: {msg}")
+        self.code = code
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -170,7 +201,7 @@ class Server:
                 msg = json.loads(e.read()).get("error", "")
             except Exception:  # noqa: BLE001
                 msg = ""
-            raise RuntimeError(f"the server said {e.code}: {msg or e.reason}") from None
+            raise ServerError(e.code, msg or str(e.reason)) from None
 
     def files(self) -> list[dict]:
         return json.loads(self.call("GET", "/api/sync/files"))["files"]
@@ -185,37 +216,50 @@ class Server:
         return bool(json.loads(self.call("POST", "/api/sync/taken", json.dumps({"path": path, "hash": digest}).encode())).get("ok"))
 
 
+BACKUP_NAME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}(-\d+)?$")
+
+
 def keep_copy(backups: str, path: str, data: bytes) -> str:
-    """Keep the old file, and drop the oldest copies past the last KEEP_BACKUPS."""
-    where = os.path.join(backups, time.strftime("%Y-%m-%dT%H-%M-%S") + f"-{int(time.time() * 1000) % 1000:03d}", *path.split("/"))
+    """Keep the old file in a folder of its own, named by the time."""
+    name = time.strftime("%Y-%m-%dT%H-%M-%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+    n = 1
+    while True:
+        try:
+            os.makedirs(os.path.join(backups, name if n == 1 else f"{name}-{n}"))
+            break
+        except FileExistsError:
+            n += 1
+    where = os.path.join(backups, name if n == 1 else f"{name}-{n}", *path.split("/"))
     os.makedirs(os.path.dirname(where), exist_ok=True)
-    with open(where, "wb") as f:
+    with open(where, "xb") as f:
         f.write(data)
+    return where
+
+
+def prune(backups: str) -> None:
+    """Drop the oldest copies past the last KEEP_BACKUPS. Only folders this program made: nothing else in there is touched."""
     try:
-        old = sorted(os.listdir(backups))
+        old = sorted(d for d in os.listdir(backups) if BACKUP_NAME.match(d) and os.path.isdir(os.path.join(backups, d)))
         for d in old[: max(0, len(old) - KEEP_BACKUPS)]:
             shutil.rmtree(os.path.join(backups, d), ignore_errors=True)
     except OSError:
         pass
-    return where
 
 
-def replace(target: str, data: bytes) -> None:
-    """Put the new file in place in one step, with the old file's permissions."""
-    tmp = target + ".grimsim-new"
+def read_steady(f: str) -> bytes | None:
+    """A file's bytes, or None while it is being written (it changed while it was read, or a moment ago) or is too large."""
     try:
-        with open(tmp, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        try:
-            shutil.copymode(target, tmp)
-        except OSError:
-            pass
-        os.replace(tmp, target)
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+        before = os.stat(f)
+        if time.time() - before.st_mtime < STEADY or before.st_size > MAX_SAVE:
+            return None
+        with open(f, "rb") as fh:
+            data = fh.read(MAX_SAVE + 1)
+        after = os.stat(f)
+    except OSError:
+        return None
+    if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size) or len(data) != after.st_size:
+        return None
+    return data
 
 
 def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], running=game_running) -> dict[str, int]:
@@ -223,23 +267,24 @@ def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], runn
     One pass. `sent` remembers the hash of each file as it was last sent, so only what changed is
     sent again. Returns how many files were sent, written back, and left waiting.
     """
-    count = {"sent": 0, "written": 0, "waiting": 0}
+    count = {"sent": 0, "written": 0, "waiting": 0, "failed": 0}
     local = save_files(save_dir)
+    refused = sent.setdefault("\0refused", {})  # type: ignore[arg-type]
     for path, f in local.items():
-        try:
-            with open(f, "rb") as fh:
-                data = fh.read()
-        except OSError:
-            continue  # being written just now: the next pass
+        data = read_steady(f)
+        if data is None:
+            continue  # being written just now, or too large: the next pass
         digest = sha(data)
-        if sent.get(path) == digest or len(data) > MAX_SAVE:
+        if sent.get(path) == digest or refused.get(path) == digest:
             continue
         try:
             r = server.send(path, data)
-        except RuntimeError as e:
-            # one save the server will not take does not hold up the others; it is tried again when it changes
+        except ServerError as e:
+            # one save the server will not take does not hold up the others
             log(f"{path}: {e}")
-            sent[path] = digest
+            count["failed"] += 1
+            if e.code in (400, 413):
+                refused[path] = digest  # it is not a save the server can read: tried again when it changes
             continue
         sent[path] = digest
         count["sent"] += 1
@@ -255,9 +300,8 @@ def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], runn
             count["waiting"] += 1
             continue
         target = local[path]
-        with open(target, "rb") as fh:
-            old = fh.read()
-        if sha(old) != sent.get(path) or entry.get("theirs") != sha(old):
+        old = read_steady(target)
+        if old is None or sha(old) != sent.get(path) or entry.get("theirs") != sha(old):
             # it was written since it was sent, or the server's copy came from another machine: never written over
             count["waiting"] += 1
             continue
@@ -265,14 +309,28 @@ def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], runn
         if sha(new) != entry["hash"]:
             count["waiting"] += 1
             continue
-        kept = keep_copy(backups, path, old)
-        # the game may have been started in the meantime
-        with open(target, "rb") as fh:
-            still = fh.read()
-        if running() or sha(still) != sha(old):
-            count["waiting"] += 1
-            continue
-        replace(target, new)
+        # the new file is made ready beside the old one first, so the last look at the old one is right before the swap
+        fd, tmp = tempfile.mkstemp(prefix=".grimsim-", dir=os.path.dirname(target))
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(new)
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                shutil.copymode(target, tmp)
+            except OSError:
+                pass
+            # the game may have been started, or the file written, in the meantime
+            still = read_steady(target)
+            if running() or still is None or sha(still) != sha(old):
+                count["waiting"] += 1
+                continue
+            kept = keep_copy(backups, path, old)
+            os.replace(tmp, target)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        prune(backups)
         sent[path] = entry["hash"]
         if server.taken(path, entry["hash"]):
             count["written"] += 1
@@ -280,6 +338,26 @@ def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], runn
         else:
             log(f"wrote {path}, but the server has changed it again; the next pass takes that")
     return count
+
+
+def only_one(lock_file: str):
+    """Only one of these runs at a time on a machine: two would write the same saves. Returns the open lock, to be kept."""
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    fh = open(lock_file, "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        raise SystemExit("Another grimsim sync is already running on this machine (stop it first: it would write the same saves).")
+    return fh
 
 
 def settings(args: argparse.Namespace) -> dict:
@@ -314,7 +392,7 @@ def main() -> None:
     global LOG
     LOG = args.log or ""
     s = settings(args)
-    save_dir = s["save"] or find_save_dir()
+    save_dir = os.path.abspath(os.path.expanduser(s["save"])) if s["save"] else find_save_dir()
     if not os.path.isdir(os.path.join(save_dir, "main")) and not os.path.isfile(os.path.join(save_dir, "transfer.gst")):
         raise SystemExit(f"{save_dir} does not look like a Grim Dawn save folder (no main/ in it).")
     if args.init:
@@ -326,6 +404,7 @@ def main() -> None:
         print(f"Wrote {CONFIG}")
         return
     server = Server(s["server"], s["key"])
+    lock = only_one(LOCK)  # noqa: F841 (held while this runs)
     log(f"syncing {save_dir} with {server.url}")
     sent: dict[str, str] = {}
     waiting = -1
@@ -335,11 +414,13 @@ def main() -> None:
             if c["waiting"] != waiting and c["waiting"]:
                 log(f"{c['waiting']} changed save(s) wait on the server: they are written once Grim Dawn is closed")
             waiting = c["waiting"]
-        except (RuntimeError, urllib.error.URLError, OSError, ValueError) as e:
+        except (RuntimeError, urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
             log(f"could not sync: {e}")
             if args.once:
                 sys.exit(1)
         if args.once:
+            if c["failed"]:
+                sys.exit(1)
             return
         time.sleep(max(2.0, args.every))
 

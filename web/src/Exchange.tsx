@@ -75,10 +75,10 @@ export function Exchange({ me, chars, onChanged }: { me: Me; chars: CharEntry[];
       {error && <div className="banner bad">{error}</div>}
       {note && <div className="banner">{note}</div>}
       {view === 'sync' ? (
-        <SyncSetup />
+        <SyncSetup onChecked={() => void run(async () => undefined)} />
       ) : (
         <>
-          <Saves files={files} busy={busy} run={run} onSetup={() => setView('sync')} />
+          <Saves who={me.name} files={files} busy={busy} run={run} onSetup={() => setView('sync')} />
           <Storage mine={mine} saves={saves} busy={busy} run={run} />
           <Trades me={me} trades={trades} mine={mine} others={others} busy={busy} run={run} />
         </>
@@ -89,16 +89,16 @@ export function Exchange({ me, chars, onChanged }: { me: Me; chars: CharEntry[];
 
 type Run = (fn: () => Promise<string | void>) => Promise<void>;
 
-function Saves({ files, busy, run, onSetup }: { files: SaveFile[]; busy: boolean; run: Run; onSetup: () => void }) {
+function Saves({ who, files, busy, run, onSetup }: { who: string; files: SaveFile[]; busy: boolean; run: Run; onSetup: () => void }) {
   const [folder, setFolder] = useState<Awaited<ReturnType<typeof rememberedFolder>>>();
   const picker = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (canOpenFolder()) void rememberedFolder().then(setFolder);
-  }, []);
+    if (canOpenFolder()) void rememberedFolder(who).then(setFolder);
+  }, [who]);
   const pending = files.filter((f) => f.pending);
   const sync = (pick: boolean) =>
     run(async () => {
-      const dir = pick || !folder ? await chooseFolder() : folder;
+      const dir = pick || !folder ? await chooseFolder(who) : folder;
       setFolder(dir);
       if (!(await allowed(dir, true))) throw new Error('The browser was not given leave to use that folder.');
       const r = await syncFolder(dir, (list) => window.confirm(`The server has changed ${list.length === 1 ? 'a save' : `${list.length} saves`} (${list.map((f) => fileLabel(f.path)).join(', ')}).\n\nWrite ${list.length === 1 ? 'it' : 'them'} into your save folder now? Grim Dawn has to be closed: quit to the desktop first, or the game writes over the change. A copy of each old file is kept beside it.`));
@@ -130,7 +130,7 @@ function Saves({ files, busy, run, onSetup }: { files: SaveFile[]; busy: boolean
               <button
                 className="ghost"
                 onClick={() => {
-                  void forgetFolder();
+                  void forgetFolder(who);
                   setFolder(undefined);
                 }}
               >
@@ -193,7 +193,7 @@ function Saves({ files, busy, run, onSetup }: { files: SaveFile[]; busy: boolean
                         className="ghost"
                         disabled={busy}
                         title={`Press this once the downloaded file has replaced ${f.path} in your save folder`}
-                        onClick={() => window.confirm(`Has the downloaded file replaced ${f.path} in your save folder, with the game closed?`) && void run(async () => void (await api.saveTaken(f.path, f.hash)))}
+                        onClick={() => window.confirm(`Has the downloaded file replaced ${f.path} in your save folder, with the game closed?`) && void run(async () => ((await api.saveTaken(f.path, f.hash)).ok ? undefined : `${fileLabel(f.path)} was changed on the server again since you downloaded it: download it once more.`))}
                       >
                         It is in place
                       </button>
@@ -223,12 +223,15 @@ function Storage({ mine, saves, busy, run }: { mine: StoredItem[]; saves: CharEn
   const source = saves.some((c) => c.id === from) ? from : '';
   useEffect(() => {
     setHeld(undefined);
+    // an answer for a character chosen before is dropped
+    let current = true;
     if (source)
       api
         .heldItems(source)
-        .then((r) => setHeld(r.items))
-        .catch((e) => setError((e as Error).message));
-  }, [source, mine.length]);
+        .then((r) => current && setHeld(r.items))
+        .catch((e) => current && setError((e as Error).message));
+    return () => void (current = false);
+  }, [source, mine]);
   const pickTarget = (item: StoredItem, to: string) => {
     setTaking({ item, to });
     if (to)
@@ -266,7 +269,7 @@ function Storage({ mine, saves, busy, run }: { mine: StoredItem[]; saves: CharEn
                 <td>{when(s.added)}</td>
                 <td className="acts">
                   {s.leaving ? (
-                    <span className="warnc">put the changed save back first</span>
+                    <span className="warnc">{s.stuck ? `still in your save (${fileLabel(s.leaving)}): take it off or out in the game, then sync` : 'put the changed save back first'}</span>
                   ) : s.state === 'offered' ? (
                     <span className="dim">offered in a trade</span>
                   ) : taking?.item.id === s.id ? (

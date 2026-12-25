@@ -48,17 +48,23 @@ export function Account({ me, character, onSignedOut, onClose, onShared }: { me:
 
 function Share({ me, character, users, onError, onShared }: { me: Me; character: CharEntry; users: string[]; onError: (e: unknown) => void; onShared: () => void }) {
   const [sharing, setSharing] = useState<Sharing>();
+  /** One change at a time: each sends the whole list, so two at once would undo each other. */
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     api.sharing(character.id).then(setSharing).catch(onError);
   }, [character.id]);
-  const set = (everyone: boolean, names: string[]) =>
-    api
+  const set = (everyone: boolean, names: string[]) => {
+    if (saving) return;
+    setSaving(true);
+    return api
       .setSharing(character.id, everyone, names)
       .then((s) => {
         setSharing(s);
         onShared();
       })
-      .catch(onError);
+      .catch(onError)
+      .finally(() => setSaving(false));
+  };
   return (
     <div className="account-part">
       <h4>Who can see {character.name}</h4>
@@ -66,12 +72,12 @@ function Share({ me, character, users, onError, onShared }: { me: Me; character:
       {sharing && (
         <div className="checks">
           <label>
-            <input type="checkbox" checked={sharing.everyone} onChange={(e) => void set(e.target.checked, sharing.users)} /> Everyone on this server
+            <input type="checkbox" disabled={saving} checked={sharing.everyone} onChange={(e) => void set(e.target.checked, sharing.users)} /> Everyone on this server
           </label>
           {!sharing.everyone &&
             users.map((u) => (
               <label key={u}>
-                <input type="checkbox" checked={sharing.users.includes(u)} onChange={(e) => void set(false, e.target.checked ? [...sharing.users, u] : sharing.users.filter((x) => x !== u))} /> {u}
+                <input type="checkbox" disabled={saving} checked={sharing.users.includes(u)} onChange={(e) => void set(false, e.target.checked ? [...sharing.users, u] : sharing.users.filter((x) => x !== u))} /> {u}
               </label>
             ))}
           {!sharing.everyone && users.length === 0 && <span className="note">Nobody else has an account yet.</span>}
@@ -157,7 +163,10 @@ function Keys({ onError }: { onError: (e: unknown) => void }) {
             onClick={() =>
               void api
                 .dropSyncKey(k.id)
-                .then((r) => setKeys(r.keys))
+                .then((r) => {
+                  setKeys(r.keys);
+                  setFresh('');
+                })
                 .catch(onError)
             }
           >
@@ -242,7 +251,10 @@ function Invites({ onError }: { onError: (e: unknown) => void }) {
               onClick={() =>
                 void api
                   .revokeInvite(i.id)
-                  .then((r) => setInvites(r.invites))
+                  .then((r) => {
+                    setInvites(r.invites);
+                    setFresh('');
+                  })
                   .catch(onError)
               }
             >

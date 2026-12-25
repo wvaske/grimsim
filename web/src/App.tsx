@@ -319,16 +319,23 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
     setLink(undefined);
     clearLink();
     setError('');
-    if (link.kind === 'player') return setPlayer(link.name);
-    const c = findLinked(chars, me.name, link.owner, link.char);
-    if (c) {
-      setPlayer(undefined);
-      openChar(c.id);
-    } else {
-      // not shared with this player, or gone: what that player does share is shown instead
-      setError(link.owner.toLowerCase() === me.name.toLowerCase() ? 'That link points at a character of yours that is no longer here.' : `${link.owner} has not shared that character with you, or it is no longer there.`);
-      setPlayer(link.owner);
-    }
+    // the list is fetched again first: the character may have been shared a moment ago
+    void api
+      .characters()
+      .catch(() => chars)
+      .then((list) => {
+        setChars(list);
+        if (link.kind === 'player') return setPlayer(link.name);
+        const c = findLinked(list, me.name, link.owner, link.char);
+        if (c) {
+          setPlayer(undefined);
+          openChar(c.id);
+        } else {
+          // not shared with this player, or gone: what that player does share is shown instead
+          setError(link.owner.toLowerCase() === me.name.toLowerCase() ? 'That link points at a character of yours that is no longer here.' : `${link.owner} has not shared that character with you, or it is no longer there.`);
+          setPlayer(link.owner);
+        }
+      });
   }, [link, listed]);
   return (
     <div className="app">

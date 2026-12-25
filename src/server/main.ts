@@ -38,6 +38,8 @@ import { addToSave, places } from './savewrite.ts';
 
 let config = loadConfig();
 let db: GameDB | undefined;
+/** What the character list shows of each save file, by its full path, kept while the file stays as it is. */
+const charHeads = new Map<string, { stamp: string; name: string; level: number; className: string; hardcore: boolean }>();
 let dbError = '';
 const WATCHER_EVERY = 60 * 1000;
 
@@ -191,6 +193,7 @@ function items(): ItemEntry[] {
 
 function openDb(): void {
   db = undefined;
+  charHeads.clear();
   itemIndex = undefined;
   layouts = undefined;
   assets?.close();
@@ -220,9 +223,6 @@ interface CharEntry {
   hardcore: boolean;
   modified: number;
 }
-
-/** What the character list shows of each save file, by its full path, kept while the file stays as it is. */
-const charHeads = new Map<string, { stamp: string; name: string; level: number; className: string; hardcore: boolean }>();
 
 function listCharacters(): CharEntry[] {
   const out: CharEntry[] = [];
@@ -541,7 +541,9 @@ async function body(req: IncomingMessage): Promise<unknown> {
   if (size > MAX_BODY) throw new HttpError(413, 'request too large');
   const s = Buffer.concat(chunks).toString('utf8');
   try {
-    return s ? JSON.parse(s) : {};
+    // anything but an object (null, a number) is read as nothing sent
+    const j: unknown = s ? JSON.parse(s) : {};
+    return j !== null && typeof j === 'object' ? j : {};
   } catch {
     throw new HttpError(400, 'request body is not JSON');
   }
@@ -571,7 +573,7 @@ function placeOf(v: unknown): Place {
 /** A stored item as the page shows it: what it is called, its affixes, where it came from. */
 function describeStored(d: GameDB, s: Stored) {
   const v = describeSeen(d, { key: copyKey(s.item), item: s.item, first: s.added, last: s.added, places: [] }, () => false);
-  return { id: s.id, owner: s.ownerName, origin: s.origin, state: s.state, leaving: s.leaving, from: s.from, added: s.added, base: s.item.base, name: v.name, rarity: v.rarity, prefix: v.prefix, suffix: v.suffix, stack: v.stack, ref: v.ref };
+  return { id: s.id, owner: s.ownerName, origin: s.origin, state: s.state, leaving: s.leaving, stuck: s.stuck, from: s.from, added: s.added, base: s.item.base, name: v.name, rarity: v.rarity, prefix: v.prefix, suffix: v.suffix, stack: v.stack, ref: v.ref };
 }
 
 /** Save files, storage and trades: what a server with accounts adds. */
@@ -759,8 +761,9 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   }
   if (p === '/api/pins') return { pins: T().pins.list() };
   if (p === '/api/builds' && req.method === 'DELETE') {
-    if (!T().builds.remove((url.searchParams.get('id') ?? '').replace(/^saved:/, ''))) throw new HttpError(404, 'unknown saved build');
-    if (accounts && T().user) accounts.dropSharing(T().user!, url.searchParams.get('id') ?? '');
+    const bid = (url.searchParams.get('id') ?? '').replace(/^saved:/, '');
+    if (!T().builds.remove(bid)) throw new HttpError(404, 'unknown saved build');
+    if (accounts && T().user) accounts.dropSharing(T().user!, `saved:${bid}`);
     return { ok: true };
   }
   if (p === '/api/character') {
@@ -1068,6 +1071,9 @@ function signedIn(req: IncomingMessage): User | undefined {
   if (auth?.startsWith('Bearer ')) return accounts.byKey(auth.slice(7).trim());
   const user = accounts.session(cookieOf(req));
   if (user && !ownPage(req)) throw new HttpError(403, 'this request did not come from the grimsim page');
+  // the page says whose it is: when another player has since signed in in this browser (another tab), nothing of theirs is touched
+  const page = req.headers['x-grimsim-user'];
+  if (user && typeof page === 'string' && page.toLowerCase() !== user.name.toLowerCase()) throw new HttpError(412, 'another player has signed in in this browser');
   return user;
 }
 const publicUser = (u: User) => ({ name: u.name, admin: u.admin });

@@ -4,9 +4,12 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import grimsim_sync as gs  # noqa: E402
+
+gs.STEADY = 0  # the tests write a file and sync it at once
 
 
 class FakeServer:
@@ -85,7 +88,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual([open(k, "rb").read() for k in kept], [b"stash one"])
         self.assertFalse(os.path.exists(self.stash + ".grimsim-new"))
         # and it is settled: nothing more is sent or written
-        self.assertEqual(self.run_sync(), {"sent": 0, "written": 0, "waiting": 0})
+        self.assertEqual(self.run_sync(), {"sent": 0, "written": 0, "waiting": 0, "failed": 0})
         self.assertFalse(self.server.files()[1]["pending"])
 
     def test_nothing_is_written_while_the_game_runs(self):
@@ -127,14 +130,14 @@ class SyncTest(unittest.TestCase):
 
         def send(path, data):
             if path.startswith("main/"):
-                raise RuntimeError("the server said 400: that file cannot be read")
+                raise gs.ServerError(400, "that file cannot be read")
             return real(path, data)
 
         self.server.send = send
         self.assertEqual(self.run_sync()["sent"], 1)
         self.assertIn("transfer.gst", self.server.have)
 
-    def test_of_several_save_folders_the_one_written_last_is_used(self):
+    def test_of_several_save_folders_the_player_chooses(self):
         home = os.path.join(self.tmp.name, "home")
         old = os.path.join(home, "Documents", "My Games", "Grim Dawn", "save")
         new = os.path.join(home, ".local", "share", "Steam", "userdata", "7", "219990", "remote", "save")
@@ -143,12 +146,52 @@ class SyncTest(unittest.TestCase):
             f = os.path.join(d, "main", "_A", "player.gdc")
             open(f, "wb").write(b"x")
             os.utime(f, (t, t))
-        before = os.environ.get("HOME")
-        os.environ["HOME"] = home
+        with unittest.mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}), unittest.mock.patch.object(gs, "steam_dirs_windows", lambda: []):
+            # with nobody to ask, it stops and lists them, the one written last first
+            with self.assertRaises(SystemExit) as stop:
+                gs.find_save_dir()
+            self.assertLess(str(stop.exception).index(os.path.realpath(new)), str(stop.exception).index(os.path.realpath(old)))
+        said = iter(["", "7", "2"])
+        self.assertEqual(gs.choose(["/a", "/b"], lambda _q: next(said)), "/b")
+
+    def test_a_save_the_server_could_not_take_for_now_is_sent_again(self):
+        real = self.server.send
+        down = [True]
+
+        def send(path, data):
+            if down[0]:
+                raise gs.ServerError(500, "try later")
+            return real(path, data)
+
+        self.server.send = send
+        self.assertEqual(self.run_sync()["sent"], 0)
+        down[0] = False
+        self.assertEqual(self.run_sync()["sent"], 2)
+
+    def test_only_its_own_backup_folders_are_cleared_out(self):
+        os.makedirs(os.path.join(self.backups, "2024-tax"))
+        for i in range(gs.KEEP_BACKUPS + 3):
+            os.makedirs(os.path.join(self.backups, f"2020-01-01T00-00-00-{i:03d}"))
+        gs.prune(self.backups)
+        left = os.listdir(self.backups)
+        self.assertIn("2024-tax", left)
+        self.assertEqual(len(left), gs.KEEP_BACKUPS + 1)
+
+    def test_a_save_still_being_written_is_left_alone(self):
+        os.utime(self.char, None)
+        with unittest.mock.patch.object(gs, "STEADY", 60):
+            self.assertIsNone(gs.read_steady(self.char))
+
+    def test_only_one_runs_at_a_time(self):
+        lock = os.path.join(self.tmp.name, "lock")
+        held = gs.only_one(lock)
         try:
-            self.assertEqual(gs.find_save_dir(), os.path.realpath(new))
+            import subprocess
+            r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import grimsim_sync as g; g.only_one(sys.argv[2])", os.path.dirname(os.path.abspath(gs.__file__)), lock], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("already running", r.stderr)
         finally:
-            os.environ["HOME"] = before or ""
+            held.close()
 
     def test_the_key_is_not_sent_in_the_clear(self):
         with self.assertRaises(SystemExit):
