@@ -88,7 +88,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual([open(k, "rb").read() for k in kept], [b"stash one"])
         self.assertFalse(os.path.exists(self.stash + ".grimsim-new"))
         # and it is settled: nothing more is sent or written
-        self.assertEqual(self.run_sync(), {"sent": 0, "written": 0, "waiting": 0, "failed": 0})
+        self.assertEqual(self.run_sync(), {"sent": 0, "written": 0, "waiting": 0, "failed": 0, "unsteady": 0})
         self.assertFalse(self.server.files()[1]["pending"])
 
     def test_nothing_is_written_while_the_game_runs(self):
@@ -146,7 +146,8 @@ class SyncTest(unittest.TestCase):
             f = os.path.join(d, "main", "_A", "player.gdc")
             open(f, "wb").write(b"x")
             os.utime(f, (t, t))
-        with unittest.mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}), unittest.mock.patch.object(gs, "steam_dirs_windows", lambda: []):
+        import io
+        with unittest.mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}), unittest.mock.patch.object(gs, "steam_dirs_windows", lambda: []), unittest.mock.patch.object(sys, "stdin", io.StringIO("")):
             # with nobody to ask, it stops and lists them, the one written last first
             with self.assertRaises(SystemExit) as stop:
                 gs.find_save_dir()
@@ -167,6 +168,39 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.run_sync()["sent"], 0)
         down[0] = False
         self.assertEqual(self.run_sync()["sent"], 2)
+
+    def test_a_save_in_place_that_the_server_was_not_told_of_is_told_again(self):
+        self.run_sync()
+        self.server.change("transfer.gst", b"stash with an item taken out")
+        real = self.server.taken
+        self.server.taken = lambda path, digest: (_ for _ in ()).throw(gs.ServerError(502, "gone"))
+        with self.assertRaises(gs.ServerError):
+            self.run_sync()
+        self.assertEqual(open(self.stash, "rb").read(), b"stash with an item taken out")
+        self.server.taken = real
+        self.assertEqual(self.run_sync()["written"], 1)
+        self.assertEqual(self.server.theirs["transfer.gst"], gs.sha(b"stash with an item taken out"))
+
+    def test_a_save_written_during_the_last_look_is_not_written_over(self):
+        self.run_sync()
+        self.server.change("transfer.gst", b"stash with an item taken out")
+
+        def running():
+            # the game writes its save while this is asked
+            open(self.stash, "wb").write(b"newer stash from the game")
+            return False
+
+        c = gs.sync(self.server, self.save, self.backups, self.sent, running=lambda: False) if False else None
+        calls = [0]
+
+        def run():
+            calls[0] += 1
+            return running() if calls[0] == 2 else False
+
+        c = gs.sync(self.server, self.save, self.backups, self.sent, running=run)
+        self.assertEqual((c["written"], c["waiting"]), (0, 1))
+        self.assertEqual(open(self.stash, "rb").read(), b"newer stash from the game")
+        self.assertEqual(os.listdir(self.backups) if os.path.isdir(self.backups) else [], [])
 
     def test_only_its_own_backup_folders_are_cleared_out(self):
         os.makedirs(os.path.join(self.backups, "2024-tax"))

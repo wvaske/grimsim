@@ -58,7 +58,7 @@ On Windows, run it from a terminal, or add a Task Scheduler task that runs
 
 - Run twice at once on one machine (a second one stops with a message).
 - Read or replace a save that was written in the last two seconds: the game may be in the middle of it.
-- Clear out anything in the backups folder but the folders it made itself.
+- Clear out anything in the backups folder but folders named the way it names its own (a date and time).
 
 - Write a save while the game runs, or when it cannot tell whether it runs.
 - Write a file that is not exactly what the server said it has (by SHA-256).

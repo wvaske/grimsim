@@ -65,7 +65,8 @@ if ($Key -or -not (Test-Path $config)) {
 
 Write-Host 'Sending your saves once...'
 & $python $script --once
-if ($LASTEXITCODE -ne 0) { throw 'The first sync did not work (see above).' }
+# a save that could not be sent now does not stop the installation: the program tries again by itself
+if ($LASTEXITCODE -ne 0) { Write-Host 'Not every save was sent (see above). The program keeps trying.' }
 
 # started with Windows by a shortcut in the Startup folder, without a window
 $pythonw = Join-Path (Split-Path $python) 'pythonw.exe'

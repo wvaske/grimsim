@@ -157,6 +157,77 @@ test('an item in storage is taken out of whatever save it turns up in, also an o
   }
 });
 
+test('putting an item into a save and taking it out again leaves nothing waiting', async () => {
+  const { v, wes, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    v.receive(wes.id, save, backups, 'transfer.gst', stashFile(77, [[A, B, C], []]), one);
+    const id = v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(B), '', one);
+    const without = v.files(wes.id, save)[0].hash;
+    v.taken(wes.id, save, 'transfer.gst', without);
+    // into the save and out again, to the same place: the file is what the machine has
+    const back = v.take(wes.id, save, backups, id, 'transfer.gst', shared(0), one);
+    v.put(wes.id, save, backups, 'transfer.gst', shared(0), { key: pick(B).key, x: back.x!, y: back.y! }, '', one);
+    const f = v.files(wes.id, save)[0];
+    assert.deepEqual([f.hash, f.pending], [without, false]);
+    assert.equal(v.storageOf(wes.id)[0].leaving, undefined);
+    v.forget(wes.id, save, backups, 'transfer.gst');
+  } finally {
+    done();
+  }
+});
+
+test('an item held back by two saves is free only when both are done with', async () => {
+  const { v, wes, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    v.receive(wes.id, save, backups, 'transfer.gst', stashFile(77, [[A, B, C], []]), one);
+    v.receive(wes.id, save, backups, 'transfer.gsh', stashFile(5, [[A, C], []]), one);
+    v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(B), '', one);
+    // the changed stash is not on the machine yet, and B turns up alone in a tab of another save, where it cannot be taken out
+    v.receive(wes.id, save, backups, 'transfer.gsh', stashFile(6, [[A, C], [{ ...B, x: 0, y: 0 }]]), one);
+    assert.equal(v.storageOf(wes.id)[0].stuck, true);
+    // that save is sent again without it: the first save still holds the item back
+    v.receive(wes.id, save, backups, 'transfer.gsh', stashFile(7, [[A, C], []]), one);
+    assert.deepEqual([v.storageOf(wes.id)[0].leaving, v.storageOf(wes.id)[0].stuck], ['transfer.gst', undefined]);
+    assert.equal(v.taken(wes.id, save, 'transfer.gst', v.files(wes.id, save).find((x) => x.path === 'transfer.gst')!.hash), true);
+    assert.equal(v.storageOf(wes.id)[0].leaving, undefined);
+    // a save that still has an item of the storage in it cannot be taken off the server
+    v.receive(wes.id, save, backups, 'transfer.gsh', stashFile(8, [[A, C], [{ ...B, x: 0, y: 0 }]]), one);
+    refuses(() => v.forget(wes.id, save, backups, 'transfer.gsh'), 409);
+  } finally {
+    done();
+  }
+});
+
+test('an item that found no room and went back to storage is never put into that save again', async () => {
+  const { v, wes, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    // B is two cells wide here, everything else one
+    const size = (base: string): [number, number] => (base.endsWith('b.dbr') ? [2, 1] : [1, 1]);
+    v.receive(wes.id, save, backups, 'transfer.gst', stashFile(77, [[A, { ...B, x: 2, y: 0 }, { ...C, x: 5, y: 0 }], []]), size);
+    v.receive(wes.id, save, backups, 'transfer.gsh', stashFile(5, [[A, { ...C, seed: 77, x: 1, y: 0 }], []]), size);
+    const id = v.put(wes.id, save, backups, 'transfer.gst', shared(0), { key: pick(B).key, x: 2, y: 0 }, '', size);
+    v.taken(wes.id, save, 'transfer.gst', v.files(wes.id, save).find((x) => x.path === 'transfer.gst')!.hash);
+    v.take(wes.id, save, backups, id, 'transfer.gst', shared(0), size);
+    v.put(wes.id, save, backups, 'transfer.gst', shared(0), { key: pick(C).key, x: 5, y: 0 }, '', size);
+    // a newer file: C still in it, and with C taken out one free cell, not the two B needs
+    const fill = (n: number) => Array.from({ length: n }, (_, i) => held(`records/items/fill${i}.dbr`, i, 0, { seed: 900 + i }));
+    const r = v.receive(wes.id, save, backups, 'transfer.gst', stashFile(82, [[...fill(2), { ...C, x: 2, y: 0 }]], 3, 1), size);
+    assert.equal(r.pending, true);
+    const b = v.storageOf(wes.id).find((x) => x.item.base.endsWith('b.dbr'))!;
+    assert.ok(b);
+    // B is taken into the other save; the first save, sent again with room, does not get it a second time
+    v.take(wes.id, save, backups, b.id, 'transfer.gsh', shared(0), size);
+    v.receive(wes.id, save, backups, 'transfer.gst', stashFile(83, [[A], []]), size);
+    assert.deepEqual(bases(v.read(save, 'transfer.gst')), ['a.dbr']);
+    assert.equal(bases(v.read(save, 'transfer.gsh')).filter((x) => x === 'b.dbr').length, 1);
+  } finally {
+    done();
+  }
+});
+
 test('an item put into a save and taken out again before the machine had it is in storage once', async () => {
   const { v, wes, at, done } = await setup();
   try {

@@ -267,13 +267,24 @@ def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], runn
     One pass. `sent` remembers the hash of each file as it was last sent, so only what changed is
     sent again. Returns how many files were sent, written back, and left waiting.
     """
-    count = {"sent": 0, "written": 0, "waiting": 0, "failed": 0}
+    count = {"sent": 0, "written": 0, "waiting": 0, "failed": 0, "unsteady": 0}
     local = save_files(save_dir)
     refused = sent.setdefault("\0refused", {})  # type: ignore[arg-type]
     for path, f in local.items():
+        try:
+            if os.path.getsize(f) > MAX_SAVE:
+                # never sent: said once, and counted as not synced
+                if refused.get(path) != "too large":
+                    log(f"{path} is larger than the server takes ({MAX_SAVE // (1024 * 1024)} MB): it is not synced")
+                refused[path] = "too large"
+                count["failed"] += 1
+                continue
+        except OSError:
+            pass
         data = read_steady(f)
         if data is None:
-            continue  # being written just now, or too large: the next pass
+            count["unsteady"] += 1
+            continue  # being written just now: the next pass
         digest = sha(data)
         if sent.get(path) == digest or refused.get(path) == digest:
             continue
@@ -301,6 +312,12 @@ def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], runn
             continue
         target = local[path]
         old = read_steady(target)
+        if old is not None and sha(old) == entry["hash"]:
+            # it is in place already and the server was not told (the answer got lost): told again, nothing written
+            if server.taken(path, entry["hash"]):
+                sent[path] = entry["hash"]
+                count["written"] += 1
+            continue
         if old is None or sha(old) != sent.get(path) or entry.get("theirs") != sha(old):
             # it was written since it was sent, or the server's copy came from another machine: never written over
             count["waiting"] += 1
@@ -320,12 +337,15 @@ def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], runn
                 shutil.copymode(target, tmp)
             except OSError:
                 pass
-            # the game may have been started, or the file written, in the meantime
+            # everything slow is done before the last look: the copy of the old file, and asking whether the game runs
+            kept = keep_copy(backups, path, old)
+            started = running()
             still = read_steady(target)
-            if running() or still is None or sha(still) != sha(old):
+            if started or still is None or sha(still) != sha(old):
+                # the game was started, or the file written, in the meantime: nothing is written, and the copy is not needed
+                shutil.rmtree(os.path.join(backups, os.path.relpath(kept, backups).split(os.sep)[0]), ignore_errors=True)
                 count["waiting"] += 1
                 continue
-            kept = keep_copy(backups, path, old)
             os.replace(tmp, target)
         finally:
             if os.path.exists(tmp):
@@ -411,6 +431,14 @@ def main() -> None:
     while True:
         try:
             c = sync(server, save_dir, args.backups, sent)
+            if args.once and c["unsteady"]:
+                # a save written a moment ago is left alone until it is still: one pass waits for that
+                time.sleep(STEADY + 0.5)
+                again = sync(server, save_dir, args.backups, sent)
+                c = {k: (again[k] if k in ("waiting", "unsteady") else c[k] + again[k]) for k in c}
+                if c["unsteady"]:
+                    log(f"{c['unsteady']} save(s) were being written and were not sent")
+                    c["failed"] += c["unsteady"]
             if c["waiting"] != waiting and c["waiting"]:
                 log(f"{c['waiting']} changed save(s) wait on the server: they are written once Grim Dawn is closed")
             waiting = c["waiting"]

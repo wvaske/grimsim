@@ -124,9 +124,10 @@ export async function syncFolder(dir: Dir, mayWrite: (files: SaveFile[]) => bool
   const sentAs = new Map<string, string>();
   for (const [path, f] of local) {
     const data = await (await (await f.in.getFileHandle(f.name)).getFile()).arrayBuffer();
-    sentAs.set(path, await hex(data));
     try {
       const r = await api.sendSave(path, data);
+      // only what the server took: a save it did not take is never written over
+      sentAs.set(path, await hex(data));
       out.sent++;
       if (r.state === 'taken') out.changed++;
       out.notes.push(...r.notes);
@@ -158,8 +159,16 @@ export async function syncFolder(dir: Dir, mayWrite: (files: SaveFile[]) => bool
     const keep = await (await at.in.getFileHandle(`${at.name}.before-grimsim`, { create: true })).createWritable();
     await keep.write(old);
     await keep.close();
+    // the new file is made ready first, and the old one looked at once more right before it is put in place
     const w = await (await at.in.getFileHandle(at.name)).createWritable();
     await w.write(data);
+    const last = await (await (await at.in.getFileHandle(at.name)).getFile()).arrayBuffer();
+    if ((await hex(last)) !== sentAs.get(f.path)) {
+      await w.abort();
+      out.waiting.push(f);
+      out.notes.push(`${f.path} changed while syncing: sync again.`);
+      continue;
+    }
     await w.close();
     if ((await api.saveTaken(f.path, hash)).ok) out.written.push(f.path);
     else {

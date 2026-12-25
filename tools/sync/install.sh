@@ -25,7 +25,11 @@ echo "The program is at $BIN/grimsim_sync.py"
 HAVE_SYSTEMD=0
 if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
   HAVE_SYSTEMD=1
-  systemctl --user stop grimsim-sync 2>/dev/null || true
+  if systemctl --user is-active --quiet grimsim-sync; then
+    systemctl --user stop grimsim-sync 2>/dev/null || true
+    # if this does not get to the end, the one that ran is started again
+    trap 'systemctl --user start grimsim-sync 2>/dev/null || true' EXIT
+  fi
 fi
 # questions are asked at the keyboard, also when this script itself comes down a pipe
 if (exec </dev/tty) 2>/dev/null; then TTY=/dev/tty; else TTY=/dev/null; fi
@@ -40,7 +44,9 @@ if [ -n "$KEY" ] || [ ! -f "$CONFIG" ]; then
 fi
 
 echo "Sending your saves once..."
-python3 "$BIN/grimsim_sync.py" --once
+# a save that could not be sent now does not stop the installation: the program tries again by itself
+python3 "$BIN/grimsim_sync.py" --once || echo "Not every save was sent (see above). The program keeps trying."
+trap - EXIT
 
 if [ "$HAVE_SYSTEMD" = 1 ]; then
   curl -fsSL "$SERVER/download/grimsim-sync.service" -o "$HOME/.config/systemd/user/grimsim-sync.service"

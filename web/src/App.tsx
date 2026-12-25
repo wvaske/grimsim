@@ -94,6 +94,7 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
   const [player, setPlayer] = useState<string>();
   /** A link in the address bar that has yet to be followed (the characters may still be loading). */
   const [link, setLink] = useState<Link | undefined>(() => (me ? readLink() : undefined));
+  const linkTurn = useRef(0);
   /** Whether the list of characters has come in: a link is followed only then. */
   const [listed, setListed] = useState(false);
   useEffect(() => {
@@ -319,11 +320,14 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
     setLink(undefined);
     clearLink();
     setError('');
+    // a link followed after this one wins
+    const turn = ++linkTurn.current;
     // the list is fetched again first: the character may have been shared a moment ago
     void api
       .characters()
       .catch(() => chars)
       .then((list) => {
+        if (turn !== linkTurn.current) return;
         setChars(list);
         if (link.kind === 'player') return setPlayer(link.name);
         const c = findLinked(list, me.name, link.owner, link.char);
