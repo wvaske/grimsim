@@ -239,3 +239,35 @@ test('an item is taken out of the bags and stash of a real character, when one i
     if (tried > 6) break;
   }
 });
+
+test('a stash tab of a size the game does not make is not read', () => {
+  const span = { newFmt: true, float: true } as ItemSpan;
+  const head = Buffer.alloc(4);
+  head.writeUInt32LE((7 ^ 0x55555555) >>> 0);
+  const e = new Enc(tableOf(head), 7);
+  const block = (id: number, body: () => void) => {
+    e.int(id);
+    const at = e.out.length;
+    const keyThere = e.key;
+    e.still(0);
+    body();
+    const c = ((e.out.length - at - 4) ^ keyThere) >>> 0;
+    for (let i = 0; i < 4; i++) e.out[at + i] = (c >>> (8 * i)) & 0xff;
+    e.still(0);
+  };
+  e.int(2);
+  block(18, () => {
+    e.int(11);
+    e.still(0);
+    e.str('');
+    e.byte(1);
+    e.int(1);
+    block(0, () => {
+      e.int(20000);
+      e.int(20000);
+      e.int(0);
+    });
+  });
+  void span;
+  assert.throws(() => parseStash(Buffer.concat([head, Buffer.from(e.out)])), /not one the game makes/);
+});

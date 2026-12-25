@@ -141,6 +141,8 @@ function itemSize(base: string): [number, number] | undefined {
   const k = base.toLowerCase();
   if (!sizes.has(k)) {
     const r = db?.get(k);
+    // only what the game database knows is remembered: made-up names would fill the memory
+    if (!r) return undefined;
     const bitmap = r && ['bitmap', 'relicBitmap', 'artifactBitmap', 'artifactFormulaBitmapName', 'noteBitmap', 'emptyBitmap'].map((f) => str(r[f])).find(Boolean);
     let size: [number, number] | undefined;
     try {
@@ -219,6 +221,9 @@ interface CharEntry {
   modified: number;
 }
 
+/** What the character list shows of each save file, by its full path, kept while the file stays as it is. */
+const charHeads = new Map<string, { stamp: string; name: string; level: number; className: string; hardcore: boolean }>();
+
 function listCharacters(): CharEntry[] {
   const out: CharEntry[] = [];
   const scan = (root: string, source: 'local' | 'ssh') => {
@@ -229,8 +234,16 @@ function listCharacters(): CharEntry[] {
         const file = join(dir, d, 'player.gdc');
         if (!existsSync(file)) continue;
         try {
-          const c = parseCharacter(readFileSync(file));
-          out.push({ id: `${source}:${group}/${d}`, source, file, name: c.name, level: c.bio?.level ?? c.level, className: db?.tag(c.classTag) ?? '', hardcore: !!c.hardcore, modified: statSync(file).mtimeMs });
+          // read again only when the file has been written
+          const st = statSync(file);
+          const stamp = `${st.mtimeMs}:${st.size}:${db ? 1 : 0}`;
+          let head = charHeads.get(file);
+          if (head?.stamp !== stamp) {
+            const c = parseCharacter(readFileSync(file));
+            head = { stamp, name: c.name, level: c.bio?.level ?? c.level, className: db?.tag(c.classTag) ?? '', hardcore: !!c.hardcore };
+            charHeads.set(file, head);
+          }
+          out.push({ id: `${source}:${group}/${d}`, source, file, name: head.name, level: head.level, className: head.className, hardcore: head.hardcore, modified: st.mtimeMs });
         } catch (e) {
           console.warn(`cannot read ${file}: ${(e as Error).message}`);
         }
@@ -580,7 +593,10 @@ async function vaultApi(v: Vault, a: Accounts, req: IncomingMessage, url: URL): 
     return out;
   }
   if (p === '/api/sync/file' && req.method === 'DELETE') {
-    v.forget(me.id, saveDir, backups, url.searchParams.get('path') ?? '');
+    const path = url.searchParams.get('path') ?? '';
+    v.forget(me.id, saveDir, backups, path);
+    // a character that is gone is shared with nobody: one sent later under the same name is a new one
+    a.dropSharing(me, `local:${path.replace(/\/player\.gdc$/, '')}`);
     return { ok: true };
   }
   if (p === '/api/sync/taken' && post) {
@@ -720,6 +736,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const problem = buildProblem(sent.build);
     if (problem) throw new HttpError(400, problem);
     if (sent.id !== undefined && (typeof sent.id !== 'string' || !T().builds.get(sent.id.replace(/^saved:/, '')))) throw new HttpError(404, 'unknown saved build');
+    if (accounts && sent.id === undefined && T().builds.list().length >= 500) throw new HttpError(409, 'there are 500 saved builds here already; delete some first');
     const e = T().builds.put(name, sent.build as Build, typeof sent.from === 'string' ? sent.from.slice(0, 80) : undefined, typeof sent.id === 'string' ? sent.id.replace(/^saved:/, '') : undefined);
     return { id: `saved:${e.id}`, name: e.name };
   }
@@ -1016,7 +1033,7 @@ function cookieOf(req: IncomingMessage): string | undefined {
 }
 function setCookie(req: IncomingMessage, res: ServerResponse, token: string, expires: number): void {
   // over https (the tunnel says so) the cookie is only ever sent over https
-  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  const secure = process.env.GRIMSIM_TRUST_PROXY === '1' || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
   res.setHeader('set-cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor((expires - Date.now()) / 1000))}${secure}`);
 }
 /** A request that changes something has to come from the app's own page: a browser says which page is asking. */
@@ -1061,7 +1078,8 @@ async function accountApi(a: Accounts, req: IncomingMessage, res: ServerResponse
     return { user: publicUser(user) };
   }
   if (p === '/api/auth/logout' && post) {
-    if (ownPage(req)) a.endSession(cookieOf(req));
+    if (!ownPage(req)) throw new HttpError(403, 'this request did not come from the grimsim page');
+    a.endSession(cookieOf(req));
     setCookie(req, res, '', 0);
     return { ok: true };
   }

@@ -55,9 +55,12 @@ function readStashTab(r: SaveReader, newFmt: boolean, outer: ItemSpan['blocks'] 
   const blk = r.blockStart();
   const w = r.int();
   const h = r.int();
+  // the game's tabs are a few cells each way: anything else is not a save, and would be costly to lay out
+  if (w < 1 || h < 1 || w > 64 || h > 64) throw new Error(`a stash tab of ${w} by ${h} cells is not one the game makes`);
   const countPos = r.p;
   const keyAtCount = r.key;
   const n = r.int();
+  if (n > w * h) throw new Error('a stash tab holds more items than it has cells');
   const items: SaveItem[] = [];
   for (let i = 0; i < n; i++) {
     const it = readItem(r, newFmt);
@@ -130,6 +133,7 @@ export function parseCharacter(data: Buffer, spans?: CharacterSpans): CharacterS
             const countPos = r.p;
             const keyAtCount = r.key;
             const n = r.int();
+            if (n > 4096) throw new Error('a bag holds more items than the game allows');
             const items: SaveItem[] = [];
             for (let i = 0; i < n; i++) {
               const it = readItem(r, newFmt);

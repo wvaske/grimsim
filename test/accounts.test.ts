@@ -51,9 +51,19 @@ test('signing in: the password, a session, and its end', async () => {
 test('too many failed tries are held off for a while', async () => {
   const a = new Accounts(':memory:');
   await a.signup('wes', 'a long password', a.invite(undefined), '1.1.1.1');
-  for (let i = 0; i < 8; i++) await fails(a.login('wes', `wrong ${i}`, `2.2.2.${i}`), 401);
+  for (let i = 0; i < 30; i++) await fails(a.login('wes', `wrong ${i}`, `2.2.${i}.1`), 401);
   // the right password does not get through either, from anywhere
   await fails(a.login('wes', 'a long password', '3.3.3.3'), 429);
+  // tries sent side by side are counted before any is checked: no more get through than one after another
+  const b = new Accounts(':memory:');
+  await b.signup('ann', 'a long password', b.invite(undefined), '1.1.1.1');
+  const all = await Promise.allSettled(Array.from({ length: 24 }, (_, i) => b.login('ann', `guess ${i}`, '9.9.9.9')));
+  assert.equal(all.filter((r) => r.status === 'rejected' && (r.reason as AccountError).status === 401).length, 20);
+  assert.equal(all.filter((r) => r.status === 'rejected' && (r.reason as AccountError).status === 429).length, 4);
+  // a good sign-in does not count against the address
+  const c = new Accounts(':memory:');
+  await c.signup('bob', 'a long password', c.invite(undefined), '1.1.1.1');
+  for (let i = 0; i < 40; i++) await c.login('bob', 'a long password', '5.5.5.5');
   const t = new Throttle(2, 1000);
   t.fail('k', 0);
   t.fail('k', 10);
@@ -69,6 +79,10 @@ test('a sync key finds its player and can be taken back', async () => {
   assert.equal(a.byKey('gs_wrong'), undefined);
   assert.equal(a.dropSyncKey(wes, a.syncKeys(wes)[0].id), true);
   assert.equal(a.byKey(key), undefined);
+  // a new password takes the keys with it
+  const other = a.syncKey(wes, 'deck');
+  await a.setPassword(wes, 'a long password', 'the next long one');
+  assert.equal(a.byKey(other), undefined);
 });
 
 test('a character is seen by those it is shared with and nobody else', async () => {

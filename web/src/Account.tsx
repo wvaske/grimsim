@@ -91,7 +91,7 @@ function Password({ onError }: { onError: (e: unknown) => void }) {
         <button className="ghost" onClick={() => setOpen(true)}>
           Change password
         </button>
-        {done && <span className="note"> Changed. Other browsers were signed out.</span>}
+        {done && <span className="note"> Changed. Other browsers were signed out and the sync keys removed: make new ones.</span>}
       </div>
     );
   return (

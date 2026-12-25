@@ -31,8 +31,10 @@ export class VaultError extends Error {
 
 const sha = (d: Buffer) => createHash('sha256').update(d).digest('hex');
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
-export const MAX_SAVE = 16 * 1024 * 1024;
-const MAX_FILES = 300;
+export const MAX_SAVE = 8 * 1024 * 1024;
+const MAX_FILES = 120;
+const MAX_STORED = 2000;
+const MAX_OPEN_TRADES = 40;
 const KEEP_BACKUPS = 80;
 
 /** A save file's path below the save folder, or undefined when it is not one this keeps. */
@@ -40,7 +42,8 @@ export function savePath(p: unknown): string | undefined {
   if (typeof p !== 'string') return undefined;
   if (/^transfer\.gs[th]$/.test(p)) return p;
   const m = /^(main|user)\/([^/\\\x00-\x1f]{1,100})\/player\.gdc$/.exec(p);
-  return m && m[2] !== '.' && m[2] !== '..' ? p : undefined;
+  // a folder name the file system can hold
+  return m && m[2] !== '.' && m[2] !== '..' && Buffer.byteLength(m[2]) <= 200 ? p : undefined;
 }
 const isStash = (path: string) => path.startsWith('transfer.');
 
@@ -97,6 +100,8 @@ export interface FileState {
   path: string;
   /** The file here. */
   hash: string;
+  /** The file as the player's machine last had it, as far as the server knows. */
+  theirs?: string;
   size: number;
   modified: number;
   /** The server changed it and the player's machine does not have the change yet. */
@@ -114,6 +119,18 @@ interface Op {
 
 export class Vault {
   private db: DatabaseSync;
+  /** Hashes of the files here, kept while a file's time and size stay the same. */
+  private hashes = new Map<string, { stamp: string; hash: string }>();
+  private hashOf(f: string): { hash: string; size: number; modified: number } {
+    const st = statSync(f);
+    const stamp = `${st.mtimeMs}:${st.size}`;
+    let h = this.hashes.get(f);
+    if (h?.stamp !== stamp) {
+      h = { stamp, hash: sha(readFileSync(f)) };
+      this.hashes.set(f, h);
+    }
+    return { hash: h.hash, size: st.size, modified: st.mtimeMs };
+  }
   constructor(db: DatabaseSync) {
     this.db = db;
     db.exec(`
@@ -192,12 +209,11 @@ export class Vault {
     }
     for (const s of ['transfer.gst', 'transfer.gsh']) if (existsSync(join(saveDir, s))) paths.push(s);
     for (const path of paths) {
-      const f = join(saveDir, path);
-      const data = readFileSync(f);
-      const hash = sha(data);
-      const st = statSync(f);
-      const pending = this.theirs(user, path) !== hash;
-      out.push({ path, hash, size: st.size, modified: st.mtimeMs, pending, changes: pending ? this.ops(user, path).map((o) => `${o.kind === 'add' ? 'added' : 'taken out'}: ${o.item.base.split('/').pop()!.replace(/\.dbr$/, '')}`) : [] });
+      const { hash, size, modified } = this.hashOf(join(saveDir, path));
+      const theirs = this.theirs(user, path);
+      const waiting = this.ops(user, path);
+      const pending = theirs !== hash || waiting.length > 0;
+      out.push({ path, hash, theirs, size, modified, pending, changes: pending ? waiting.map((o) => `${o.kind === 'add' ? 'added' : 'taken out'}: ${o.item.base.split('/').pop()!.replace(/\.dbr$/, '')}`) : [] });
     }
     return out;
   }
@@ -271,10 +287,11 @@ export class Vault {
     this.write(saveDir, backups, path, now);
     this.tx(() => {
       for (const id of done) this.db.prepare('DELETE FROM save_ops WHERE id = ?').run(id);
-      if (sha(now) === hash) this.settled(user, path, hash);
+      // settled only when nothing is left to do: a change that could not be made again still waits
+      if (sha(now) === hash && this.ops(user, path).length === 0) this.settled(user, path, hash);
       else this.db.prepare('INSERT INTO save_state (user, path, theirs) VALUES (?, ?, ?) ON CONFLICT (user, path) DO UPDATE SET theirs = excluded.theirs').run(user, path, hash);
     });
-    return { state: 'taken', pending: sha(now) !== hash, notes };
+    return { state: 'taken', pending: sha(now) !== hash || this.ops(user, path).length > 0, notes };
   }
 
   read(saveDir: string, path: string): Buffer {
@@ -328,6 +345,7 @@ export class Vault {
     if (!item) throw new VaultError(404, 'that item is not there any more');
     const problem = storeProblem(item);
     if (problem) throw new VaultError(409, `This item cannot be stored: ${problem}.`);
+    if ((this.db.prepare('SELECT COUNT(*) AS n FROM storage WHERE owner = ?').get(user) as { n: number }).n >= MAX_STORED) throw new VaultError(409, 'your storage is full');
     let out: Buffer;
     try {
       out = removeItem(old, place, which, undefined, sizeOf).data;
@@ -404,6 +422,7 @@ export class Vault {
     const w = ids(want);
     if (to === user) throw new VaultError(400, 'a trade is with another player');
     if (!g.length && !w.length) throw new VaultError(400, 'a trade needs at least one item');
+    if ((this.db.prepare("SELECT COUNT(*) AS n FROM trades WHERE from_user = ? AND state = 'open'").get(user) as { n: number }).n >= MAX_OPEN_TRADES) throw new VaultError(409, 'you have too many open offers; take some back first');
     return this.tx(() => {
       const row = (id: number) => this.db.prepare('SELECT owner, state, leaving, item FROM storage WHERE id = ?').get(id) as { owner: number; state: string; leaving: string | null; item: string } | undefined;
       const id = Number(this.db.prepare("INSERT INTO trades (from_user, to_user, state, note, created) VALUES (?, ?, 'open', ?, ?)").run(user, to, typeof note === 'string' ? note.slice(0, 200) : '', Date.now()).lastInsertRowid);

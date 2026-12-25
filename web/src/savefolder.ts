@@ -121,10 +121,16 @@ export async function syncFolder(dir: Dir, mayWrite: (files: SaveFile[]) => bool
   const out: SyncResult = { sent: 0, changed: 0, written: [], waiting: [], notes: [] };
   for (const [path, f] of local) {
     const data = await (await (await f.in.getFileHandle(f.name)).getFile()).arrayBuffer();
-    const r = await api.sendSave(path, data);
-    out.sent++;
-    if (r.state === 'taken') out.changed++;
-    out.notes.push(...r.notes);
+    try {
+      const r = await api.sendSave(path, data);
+      out.sent++;
+      if (r.state === 'taken') out.changed++;
+      out.notes.push(...r.notes);
+    } catch (e) {
+      // one save the server will not take does not hold up the others
+      out.notes.push(`${path}: ${(e as Error).message}.`);
+      local.delete(path);
+    }
   }
   const pending = (await api.saveFiles()).files.filter((f) => f.pending);
   const here = pending.filter((f) => local.has(f.path));
@@ -159,10 +165,14 @@ export async function sendPicked(files: FileList): Promise<{ sent: number; notes
     const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
     const m = /(?:^|\/)((?:main|user)\/[^/]+\/player\.gdc|transfer\.gs[th])$/.exec(rel);
     if (!m) continue;
-    const r = await api.sendSave(m[1], await f.arrayBuffer());
-    sent++;
-    notes.push(...r.notes);
+    try {
+      const r = await api.sendSave(m[1], await f.arrayBuffer());
+      sent++;
+      notes.push(...r.notes);
+    } catch (e) {
+      notes.push(`${m[1]}: ${(e as Error).message}.`);
+    }
   }
-  if (!sent) throw new Error('No Grim Dawn saves among those files. Choose the save folder: the one that holds "main" and "transfer.gst".');
+  if (!sent && !notes.length) throw new Error('No Grim Dawn saves among those files. Choose the save folder: the one that holds "main" and "transfer.gst".');
   return { sent, notes };
 }

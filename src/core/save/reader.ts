@@ -24,12 +24,14 @@ export class SaveReader {
 
   /** Read an int without advancing the key (used for block lengths and end markers). */
   nextInt(): number {
+    if (this.p + 4 > this.d.length) throw new Error('the file ends too soon');
     const v = (this.d.readUInt32LE(this.p) ^ this.key) >>> 0;
     this.p += 4;
     return v;
   }
 
   int(): number {
+    if (this.p + 4 > this.d.length) throw new Error('the file ends too soon');
     const raw = this.d.readUInt32LE(this.p);
     const v = (raw ^ this.key) >>> 0;
     for (let i = 0; i < 4; i++) this.key = (this.key ^ this.table[this.d[this.p + i]]) >>> 0;
@@ -38,6 +40,7 @@ export class SaveReader {
   }
 
   byte(): number {
+    if (this.p >= this.d.length) throw new Error('the file ends too soon');
     const b = this.d[this.p++];
     const v = (b ^ this.key) & 0xff;
     this.key = (this.key ^ this.table[b]) >>> 0;
@@ -51,6 +54,7 @@ export class SaveReader {
   }
 
   bytes(n: number): Buffer {
+    if (n < 0 || this.p + n > this.d.length) throw new Error('the file ends too soon');
     const out = Buffer.alloc(n);
     for (let i = 0; i < n; i++) out[i] = this.byte();
     return out;
@@ -89,6 +93,8 @@ export class SaveReader {
     const id = this.int();
     const len = this.nextInt();
     const end = this.p + len;
+    // a block that says it runs past the end of the file is not one
+    if (end + 4 > this.d.length) throw new Error(`block ${id} runs past the end of the file`);
     this.blocks.push(end);
     return { id, len, end };
   }
