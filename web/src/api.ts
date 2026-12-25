@@ -41,10 +41,39 @@ export interface Status {
   error: string;
   config: { gameDir: string; saveDir: string; ssh?: SshSource };
   databases: string[];
+  /** Set on a server where players sign in: its sources are not shown or changed from the page. */
+  accounts?: boolean;
+}
+export interface Me {
+  name: string;
+  admin: boolean;
+}
+export interface Invite {
+  id: number;
+  by: string;
+  created: number;
+  expires: number;
+  note: string;
+  usedBy?: string;
+}
+export interface SyncKey {
+  id: number;
+  name: string;
+  created: number;
+  used: number;
+}
+export interface Sharing {
+  everyone: boolean;
+  users: string[];
 }
 export interface CharEntry {
   id: string;
-  source: 'local' | 'ssh' | 'saved';
+  /** `shared` is another player's character: it can be looked at and copied, not changed. */
+  source: 'local' | 'ssh' | 'saved' | 'shared';
+  /** For a shared character: whose it is. */
+  owner?: string;
+  /** Set on one of the player's own that others may see. */
+  shared?: boolean;
   /** For a saved build: the character it was made from. */
   from?: string;
   name: string;
@@ -86,6 +115,8 @@ export const settled = (d: { sim: SimResult; moved?: Moved }): SimResult => d.mo
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, init);
   const j = await r.json();
+  // the sign-in ran out, or was ended somewhere else: back to the sign-in page
+  if (r.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event('grimsim-signed-out'));
   if (!r.ok) throw new Error(j.error ?? r.statusText);
   return j as T;
 }
@@ -127,6 +158,20 @@ export const api = {
   savePlaces: (id: string, record: string) => call<{ places: SavePlace[]; problem?: string }>(`/api/save/places?id=${encodeURIComponent(id)}&record=${encodeURIComponent(record)}`),
   saveAdd: (id: string, place: Place, item: { base: string; prefix?: string; suffix?: string; stack?: number; seenKey?: string }) => post('/api/save/add', { id, place, item }) as Promise<SaveAdded>,
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
+  me: () => call<{ accounts: boolean; user?: Me }>('/api/auth/me'),
+  login: (name: string, password: string) => post('/api/auth/login', { name, password }) as Promise<{ user: Me }>,
+  signup: (name: string, password: string, invite: string) => post('/api/auth/signup', { name, password, invite }) as Promise<{ user: Me }>,
+  logout: () => post('/api/auth/logout') as Promise<{ ok: boolean }>,
+  setPassword: (old: string, next: string) => post('/api/auth/password', { old, next }) as Promise<{ ok: boolean }>,
+  users: () => call<{ name: string; admin?: boolean; created?: number }[]>('/api/account/users'),
+  invites: () => call<{ invites: Invite[] }>('/api/account/invites'),
+  invite: (note: string) => post('/api/account/invites', { note }) as Promise<{ code: string; invites: Invite[] }>,
+  revokeInvite: (id: number) => call<{ invites: Invite[] }>(`/api/account/invites?id=${id}`, { method: 'DELETE' }),
+  syncKeys: () => call<{ keys: SyncKey[] }>('/api/account/keys'),
+  newSyncKey: (name: string) => post('/api/account/keys', { name }) as Promise<{ key: string; keys: SyncKey[] }>,
+  dropSyncKey: (id: number) => call<{ keys: SyncKey[] }>(`/api/account/keys?id=${id}`, { method: 'DELETE' }),
+  sharing: (id: string) => call<Sharing>(`/api/shares?id=${encodeURIComponent(id)}`),
+  setSharing: (id: string, everyone: boolean, users: string[]) => post('/api/shares', { id, everyone, users }) as Promise<Sharing>,
 };
 
 /** URL of a game texture, served as PNG. */
