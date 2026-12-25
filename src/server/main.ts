@@ -1,8 +1,10 @@
 import { movedOf, overCap, rebalance } from '../core/priority.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { AccountError, Accounts, type User } from './accounts.ts';
+import { MAX_SAVE, savePath, storeProblem, Vault, VaultError, type Stored } from './vault.ts';
+import { copyKey } from '../core/seen.ts';
 import type { SaveItem } from '../core/save/types.ts';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { GameDB } from '../core/gamedb.ts';
@@ -29,7 +31,7 @@ import { joinLedgers, ledgerFromWatcher } from '../core/watcherlog.ts';
 import { WatcherMirror } from './watchrecord.ts';
 import { ascendInfo, rollDrop, rollInfo } from '../core/roll.ts';
 import { bossFight, bossList } from '../core/engine/boss.ts';
-import { blankItem, type Place } from '../core/save/insert.ts';
+import { addItem, blankItem, type Place } from '../core/save/insert.ts';
 import { texSize } from '../core/tex.ts';
 import { str } from '../core/gamedb.ts';
 import { addToSave, places } from './savewrite.ts';
@@ -88,6 +90,8 @@ const solo: Tenant | undefined = accounts
       backups: resolve(process.env.GRIMSIM_BACKUPS ?? join(DATA, 'backups')),
       watches: new Map(),
     };
+/** Save files sent by players, the items they keep here, and trades. Only with accounts. */
+const vault = accounts ? new Vault(accounts.db) : undefined;
 const tenants = new Map<number, Tenant>();
 /** The folder of one player. The id is a number from the accounts database, never text a player chose. */
 const userDir = (u: User) => join(DATA, 'users', String(u.id));
@@ -530,8 +534,117 @@ async function body(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+/** A request body as it is, for a save file. */
+async function rawBody(req: IncomingMessage, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size <= max) chunks.push(c as Buffer);
+  }
+  if (size > max) throw new HttpError(413, 'the file is too large');
+  return Buffer.concat(chunks);
+}
+
+/** The save file of one of the player's characters, or their shared stash, as a path below their save folder. */
+function pathOf(entry: CharEntry, place: Place): string {
+  return place.kind === 'shared' ? (entry.hardcore ? 'transfer.gsh' : 'transfer.gst') : entry.id.replace(/^\w+:/, '') + '/player.gdc';
+}
+function placeOf(v: unknown): Place {
+  const pl = v as { kind?: unknown; index?: unknown } | undefined;
+  if ((pl?.kind !== 'bag' && pl?.kind !== 'stash' && pl?.kind !== 'shared') || !Number.isInteger(pl.index) || (pl.index as number) < 0) throw new HttpError(400, 'no such place');
+  return { kind: pl.kind, index: pl.index as number };
+}
+/** A stored item as the page shows it: what it is called, its affixes, where it came from. */
+function describeStored(d: GameDB, s: Stored) {
+  const v = describeSeen(d, { key: copyKey(s.item), item: s.item, first: s.added, last: s.added, places: [] }, () => false);
+  return { id: s.id, owner: s.ownerName, origin: s.origin, state: s.state, leaving: s.leaving, from: s.from, added: s.added, base: s.item.base, name: v.name, rarity: v.rarity, prefix: v.prefix, suffix: v.suffix, stack: v.stack, ref: v.ref };
+}
+
+/** Save files, storage and trades: what a server with accounts adds. */
+async function vaultApi(v: Vault, a: Accounts, req: IncomingMessage, url: URL): Promise<unknown> {
+  const p = url.pathname;
+  const me = T().user!;
+  const { saveDir, backups } = T();
+  const post = req.method === 'POST';
+  if (p === '/api/sync/files') return { files: v.files(me.id, saveDir) };
+  if (p === '/api/sync/file' && req.method === 'PUT') {
+    const out = v.receive(me.id, saveDir, backups, url.searchParams.get('path'), await rawBody(req, MAX_SAVE), itemSize);
+    // what the newer save holds goes into the item records, as it does when a save is watched
+    if (out.state === 'taken') {
+      for (const c of listCharacters()) {
+        const stash = join(saveDir, c.hardcore ? 'transfer.gsh' : 'transfer.gst');
+        record(c.id, c.file, stash, c.hardcore, statSync(c.file).mtimeMs, existsSync(stash) ? statSync(stash).mtimeMs : 0);
+      }
+    }
+    return out;
+  }
+  if (p === '/api/sync/file' && req.method === 'DELETE') {
+    v.forget(me.id, saveDir, backups, url.searchParams.get('path') ?? '');
+    return { ok: true };
+  }
+  if (p === '/api/sync/taken' && post) {
+    const sent = (await body(req)) as { path?: unknown; hash?: unknown };
+    if (!savePath(sent.path)) throw new HttpError(400, 'that is not a save file this server keeps');
+    return { ok: v.taken(me.id, saveDir, sent.path as string, sent.hash) };
+  }
+  const d = needDb();
+  if (p === '/api/storage') return { mine: v.storageOf(me.id).map((s) => describeStored(d, s)), others: v.othersStorage(me.id).map((s) => describeStored(d, s)) };
+  if (p === '/api/storage/items') {
+    // what lies in one character's bags and stash and in the shared stash, and whether each can be stored
+    const entry = listCharacters().find((c) => c.id === url.searchParams.get('id'));
+    if (!entry) throw new HttpError(404, 'unknown character');
+    const save = parseCharacter(readFileSync(entry.file));
+    const out: unknown[] = [];
+    const add = (place: Place, label: string, list: SaveItem[]) => {
+      for (const it of list) {
+        if (!it.base) continue;
+        const seen = describeSeen(d, { key: copyKey(it), item: it, first: 0, last: 0, places: [] }, () => false);
+        out.push({ place, label, key: sameCopyKey(it), x: it.x ?? 0, y: it.y ?? 0, base: it.base, name: seen.name, rarity: seen.rarity, prefix: seen.prefix, suffix: seen.suffix, stack: seen.stack, ref: seen.ref, problem: storeProblem(it) });
+      }
+    };
+    save.inventory?.sacks.forEach((list, index) => add({ kind: 'bag', index }, `Bag ${index + 1}`, list));
+    save.stash?.forEach((t, index) => add({ kind: 'stash', index }, `Stash, tab ${index + 1}`, t.items));
+    sharedStash(entry.file, entry.hardcore)?.tabs.forEach((t, index) => add({ kind: 'shared', index }, `Shared stash, tab ${index + 1}`, t.items));
+    return { items: out };
+  }
+  if (p === '/api/storage/put' && post) {
+    const sent = (await body(req)) as { id?: unknown; place?: unknown; key?: unknown; x?: unknown; y?: unknown };
+    const entry = listCharacters().find((c) => c.id === sent.id);
+    if (!entry) throw new HttpError(404, 'unknown character');
+    if (typeof sent.key !== 'string' || typeof sent.x !== 'number' || typeof sent.y !== 'number') throw new HttpError(400, 'which item is not well formed');
+    const place = placeOf(sent.place);
+    return { id: v.put(me.id, saveDir, backups, pathOf(entry, place), place, { key: sent.key, x: sent.x, y: sent.y }, entry.name, itemSize) };
+  }
+  if (p === '/api/storage/take' && post) {
+    const sent = (await body(req)) as { item?: unknown; id?: unknown; place?: unknown };
+    const entry = listCharacters().find((c) => c.id === sent.id);
+    if (!entry) throw new HttpError(404, 'unknown character');
+    if (!Number.isInteger(sent.item)) throw new HttpError(400, 'which stored item is not well formed');
+    const place = placeOf(sent.place);
+    const it = v.take(me.id, saveDir, backups, sent.item as number, pathOf(entry, place), place, itemSize);
+    return { ok: true, x: it.x, y: it.y };
+  }
+  if (p === '/api/trades' && post) {
+    const sent = (await body(req)) as { to?: unknown; give?: unknown; want?: unknown; note?: unknown };
+    const to = typeof sent.to === 'string' ? a.userNamed(sent.to) : undefined;
+    if (!to) throw new HttpError(404, 'no such player');
+    return { id: v.offer(me.id, to.id, sent.give ?? [], sent.want ?? [], sent.note) };
+  }
+  if (p === '/api/trades/answer' && post) {
+    const sent = (await body(req)) as { id?: unknown; answer?: unknown };
+    return { state: v.answer(me.id, sent.id, sent.answer) };
+  }
+  if (p === '/api/trades') return { trades: v.trades(me.id).map((t) => ({ ...t, give: t.give.map((s) => describeStored(d, s)), want: t.want.map((s) => describeStored(d, s)) })) };
+  throw new HttpError(404, 'not found');
+}
+
 async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   const p = url.pathname;
+  if (/^\/api\/(sync|storage|trades)(\/|$)/.test(p)) {
+    if (!vault || !accounts || !T().user) throw new HttpError(404, 'this server has no accounts');
+    return vaultApi(vault, accounts, req, url);
+  }
   if (p === '/api/status') {
     // with accounts the server's own folders are nobody's business but the admin's at the machine
     if (accounts) return { ready: !!db, error: dbError, config: { gameDir: '', saveDir: '' }, databases: [], accounts: true };
@@ -808,6 +921,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
       again = typeof it.seenKey === 'string' ? seenByBase().get(known.record.toLowerCase())?.find((c) => c.key === it.seenKey) : undefined;
       if (!again) throw new HttpError(404, 'the records have no such copy of this item');
       if (heldNow(again.item)) throw new HttpError(409, 'a save still holds that copy');
+      if (vault && T().user && vault.movedOut(T().user!.id, again.item)) throw new HttpError(409, 'that copy went into storage or a trade: it is not lost, so it is not made again');
       // a save that could not be read may be the one that holds it
       if (T().ownedCache?.failed !== false) throw new HttpError(409, 'not every save could be read just now, so it is not known that no save holds that copy; try again');
     }
@@ -828,6 +942,22 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const root = entry.source === 'ssh' ? T().mirror : T().saveDir;
     if (entry.source === 'ssh' && !T().ssh) throw new HttpError(400, 'No SSH source configured.');
     const rel = kind === 'shared' ? (entry.hardcore ? 'transfer.gsh' : 'transfer.gst') : entry.id.replace(/^\w+:/, '') + '/player.gdc';
+    if (vault && T().user) {
+      // with accounts the save here is a copy: it is changed here, and the change waits to be taken to the player's machine
+      try {
+        const file = join(root, rel);
+        const added = addItem(readFileSync(file), { kind, index } as Place, blankItem(str(d.get(known.record)?._path) || known.record, { prefix, suffix, stack: stack as number, ...(again ? { seed: again.item.seed, modifier: again.item.modifier, transmute: again.item.transmute } : {}) }), itemSize, undefined, !!again);
+        const backup = join(T().backups, new Date().toISOString().replace(/[:.]/g, '-'), rel);
+        mkdirSync(dirname(backup), { recursive: true });
+        writeFileSync(backup, readFileSync(file));
+        writeFileSync(`${file}.new`, added.data);
+        renameSync(`${file}.new`, file);
+        vault.noteAdded(T().user!.id, rel, added.item, { kind, index } as Place, !again);
+        return { ok: true, name: known.name, x: added.item.x, y: added.item.y, seed: added.item.seed, backup: '' };
+      } catch (e) {
+        throw new HttpError(409, (e as Error).message);
+      }
+    }
     try {
       const done = await addToSave({ root, rel, ssh: entry.source === 'ssh' ? T().ssh : undefined }, { kind, index } as Place, blankItem(str(d.get(known.record)?._path) || known.record, { prefix, suffix, stack: stack as number, ...(again ? { seed: again.item.seed, modifier: again.item.modifier, transmute: again.item.transmute } : {}) }), itemSize, T().backups, !!again);
       console.log(`save edit: added ${known.record} to ${entry.id} ${kind} ${index}; old file kept at ${done.backup}`);
@@ -1002,7 +1132,7 @@ const server = createServer(async (req, res) => {
     }
     await current.run(tenant!, () => handle(req, res, url));
   } catch (e) {
-    const status = e instanceof HttpError || e instanceof AccountError ? e.status : 500;
+    const status = e instanceof HttpError || e instanceof AccountError || e instanceof VaultError ? e.status : 500;
     if (status === 500) console.error(e);
     res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: status === 500 && accounts ? 'something went wrong on the server' : (e as Error).message }));
   }
@@ -1020,6 +1150,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
       }
       if (!png) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('no such texture');
       return void res.writeHead(200, { 'content-type': 'image/png', 'cache-control': `${accounts ? 'private' : 'public'}, max-age=86400` }).end(png);
+    }
+    if (url.pathname === '/api/sync/file' && req.method === 'GET' && vault) {
+      // a save file as it is here, to be put on the player's machine
+      const data = vault.read(T().saveDir, url.searchParams.get('path') ?? '');
+      return void res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' }).end(data);
     }
     const out = await api(req, url);
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));

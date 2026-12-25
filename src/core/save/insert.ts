@@ -203,11 +203,7 @@ export function blankItem(base: string, more: Partial<SaveItem> = {}): SaveItem 
  */
 export function addToSpan(data: Buffer, span: ItemSpan, item: SaveItem, cells: [number, number][], random: () => number = Math.random, keepSeed = false): Added {
   const t = tableOf(data);
-  // the list as it is has to come out byte for byte, or this does not understand it well enough to write it
-  const check = new Enc(t, span.keyAtCount);
-  check.int(span.items.length);
-  for (const it of span.items) encodeItem(check, it, span);
-  if (check.key !== span.keyAtEnd || !Buffer.from(check.out).equals(data.subarray(span.countPos, span.endPos))) throw new Error('this list of items cannot be written back exactly, so nothing was changed');
+  checkList(t, data, span);
   if (item.augment || item.component) throw new Error('an item to add cannot have a component or an augment yet');
 
   const e = new Enc(t, span.keyAtCount);
@@ -318,4 +314,129 @@ export function addItem(data: Buffer, place: Place, item: SaveItem, sizeOf: Size
   if (!isDeepStrictEqual(after.whole, before.whole)) throw new Error('the written save does not read back the same, so nothing was changed');
   if (!added.data.subarray(span.endPos + added.data.length - data.length).equals(data.subarray(span.endPos))) throw new Error('the written save differs after the list, so nothing was changed');
   return added;
+}
+
+/** The list as it is has to come out byte for byte, or this does not understand it well enough to write it. */
+function checkList(t: Uint32Array, data: Buffer, span: ItemSpan): void {
+  const check = new Enc(t, span.keyAtCount);
+  check.int(span.items.length);
+  for (const it of span.items) encodeItem(check, it, span);
+  if (check.key !== span.keyAtEnd || !Buffer.from(check.out).equals(data.subarray(span.countPos, span.endPos))) throw new Error('this list of items cannot be written back exactly, so nothing was changed');
+}
+
+/** An item whose two unused seeds can carry a change to its list: no component, no augment, and nothing but numbers after them. */
+export const plainItem = (it: SaveItem): boolean => !it.component && !it.augment && it.extra.every((x) => typeof x === 'number');
+
+export interface Removed {
+  data: Buffer;
+  /** The item that was taken out, as the save had it. */
+  item: SaveItem;
+  /** The list as it is now. */
+  items: SaveItem[];
+}
+
+/**
+ * The save with the item at `index` of one list taken out. As with adding, only that list is
+ * enciphered again and the key has to come out of it as before. The two free numbers that make
+ * it do so are those of another item of the list that has no component, augment or ascended bonus
+ * (the seeds of the component and augment it does not have); that item is written last. Its own
+ * seed, and so its rolls, stay. Not every such item can do it where it lies: each is tried, and
+ * with `sizeOf` given one may be moved to a free cell of the same list.
+ */
+export function removeFromSpan(data: Buffer, span: ItemSpan, index: number, random: () => number = Math.random, sizeOf?: SizeOf): Removed {
+  const t = tableOf(data);
+  checkList(t, data, span);
+  const item = span.items[index];
+  if (!item) throw new Error('there is no such item in that list');
+  const rest = span.items.filter((_, i) => i !== index);
+  const plain = rest.map((it, i) => (plainItem(it) ? i : -1)).filter((i) => i >= 0).reverse();
+  if (!plain.length) throw new Error('to take an item out, another item without a component, an augment or an ascended bonus has to stay in the same bag or tab; put one there in the game first');
+  const solver = new Solver(t);
+  const attempt = (at: number, cell?: [number, number]): Removed | undefined => {
+    const carrier: SaveItem = { ...rest[at], ...(cell ? { x: cell[0], y: cell[1] } : {}) };
+    const others = rest.filter((_, i) => i !== at);
+    const e = new Enc(t, span.keyAtCount);
+    e.int(rest.length);
+    for (const it of others) encodeItem(e, it, span);
+    itemHead(e, carrier);
+    const probe = new Enc(t, 0);
+    const plains: number[] = [];
+    probe.int = (v: number) => void plains.push(v >>> 0);
+    itemTail(probe, carrier, span);
+    for (const end of solver.beforeAll(span.keyAtEnd, plains, 8)) {
+      for (let n = 0; n < 200; n++) {
+        carrier.componentSeed = n ? 1 + Math.floor(random() * 0x7ffffffe) : rest[at].componentSeed;
+        const f = new Enc(t, e.key);
+        f.int(carrier.seed);
+        itemMid(f, carrier);
+        const keyAtAug = f.key;
+        const cipher = solver.bridge(keyAtAug, end, (c) => ((c ^ keyAtAug) >>> 0) < 0x80000000);
+        if (cipher === undefined) continue;
+        f.raw(cipher);
+        itemTail(f, carrier, span);
+        if (f.key !== span.keyAtEnd) throw new Error('internal error: the cipher key did not come out as planned');
+        carrier.augmentSeed = (cipher ^ keyAtAug) >>> 0;
+        const region = Buffer.from([...e.out, ...f.out]);
+        const out = Buffer.concat([data.subarray(0, span.countPos), region, data.subarray(span.endPos)]);
+        const grown = region.length - (span.endPos - span.countPos);
+        for (const b of span.blocks) out.writeUInt32LE((out.readUInt32LE(b.pos) ^ b.len ^ (b.len + grown)) >>> 0, b.pos);
+        return { data: out, item, items: [...others, carrier] };
+      }
+    }
+    return undefined;
+  };
+  // first with everything where it lies
+  for (const at of plain) {
+    const done = attempt(at);
+    if (done) return done;
+  }
+  // then with one plain item moved to a free cell
+  if (sizeOf) {
+    for (const at of plain) {
+      const size = sizeOf(rest[at].base);
+      if (!size) continue;
+      let cells: [number, number][];
+      try {
+        cells = freeCells({ ...span, items: rest.filter((_, i) => i !== at) }, size, sizeOf);
+      } catch {
+        // an item of unknown size: no telling what is free
+        break;
+      }
+      for (const cell of cells.slice(0, 40)) {
+        const done = attempt(at, cell);
+        if (done) return done;
+      }
+    }
+  }
+  throw new Error('the item could not be taken out of that bag or tab as it is; move it to another one in the game, or put another plain item beside it, and try again');
+}
+
+/**
+ * The save file with one item taken out of `place`: the first there that `which` picks. Checked by
+ * reading the result back: the new file has to hold exactly what the old one held, less the item.
+ */
+export function removeItem(data: Buffer, place: Place, which: (it: SaveItem) => boolean, random: () => number = Math.random, sizeOf?: SizeOf): Removed {
+  const reread = (d: Buffer): { whole: unknown; span: ItemSpan | undefined } => {
+    if (place.kind === 'shared') {
+      const spans: ItemSpan[] = [];
+      const whole = parseStash(d, spans);
+      return { whole, span: spans[place.index] };
+    }
+    const spans: CharacterSpans = { sacks: [], stash: [] };
+    const whole = parseCharacter(d, spans);
+    return { whole, span: (place.kind === 'bag' ? spans.sacks : spans.stash)[place.index] };
+  };
+  const before = reread(data);
+  const span = before.span;
+  if (!span) throw new Error('there is no such bag or tab in this save');
+  const index = span.items.findIndex(which);
+  if (index < 0) throw new Error('that item is not there any more');
+  const removed = removeFromSpan(data, span, index, random, sizeOf);
+  const after = reread(removed.data);
+  if (!after.span || !isDeepStrictEqual(after.span.items, removed.items)) throw new Error('the written save does not read back without the item, so nothing was changed');
+  // make the old list what the new one should be: everything else has to be what was there
+  span.items.splice(0, span.items.length, ...removed.items);
+  if (!isDeepStrictEqual(after.whole, before.whole)) throw new Error('the written save does not read back the same, so nothing was changed');
+  if (!removed.data.subarray(span.endPos + removed.data.length - data.length).equals(data.subarray(span.endPos))) throw new Error('the written save differs after the list, so nothing was changed');
+  return removed;
 }

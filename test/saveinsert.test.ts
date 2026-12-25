@@ -3,51 +3,14 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addItem, blankItem, Enc, encodeItem, freeCells, tableOf } from '../src/core/save/insert.ts';
+import { addItem, blankItem, Enc, encodeItem, freeCells, plainItem, removeItem, tableOf } from '../src/core/save/insert.ts';
 import { parseCharacter, parseStash, type ItemSpan } from '../src/core/save/parse.ts';
 import type { SaveItem } from '../src/core/save/types.ts';
 import { GameDB } from '../src/core/gamedb.ts';
 import { ascendInfo, rollAscended, rollDrop, rollInfo } from '../src/core/roll.ts';
 import { addToSave, places } from '../src/server/savewrite.ts';
 
-/** A shared stash file made here, in the game's format: `tabs` lists of items in tabs of 8 by 16 cells. */
-function stashFile(key: number, tabs: SaveItem[][]): Buffer {
-  const head = Buffer.alloc(4);
-  head.writeUInt32LE((key ^ 0x55555555) >>> 0);
-  const e = new Enc(tableOf(head), key);
-  const span = { newFmt: true, float: true } as ItemSpan;
-  const block = (id: number, body: () => void) => {
-    e.int(id);
-    const at = e.out.length;
-    const keyThere = e.key;
-    e.still(0);
-    body();
-    const len = e.out.length - at - 4;
-    const c = (len ^ keyThere) >>> 0;
-    for (let i = 0; i < 4; i++) e.out[at + i] = (c >>> (8 * i)) & 0xff;
-    e.still(0);
-  };
-  e.int(2);
-  block(18, () => {
-    e.int(11);
-    e.still(0);
-    e.str('');
-    e.byte(1);
-    e.int(tabs.length);
-    for (const items of tabs) {
-      block(0, () => {
-        e.int(8);
-        e.int(16);
-        e.int(items.length);
-        for (const it of items) encodeItem(e, it, span);
-      });
-    }
-  });
-  return Buffer.concat([head, Buffer.from(e.out)]);
-}
-
-const one = (): [number, number] => [1, 1];
-const held = (base: string, x: number, y: number, more: Partial<SaveItem> = {}): SaveItem => ({ ...blankItem(base, more), seed: 12345, extra: [0, 0, 0, 0, 0], x, y });
+import { held, one, stashFile } from './stashfile.ts';
 
 test('an item is added to a stash tab and every other byte stays', () => {
   const tabs = [[held('records/items/a.dbr', 0, 0), held('records/items/b.dbr', 1, 0, { prefix: 'records/p.dbr', extra: ['records/asc.dbr', 0, 3, 0, 0] })], [], [held('records/items/c.dbr', 3, 3, { stack: 7 })]];
@@ -214,4 +177,65 @@ test('ascended bonuses: by the formula of the item rarity, held to classes when 
   b.equipment.head = { base: head, ascendant: general.record };
   const part = simulate(db, b).items.find((i) => i.slot === 'head')!.parts.find((p) => p.role === 'ascended affix');
   assert.ok(part && part.lines.length > 0);
+});
+
+test('an item is taken out of a stash tab, the rest stays, and it goes back in as it was', () => {
+  const a = held('records/items/a.dbr', 0, 0, { seed: 111 });
+  const b = held('records/items/b.dbr', 1, 0, { seed: 222, prefix: 'records/p.dbr', stack: 3 });
+  const c = held('records/items/c.dbr', 2, 0, { seed: 333, component: 'records/comp.dbr', componentSeed: 5 });
+  const file = stashFile(0x0badcafe, [[a, b, c], [held('records/items/d.dbr', 0, 0)]]);
+  const spans: ItemSpan[] = [];
+  parseStash(file, spans);
+  const out = removeItem(file, { kind: 'shared', index: 0 }, (it) => it.seed === 222, undefined, one);
+  assert.deepEqual(out.item, b);
+  const after = parseStash(out.data);
+  // the one with a component is as it was; the plain one carries the change in the two seeds it does not use, and may have moved
+  const left = after.tabs[0].items;
+  assert.deepEqual(left.map((i) => i.base), ['records/items/c.dbr', 'records/items/a.dbr']);
+  assert.deepEqual(left[0], c);
+  assert.deepEqual({ ...left[1], componentSeed: 0, augmentSeed: 0, x: 0, y: 0 }, a);
+  assert.deepEqual(after.tabs[1].items, parseStash(file).tabs[1].items);
+  assert.ok(out.data.subarray(spans[0].endPos + out.data.length - file.length).equals(file.subarray(spans[0].endPos)));
+  // and back in, with its own seed: the same item
+  const back = addItem(out.data, { kind: 'shared', index: 0 }, out.item, one, undefined, true);
+  assert.equal(back.item.seed, 222);
+  assert.equal(back.item.prefix, 'records/p.dbr');
+  assert.equal(back.item.stack, 3);
+  assert.equal(parseStash(back.data).tabs[0].items.length, 3);
+});
+
+test('taking an item out needs a plain item to stay, and the item to be there', () => {
+  const plain = held('records/items/a.dbr', 0, 0, { seed: 1 });
+  const fitted = held('records/items/c.dbr', 1, 0, { seed: 2, augment: 'records/aug.dbr', augmentSeed: 9 });
+  const file = stashFile(5, [[plain, fitted], [plain]]);
+  assert.throws(() => removeItem(file, { kind: 'shared', index: 0 }, (it) => it.seed === 1), /has to stay in the same bag or tab/);
+  assert.throws(() => removeItem(file, { kind: 'shared', index: 1 }, (it) => it.seed === 1), /has to stay/);
+  assert.throws(() => removeItem(file, { kind: 'shared', index: 0 }, (it) => it.seed === 77), /not there any more/);
+  assert.throws(() => removeItem(file, { kind: 'shared', index: 4 }, () => true), /no such bag or tab/);
+  // the one with an augment can go: the plain one stays
+  assert.equal(parseStash(removeItem(file, { kind: 'shared', index: 0 }, (it) => it.seed === 2, undefined, one).data).tabs[0].items.length, 1);
+});
+
+test('an item is taken out of the bags and stash of a real character, when one is here', () => {
+  const root = 'data/save/main';
+  if (!existsSync(root)) return;
+  let tried = 0;
+  for (const d of readdirSync(root)) {
+    const f = join(root, d, 'player.gdc');
+    if (!existsSync(f)) continue;
+    const data = readFileSync(f);
+    const c = parseCharacter(data);
+    const places = [...(c.inventory?.sacks ?? []).map((s, index) => ({ kind: 'bag' as const, index, items: s })), ...(c.stash ?? []).map((t, index) => ({ kind: 'stash' as const, index, items: t.items }))];
+    for (const p of places) {
+      const target = p.items[0];
+      if (p.items.length < 2 || !p.items.slice(1).some(plainItem)) continue;
+      const out = removeItem(data, { kind: p.kind, index: p.index }, (it) => it.seed === target.seed && it.base === target.base && it.x === target.x && it.y === target.y, undefined, one);
+      const again = parseCharacter(out.data);
+      const now = p.kind === 'bag' ? again.inventory!.sacks[p.index] : again.stash![p.index].items;
+      assert.equal(now.length, p.items.length - 1);
+      assert.deepEqual(again.warnings, c.warnings);
+      tried++;
+    }
+    if (tried > 6) break;
+  }
 });

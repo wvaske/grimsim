@@ -62,6 +62,60 @@ export interface SyncKey {
   created: number;
   used: number;
 }
+export interface SaveFile {
+  path: string;
+  hash: string;
+  size: number;
+  modified: number;
+  /** The server changed it, and the player's machine does not have the change yet. */
+  pending: boolean;
+  changes: string[];
+}
+export interface Affix {
+  record: string;
+  name: string;
+  rare: boolean;
+}
+/** An item as storage and trades show it. */
+export interface ShownItem {
+  base: string;
+  name: string;
+  rarity: string;
+  prefix?: Affix;
+  suffix?: Affix;
+  stack: number;
+}
+export interface StoredItem extends ShownItem {
+  id: number;
+  owner: string;
+  origin: 'found' | 'rolled';
+  state: 'stored' | 'offered';
+  /** The save it came out of has not been taken back to the player's machine: it cannot be used yet. */
+  leaving?: string;
+  from: string;
+  added: number;
+}
+/** An item lying in a save, that could go to storage. */
+export interface HeldItem extends ShownItem {
+  place: Place;
+  label: string;
+  key: string;
+  x: number;
+  y: number;
+  /** Why it cannot be stored. */
+  problem?: string;
+}
+export interface Trade {
+  id: number;
+  from: string;
+  to: string;
+  state: 'open' | 'done' | 'declined' | 'cancelled';
+  note: string;
+  created: number;
+  closed?: number;
+  give: StoredItem[];
+  want: StoredItem[];
+}
 export interface Sharing {
   everyone: boolean;
   users: string[];
@@ -159,6 +213,22 @@ export const api = {
   saveAdd: (id: string, place: Place, item: { base: string; prefix?: string; suffix?: string; stack?: number; seenKey?: string }) => post('/api/save/add', { id, place, item }) as Promise<SaveAdded>,
   pull: () => post('/api/ssh/pull') as Promise<{ files: number }>,
   me: () => call<{ accounts: boolean; user?: Me }>('/api/auth/me'),
+  saveFiles: () => call<{ files: SaveFile[] }>('/api/sync/files'),
+  sendSave: (path: string, data: ArrayBuffer) => call<{ state: 'same' | 'waiting' | 'taken'; pending: boolean; notes: string[] }>(`/api/sync/file?path=${encodeURIComponent(path)}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: data }),
+  getSave: async (path: string) => {
+    const r = await fetch(saveUrl(path));
+    if (!r.ok) throw new Error(((await r.json()) as { error?: string }).error ?? r.statusText);
+    return r.arrayBuffer();
+  },
+  saveTaken: (path: string, hash: string) => post('/api/sync/taken', { path, hash }) as Promise<{ ok: boolean }>,
+  forgetSave: (path: string) => call<{ ok: boolean }>(`/api/sync/file?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
+  storage: () => call<{ mine: StoredItem[]; others: StoredItem[] }>('/api/storage'),
+  heldItems: (id: string) => call<{ items: HeldItem[] }>(`/api/storage/items?id=${encodeURIComponent(id)}`),
+  store: (id: string, it: HeldItem) => post('/api/storage/put', { id, place: it.place, key: it.key, x: it.x, y: it.y }) as Promise<{ id: number }>,
+  unstore: (item: number, id: string, place: Place) => post('/api/storage/take', { item, id, place }) as Promise<{ ok: boolean }>,
+  trades: () => call<{ trades: Trade[] }>('/api/trades'),
+  offerTrade: (to: string, give: number[], want: number[], note: string) => post('/api/trades', { to, give, want, note }) as Promise<{ id: number }>,
+  answerTrade: (id: number, answer: 'accept' | 'decline' | 'cancel') => post('/api/trades/answer', { id, answer }) as Promise<{ state: string }>,
   login: (name: string, password: string) => post('/api/auth/login', { name, password }) as Promise<{ user: Me }>,
   signup: (name: string, password: string, invite: string) => post('/api/auth/signup', { name, password, invite }) as Promise<{ user: Me }>,
   logout: () => post('/api/auth/logout') as Promise<{ ok: boolean }>,
@@ -173,6 +243,9 @@ export const api = {
   sharing: (id: string) => call<Sharing>(`/api/shares?id=${encodeURIComponent(id)}`),
   setSharing: (id: string, everyone: boolean, users: string[]) => post('/api/shares', { id, everyone, users }) as Promise<Sharing>,
 };
+
+/** Where a save file is fetched from, as it is on the server. */
+export const saveUrl = (path: string) => `/api/sync/file?path=${encodeURIComponent(path)}`;
 
 /** URL of a game texture, served as PNG. */
 export const tex = (path: string) => `/api/tex?p=${encodeURIComponent(path)}`;
