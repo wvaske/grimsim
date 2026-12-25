@@ -5,3 +5,8 @@
 !vite.config.ts
 !web
 !src
+!tools
+tools/*
+!tools/sync
+tools/sync/test_sync.py
+tools/sync/__pycache__

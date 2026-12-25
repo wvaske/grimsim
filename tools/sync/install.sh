@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Sets up the grimsim sync program on a Steam Machine, Steam Deck or other Linux machine.
+#   curl -fsSL https://your.server/download/install.sh | bash -s -- https://your.server [gs_key]
+# Run it again to update the program; it keeps the settings it has.
+set -euo pipefail
+
+SERVER="${1:-}"
+KEY="${2:-}"
+if [ -z "$SERVER" ]; then
+  echo "Give the server's address: install.sh https://your.server" >&2
+  exit 1
+fi
+SERVER="${SERVER%/}"
+command -v python3 >/dev/null || { echo "python3 is needed and was not found." >&2; exit 1; }
+
+BIN="$HOME/.local/share/grimsim-sync/bin"
+CONFIG="$HOME/.config/grimsim-sync.json"
+mkdir -p "$BIN" "$HOME/.config/systemd/user"
+curl -fsSL "$SERVER/download/grimsim_sync.py" -o "$BIN/grimsim_sync.py.new"
+python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$BIN/grimsim_sync.py.new"
+mv "$BIN/grimsim_sync.py.new" "$BIN/grimsim_sync.py"
+echo "The program is at $BIN/grimsim_sync.py"
+
+if [ -z "$KEY" ] && [ ! -f "$CONFIG" ]; then
+  # asked at the keyboard, also when this script itself comes down a pipe
+  read -r -p "Sync key (gs_..., from the Sync program page): " KEY </dev/tty
+fi
+if [ -n "$KEY" ] || [ ! -f "$CONFIG" ]; then
+  # the key goes by the environment, not the command line, where other programs could read it
+  GRIMSIM_SERVER="$SERVER" GRIMSIM_KEY="$KEY" python3 "$BIN/grimsim_sync.py" --init
+fi
+
+echo "Sending your saves once..."
+python3 "$BIN/grimsim_sync.py" --once
+
+if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  curl -fsSL "$SERVER/download/grimsim-sync.service" -o "$HOME/.config/systemd/user/grimsim-sync.service"
+  systemctl --user daemon-reload
+  systemctl --user enable grimsim-sync >/dev/null 2>&1
+  systemctl --user restart grimsim-sync
+  echo "Done. It now runs by itself whenever this machine is on."
+  echo "  What it does:  journalctl --user -u grimsim-sync -f"
+  echo "  Take it off:   systemctl --user disable --now grimsim-sync; rm -r ~/.local/share/grimsim-sync/bin ~/.config/grimsim-sync.json ~/.config/systemd/user/grimsim-sync.service"
+else
+  echo "Done, but this machine has no systemd user services, so it does not start by itself."
+  echo "Run it with:  python3 $BIN/grimsim_sync.py"
+fi

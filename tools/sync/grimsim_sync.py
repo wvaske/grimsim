@@ -42,30 +42,73 @@ KEEP_BACKUPS = 100
 MAX_SAVE = 16 * 1024 * 1024
 
 
+LOG = ""
+
+
 def log(msg: str) -> None:
-    print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+    if sys.stdout is not None:  # there is none when started without a window (pythonw)
+        print(line, flush=True)
+    if LOG:
+        try:
+            # the log starts over once it is large
+            mode = "w" if os.path.isfile(LOG) and os.path.getsize(LOG) > 1024 * 1024 else "a"
+            with open(LOG, mode, encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError:
+            pass
 
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def steam_dirs_windows() -> list[str]:
+    """Where Steam is installed on Windows: what the registry says, and the usual places."""
+    out = [os.path.join(os.environ.get(v, ""), "Steam") for v in ("ProgramFiles(x86)", "ProgramFiles") if os.environ.get(v)]
+    try:
+        import winreg  # only on Windows
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            out.insert(0, os.path.normpath(winreg.QueryValueEx(k, "SteamPath")[0]))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def newest(save_dir: str) -> float:
+    """When anything in a save folder was last written."""
+    times = [0.0]
+    for base, _dirs, names in os.walk(save_dir):
+        for n in names:
+            if n.endswith((".gdc", ".gst", ".gsh")):
+                try:
+                    times.append(os.path.getmtime(os.path.join(base, n)))
+                except OSError:
+                    pass
+    return max(times)
+
+
 def find_save_dir() -> str:
-    """The save folder: the one that holds main/ and transfer.gst."""
+    """The save folder: the one that holds main/ and transfer.gst. Of several, the one the game wrote last."""
     places = [
         os.path.expanduser("~/.local/share/Steam/userdata/*/219990/remote/save"),
         os.path.expanduser("~/.steam/steam/userdata/*/219990/remote/save"),
+        os.path.expanduser("~/.var/app/com.valvesoftware.Steam/.local/share/Steam/userdata/*/219990/remote/save"),
+        *[os.path.join(d, "userdata", "*", "219990", "remote", "save") for d in (steam_dirs_windows() if os.name == "nt" else [])],
         os.path.expanduser("~/Documents/My Games/Grim Dawn/save"),
         os.path.join(os.environ.get("USERPROFILE", ""), "Documents", "My Games", "Grim Dawn", "save"),
         os.path.join(os.environ.get("USERPROFILE", ""), "OneDrive", "Documents", "My Games", "Grim Dawn", "save"),
     ]
     found = [d for p in places for d in glob.glob(p) if os.path.isdir(os.path.join(d, "main"))]
     found = sorted(set(os.path.realpath(d) for d in found))
-    if len(found) == 1:
-        return found[0]
     if not found:
         raise SystemExit("No Grim Dawn save folder found. Give it with --save (the folder that holds main/ and transfer.gst).")
-    raise SystemExit("More than one save folder found; choose one with --save:\n  " + "\n  ".join(found))
+    if len(found) > 1:
+        # with cloud saves on, the game writes under Steam's userdata and an older folder may be left in Documents
+        found.sort(key=newest, reverse=True)
+        print("More than one save folder found. Using the one written last:\n  " + found[0] + "\nnot:\n  " + "\n  ".join(found[1:]) + "\nChoose another with --save.")
+    return found[0]
 
 
 def save_files(save_dir: str) -> dict[str, str]:
@@ -265,8 +308,11 @@ def main() -> None:
     ap.add_argument("--backups", default=os.path.expanduser("~/.local/share/grimsim-sync/backups"), help="where old save files are kept")
     ap.add_argument("--every", type=float, default=10.0, help="seconds between looks (default 10)")
     ap.add_argument("--once", action="store_true", help="one pass, then stop")
+    ap.add_argument("--log", help="also write what happens to this file (for a start without a window)")
     ap.add_argument("--init", action="store_true", help=f"write the settings to {CONFIG} (readable by you only) and stop")
     args = ap.parse_args()
+    global LOG
+    LOG = args.log or ""
     s = settings(args)
     save_dir = s["save"] or find_save_dir()
     if not os.path.isdir(os.path.join(save_dir, "main")) and not os.path.isfile(os.path.join(save_dir, "transfer.gst")):

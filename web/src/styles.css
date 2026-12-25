@@ -539,3 +539,14 @@ code.secret { user-select: all; word-break: break-all; background: var(--bg, #11
 .exchange .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 6px 0; }
 .exchange .sides label { display: block; margin: 3px 0; }
 @media (max-width: 700px) { .exchange .sides { grid-template-columns: 1fr; } }
+
+/* the sync program page */
+.exchange .subnav { margin: 0; }
+.exchange .subnav button.on, .syncsetup button.on { background: var(--panel2); color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
+.syncsetup { max-width: 860px; }
+.syncsetup ol, .syncsetup ul { margin: 4px 0 8px 22px; display: grid; gap: 4px; }
+.syncsetup .command { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+.syncsetup .command pre { flex: 1; min-width: 0; margin: 0; padding: 10px 12px; background: var(--bg, #111); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; word-break: break-all; user-select: all; font-size: 12px; }
+.syncsetup code { background: var(--panel2); border-radius: 3px; padding: 0 4px; }
+.syncsetup .row input { flex: 1; min-width: 160px; max-width: 320px; width: auto; }

@@ -134,6 +134,22 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.run_sync()["sent"], 1)
         self.assertIn("transfer.gst", self.server.have)
 
+    def test_of_several_save_folders_the_one_written_last_is_used(self):
+        home = os.path.join(self.tmp.name, "home")
+        old = os.path.join(home, "Documents", "My Games", "Grim Dawn", "save")
+        new = os.path.join(home, ".local", "share", "Steam", "userdata", "7", "219990", "remote", "save")
+        for d, t in ((old, 1000), (new, 2000)):
+            os.makedirs(os.path.join(d, "main", "_A"))
+            f = os.path.join(d, "main", "_A", "player.gdc")
+            open(f, "wb").write(b"x")
+            os.utime(f, (t, t))
+        before = os.environ.get("HOME")
+        os.environ["HOME"] = home
+        try:
+            self.assertEqual(gs.find_save_dir(), os.path.realpath(new))
+        finally:
+            os.environ["HOME"] = before or ""
+
     def test_the_key_is_not_sent_in_the_clear(self):
         with self.assertRaises(SystemExit):
             gs.Server("http://grimsim.example.org", "gs_x")
