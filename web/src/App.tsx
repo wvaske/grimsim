@@ -11,6 +11,7 @@ import type { ItemEntry } from '../../src/core/items.ts';
 import { api, settled, tex, type CharEntry, type CharacterResponse, type Moved, type Status } from './api.ts';
 import { Settings } from './Settings.tsx';
 import { Account } from './Account.tsx';
+import { Exchange } from './Exchange.tsx';
 import type { Me } from './api.ts';
 import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
@@ -60,7 +61,7 @@ export function n(x: number, digits = 0): string {
 }
 const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}–${n(b)}`);
 
-const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Boss', 'Compare', 'Live', 'Item database'] as const;
+const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Boss', 'Compare', 'Live', 'Item database', 'Exchange'] as const;
 type Tab = (typeof TABS)[number];
 
 export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } = {}) {
@@ -370,8 +371,8 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
           </label>
         )}
         <nav>
-          {TABS.map((t) => (
-            <button key={t} className={t === tab ? 'on' : ''} onClick={() => void setTab(t)}>
+          {TABS.filter((t) => t !== 'Exchange' || me).map((t) => (
+            <button key={t} className={t === tab ? 'on' : ''} title={t === 'Exchange' ? 'Your saves, the items you keep on the server, and trades' : undefined} onClick={() => void setTab(t)}>
               {t}
             </button>
           ))}
@@ -390,8 +391,14 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
       {showSettings && status && !status.accounts && <Settings status={status} onChanged={refresh} onClose={() => setShowSettings(false)} />}
       {error && <div className="banner bad">{error}</div>}
       {status && !status.ready && <div className="banner bad">{status.error} {status.accounts ? 'The game files are not set up on this server yet.' : 'Set the game directory under Sources.'}</div>}
-      {sim && (
+      {me && (tab === 'Exchange' || (!sim && chars.length === 0)) && (
         <main>
+          {!sim && chars.length === 0 && tab !== 'Exchange' && <div className="banner">Welcome, {me.name}. Send your Grim Dawn saves to begin, or start a character from nothing with New…</div>}
+          <Exchange me={me} chars={own} onChanged={() => void refresh()} />
+        </main>
+      )}
+      {sim && (
+        <main hidden={tab === 'Exchange'}>
           {tab !== 'Compare' && tab !== 'Live' && (
             <>
           <div className="title">

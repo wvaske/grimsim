@@ -522,3 +522,20 @@ table.sortable tfoot tr.pettotal .meta { margin-bottom: 4px; }
 code.secret { user-select: all; word-break: break-all; background: var(--bg, #111); padding: 2px 6px; border-radius: 4px; }
 .account .checks input { width: auto; }
 .account .checks label span, .account .checks .note { padding: 0; }
+
+/* saves, storage and trades */
+.exchange { display: grid; gap: 14px; padding: 14px 20px; max-width: 1100px; }
+.exchange .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.exchange h4 { margin: 14px 0 4px; }
+.exchange table.plain { width: 100%; border-collapse: collapse; }
+.exchange table.plain th { text-align: left; color: var(--dim); font-weight: 400; font-size: 12px; padding: 4px 8px; }
+.exchange table.plain td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: middle; }
+.exchange td.acts { text-align: right; white-space: normal; }
+.exchange td.acts > * { margin-left: 6px; }
+.exchange a.ghost { border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; color: var(--dim); text-decoration: none; display: inline-block; }
+.exchange .tag { margin-left: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--dim); }
+.exchange .trade { border-top: 1px solid var(--line); padding: 8px 0; }
+.exchange .trade.open { border-left: 2px solid var(--accent); padding-left: 10px; }
+.exchange .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 6px 0; }
+.exchange .sides label { display: block; margin: 3px 0; }
+@media (max-width: 700px) { .exchange .sides { grid-template-columns: 1fr; } }

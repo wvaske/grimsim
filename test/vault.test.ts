@@ -1,0 +1,163 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Accounts } from '../src/server/accounts.ts';
+import { savePath, Vault, VaultError } from '../src/server/vault.ts';
+import { parseStash } from '../src/core/save/parse.ts';
+import { sameCopyKey } from '../src/core/seen.ts';
+import { held, one, stashFile } from './stashfile.ts';
+
+const sha = (d: Buffer) => createHash('sha256').update(d).digest('hex');
+const bases = (d: Buffer, tab = 0) => parseStash(d).tabs[tab].items.map((i) => i.base.split('/').pop());
+const refuses = (fn: () => unknown, status: number, text?: RegExp) => assert.throws(fn, (e) => e instanceof VaultError && e.status === status && (!text || text.test(e.message)));
+
+async function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'grimsim-vault-'));
+  const a = new Accounts(':memory:');
+  const wes = await a.signup('wes', 'a long password', a.invite(undefined), '1.1.1.1');
+  const ann = await a.signup('ann', 'a long password', a.invite(wes), '1.1.1.1');
+  const v = new Vault(a.db);
+  const at = (u: { id: number }) => ({ save: join(dir, String(u.id), 'save'), backups: join(dir, String(u.id), 'backups') });
+  return { dir, v, wes, ann, at, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+const A = held('records/items/a.dbr', 0, 0, { seed: 11 });
+const B = held('records/items/b.dbr', 1, 0, { seed: 22, prefix: 'records/p.dbr' });
+const C = held('records/items/c.dbr', 2, 0, { seed: 33 });
+const pick = (it: typeof A) => ({ key: sameCopyKey(it), x: it.x!, y: it.y! });
+const shared = (index: number) => ({ kind: 'shared' as const, index });
+
+test('only save files are kept, under their own names', () => {
+  assert.equal(savePath('transfer.gst'), 'transfer.gst');
+  assert.equal(savePath('main/_Roon/player.gdc'), 'main/_Roon/player.gdc');
+  for (const bad of ['../x', 'main/../player.gdc', 'main/a/b/player.gdc', 'main/_Roon/player.gdc.bak', '/etc/passwd', 'main/..\\x/player.gdc', 'transfer.gst/../../x', 7, undefined]) assert.equal(savePath(bad), undefined);
+});
+
+test('a save is sent, an item goes to storage, and the changed save waits until the machine has it', async () => {
+  const { v, wes, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    const file = stashFile(77, [[A, B, C], []]);
+    assert.deepEqual(v.receive(wes.id, save, backups, 'transfer.gst', file, one), { state: 'taken', pending: false, notes: [] });
+    refuses(() => v.receive(wes.id, save, backups, 'transfer.gst', Buffer.from('not a save at all, just text'), one), 400);
+    refuses(() => v.receive(wes.id, save, backups, '../transfer.gst', file, one), 400);
+    assert.equal(v.files(wes.id, save)[0].pending, false);
+
+    const id = v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(B), 'Shared stash', one);
+    assert.deepEqual(bases(v.read(save, 'transfer.gst')).sort(), ['a.dbr', 'c.dbr']);
+    const st = v.files(wes.id, save)[0];
+    assert.equal(st.pending, true);
+    assert.equal(st.changes.length, 1);
+    // in storage, but not to be used until the machine has the save without it
+    assert.equal(v.storageOf(wes.id)[0].leaving, 'transfer.gst');
+    refuses(() => v.take(wes.id, save, backups, id, 'transfer.gst', shared(1), one), 409, /not been taken back/);
+    // the machine sends the old file again: nothing new, the change still waits
+    assert.equal(v.receive(wes.id, save, backups, 'transfer.gst', file, one).state, 'waiting');
+    // a wrong hash confirms nothing
+    assert.equal(v.taken(wes.id, save, 'transfer.gst', sha(file)), false);
+    assert.equal(v.taken(wes.id, save, 'transfer.gst', st.hash), true);
+    assert.equal(v.files(wes.id, save)[0].pending, false);
+    assert.equal(v.storageOf(wes.id)[0].leaving, undefined);
+
+    // and out of storage into another tab: the same item, with its seed
+    const back = v.take(wes.id, save, backups, id, 'transfer.gst', shared(1), one);
+    assert.equal(back.seed, 22);
+    assert.equal(back.prefix, 'records/p.dbr');
+    assert.deepEqual(bases(v.read(save, 'transfer.gst'), 1), ['b.dbr']);
+    assert.deepEqual(v.storageOf(wes.id), []);
+    refuses(() => v.take(wes.id, save, backups, id, 'transfer.gst', shared(1), one), 404);
+    assert.equal(v.files(wes.id, save)[0].pending, true);
+  } finally {
+    done();
+  }
+});
+
+test('a newer save from the machine gets the waiting changes again', async () => {
+  const { v, wes, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    v.receive(wes.id, save, backups, 'transfer.gst', stashFile(77, [[A, B, C], []]), one);
+    v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(B), 'Shared stash', one);
+    // the player played on without taking the changed save: a new item, and B is still there
+    const D = held('records/items/d.dbr', 3, 0, { seed: 44 });
+    const newer = stashFile(78, [[A, B, C, D], []]);
+    const r = v.receive(wes.id, save, backups, 'transfer.gst', newer, one);
+    assert.equal(r.state, 'taken');
+    assert.equal(r.pending, true);
+    assert.deepEqual(bases(v.read(save, 'transfer.gst')).sort(), ['a.dbr', 'c.dbr', 'd.dbr']);
+    assert.equal(v.storageOf(wes.id).length, 1);
+    // once the machine sends the file as the server has it, all is settled
+    assert.deepEqual(v.receive(wes.id, save, backups, 'transfer.gst', v.read(save, 'transfer.gst'), one), { state: 'same', pending: false, notes: [] });
+    assert.equal(v.storageOf(wes.id)[0].leaving, undefined);
+    // the old files are kept
+    assert.ok(readFileSync(join(backups, (await import('node:fs')).readdirSync(backups)[0], 'transfer.gst')).length > 0);
+  } finally {
+    done();
+  }
+});
+
+test('what cannot be written back is not stored', async () => {
+  const { v, wes, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    const fitted = held('records/items/f.dbr', 1, 0, { seed: 5, component: 'records/comp.dbr', componentSeed: 3 });
+    const asc = held('records/items/g.dbr', 2, 0, { seed: 6, extra: ['records/asc.dbr', 0, 0, 0, 0] });
+    v.receive(wes.id, save, backups, 'transfer.gst', stashFile(9, [[A, fitted, asc]]), one);
+    refuses(() => v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(fitted), '', one), 409, /component/);
+    refuses(() => v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(asc), '', one), 409, /ascended/);
+    refuses(() => v.put(wes.id, save, backups, 'transfer.gst', shared(0), { key: 'nothing', x: 0, y: 0 }, '', one), 404);
+    assert.equal(v.files(wes.id, save)[0].pending, false);
+  } finally {
+    done();
+  }
+});
+
+test('a trade moves items between two players at once, or not at all', async () => {
+  const { v, wes, ann, at, done } = await setup();
+  try {
+    const w = at(wes);
+    const n = at(ann);
+    v.receive(wes.id, w.save, w.backups, 'transfer.gst', stashFile(1, [[A, B, C]]), one);
+    const E = held('records/items/e.dbr', 0, 0, { seed: 55 });
+    const F = held('records/items/f.dbr', 1, 0, { seed: 66 });
+    v.receive(ann.id, n.save, n.backups, 'transfer.gst', stashFile(2, [[E, F]]), one);
+    const b = v.put(wes.id, w.save, w.backups, 'transfer.gst', shared(0), pick(B), '', one);
+    const e = v.put(ann.id, n.save, n.backups, 'transfer.gst', shared(0), pick(E), '', one);
+    // not while the saves they came out of are still on the way
+    refuses(() => v.offer(wes.id, ann.id, [b], [], ''), 409);
+    assert.deepEqual(v.othersStorage(wes.id), []);
+    v.taken(wes.id, w.save, 'transfer.gst', v.files(wes.id, w.save)[0].hash);
+    v.taken(ann.id, n.save, 'transfer.gst', v.files(ann.id, n.save)[0].hash);
+    assert.deepEqual(v.othersStorage(wes.id).map((s) => s.id), [e]);
+
+    refuses(() => v.offer(wes.id, ann.id, [e], [], ''), 404);
+    refuses(() => v.offer(wes.id, wes.id, [b], [], ''), 400);
+    refuses(() => v.offer(wes.id, ann.id, [], [], ''), 400);
+    const t = v.offer(wes.id, ann.id, [b], [e], 'swap?');
+    // what is offered is held
+    refuses(() => v.take(wes.id, w.save, w.backups, b, 'transfer.gst', shared(0), one), 409, /offered/);
+    refuses(() => v.offer(wes.id, ann.id, [b], [], ''), 409);
+    // only the one it was offered to answers it; only the one who made it takes it back
+    refuses(() => v.answer(wes.id, t, 'accept'), 404);
+    refuses(() => v.answer(ann.id, t, 'cancel'), 404);
+    assert.equal(v.answer(ann.id, t, 'accept'), 'done');
+    assert.deepEqual(v.storageOf(wes.id).map((s) => [s.id, s.state]), [[e, 'stored']]);
+    assert.deepEqual(v.storageOf(ann.id).map((s) => [s.id, s.state]), [[b, 'stored']]);
+    refuses(() => v.answer(ann.id, t, 'accept'), 404);
+    assert.equal(v.trades(wes.id)[0].state, 'done');
+
+    // ann takes B into her save
+    const got = v.take(ann.id, n.save, n.backups, b, 'transfer.gst', shared(0), one);
+    assert.equal(got.seed, 22);
+
+    // a trade whose asked-for item went away cannot be accepted, and declining gives the offer back
+    const t2 = v.offer(ann.id, wes.id, [], [e], '');
+    v.take(wes.id, w.save, w.backups, e, 'transfer.gst', shared(0), one);
+    refuses(() => v.answer(wes.id, t2, 'accept'), 409);
+    assert.equal(v.answer(wes.id, t2, 'decline'), 'declined');
+  } finally {
+    done();
+  }
+});
