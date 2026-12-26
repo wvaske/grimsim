@@ -68,6 +68,8 @@ test('a save is sent, an item goes to storage, and the changed save waits until 
     assert.deepEqual(bases(v.read(save, 'transfer.gst'), 1), ['b.dbr']);
     assert.deepEqual(v.storageOf(wes.id), []);
     refuses(() => v.take(wes.id, save, backups, id, 'transfer.gst', shared(1), one), 404);
+    // a number is never given out twice: an old trade cannot come to show a newer item
+    assert.ok(v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(A), '', one) > id);
     assert.equal(v.files(wes.id, save)[0].pending, true);
   } finally {
     done();

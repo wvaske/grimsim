@@ -1,0 +1,49 @@
+# Sync program
+
+`grimsim_sync.py` runs on the machine you play Grim Dawn on and keeps a grimsim server (one with
+accounts) in step with your saves:
+
+- a character or shared stash the game has written is sent to the server;
+- a save the server has changed (an item stored, taken out of storage, traded or rolled) is written
+  back into your save folder, **only while Grim Dawn is not running**, after a copy of the old file
+  is kept in `~/.local/share/grimsim-sync/backups`.
+
+It needs Python 3.8 or later and nothing else. It signs in with a sync key, which only reaches the
+save sync: make one on the server's page (your name, top right, "Keys for the sync program").
+
+You do not need it to use the server: the Exchange tab can send and take saves from the browser.
+The program is for a machine that should stay in step by itself, such as a Steam Deck or Steam Machine.
+
+## Run it
+
+```bash
+python3 grimsim_sync.py --init --server https://grimsim.example.org --key gs_...
+python3 grimsim_sync.py
+```
+
+`--init` writes `~/.config/grimsim-sync.json`, readable by you only. The save folder is found by
+itself (Steam on Linux, `Documents\My Games\Grim Dawn\save` on Windows); give it with `--save` when
+there is more than one. `--once` does one pass and stops.
+
+## As a service (SteamOS, Linux)
+
+```bash
+mkdir -p ~/.local/share/grimsim-sync/bin ~/.config/systemd/user
+cp grimsim_sync.py ~/.local/share/grimsim-sync/bin/
+cp grimsim-sync.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now grimsim-sync
+journalctl --user -u grimsim-sync -f
+```
+
+On Windows, run it from a terminal, or add a Task Scheduler task that runs
+`pythonw grimsim_sync.py` at sign-in.
+
+## What it will not do
+
+- Write a save while the game runs, or when it cannot tell whether it runs.
+- Write a file that is not exactly what the server said it has (by SHA-256).
+- Write over a save the game has written since it was last sent: that one is sent first, and the
+  server makes its waiting changes to the newer file.
+- Send the key anywhere but an `https://` address (or this machine).
+
+Tests: `python3 tools/sync/test_sync.py`.

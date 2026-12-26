@@ -1,0 +1,12 @@
+[Unit]
+Description=grimsim sync: sends the Grim Dawn saves to a grimsim server and takes changed saves back (only while the game is closed)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/grimsim-sync/bin/grimsim_sync.py
+Restart=always
+RestartSec=20
+Nice=10
+
+[Install]
+WantedBy=default.target
