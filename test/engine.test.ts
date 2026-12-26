@@ -323,6 +323,33 @@ test('item search: each filter is AND, OR or NOT; any skill of a class', { skip:
   assert.ok(ix.every((e) => !e.skillLevels[wideKey] || e.skillLevels[any] >= e.skillLevels[wideKey]));
 });
 
+test('item search: an attribute only on modifiers of chosen skills or classes', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { buildItemIndex, searchItems, queryProblem, ANY_SKILL_IN } = await import('../src/core/items.ts');
+  const ix = buildItemIndex(new GameDB(GAME));
+  const all = (q: Parameters<typeof searchItems>[1]) => searchItems(ix, { ...q, limit: 50000 }).items;
+  const id = 'rr:stack:Chaos';
+  const on = [ANY_SKILL_IN + 'Occultist', ANY_SKILL_IN + 'Necromancer'];
+  const anyMod = all({ attrs: [{ id, where: 'mod' }] });
+  const hits = all({ attrs: [{ id, where: 'mod', on }] });
+  assert.ok(hits.length > 0 && hits.length < anyMod.length);
+  // each has the reduction on a modifier of one of the two classes, not merely somewhere beside such a modifier
+  for (const e of hits) assert.ok(e.modifiers.some((m) => (m.mastery === 'Occultist' || m.mastery === 'Necromancer') && m.attrs?.[id]), e.name);
+  // and nothing that has it is left out
+  const want = ix.filter((e) => e.modifiers.some((m) => (m.mastery === 'Occultist' || m.mastery === 'Necromancer') && m.attrs?.[id]));
+  assert.equal(hits.length, want.length);
+  // one skill by name; each class alone adds up to both
+  const one = hits[0].modifiers.find((m) => m.attrs?.[id])!.skill;
+  assert.ok(all({ attrs: [{ id, on: [one] }] }).every((e) => e.modifiers.some((m) => m.skill === one && m.attrs?.[id])));
+  const each = new Set(on.flatMap((o) => all({ attrs: [{ id, on: [o] }] }).map((e) => e.record)));
+  assert.equal(each.size, hits.length);
+  // what all the modifiers of an item give is what each gives, put together
+  assert.ok(ix.every((e) => !e.attrs.mod || Object.keys(e.attrs.mod).every((k) => e.modifiers.some((m) => m.attrs && k in m.attrs))));
+  // a lowered resistance on a skill that places something counts as reduction too
+  assert.ok(all({ attrs: [{ id, on: ['Thermite Mine'] }] }).length > 0);
+  assert.match(queryProblem({ attrs: [{ id, on: 'Occultist' }] }) ?? '', /attrs must be/);
+});
+
 test('a summoning skill lists what the summon does', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
   const { skillLines } = await import('../src/core/engine/sim.ts');
   const db = new GameDB(GAME);

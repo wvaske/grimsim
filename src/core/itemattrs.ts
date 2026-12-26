@@ -112,6 +112,33 @@ export function matchTerms(lines: string[], terms: Term[]): boolean {
   return true;
 }
 
+/** "Any skill in <class>": at least one skill of the class, whichever it is. */
+export const ANY_SKILL_IN = 'Any skill in ';
+
+/** A modifier an item gives to one skill, as far as a search looks at it. */
+export interface ModOf {
+  skill: string;
+  mastery?: string;
+  attrs?: Record<string, number>;
+}
+/** Whether a modifier is on one of the skills named: a skill by its name, or every skill of a class as "Any skill in <class>". */
+export const modOn = (m: ModOf, on: readonly string[]) => on.some((n) => (n.startsWith(ANY_SKILL_IN) ? m.mastery === n.slice(ANY_SKILL_IN.length) : m.skill === n));
+
+/**
+ * An item's value for an attribute as a filter asks for it. With skills named (`on`), only the
+ * modifiers the item gives to those skills count, and the skill the value sits on is told.
+ */
+export function attrFor(e: { attrs: Partial<Record<Scope, Record<string, number>>>; modifiers: ModOf[] }, id: string, where?: Scope, on?: readonly string[]): { value: number; where?: Scope; skill?: string } {
+  if (!on?.length) return attrAt(e.attrs, id, where);
+  let best: { value: number; where?: Scope; skill?: string } = { value: 0 };
+  for (const m of e.modifiers) {
+    if (!modOn(m, on)) continue;
+    const v = m.attrs && Object.hasOwn(m.attrs, id) ? m.attrs[id] : 0;
+    if (v && (!best.where || (v > 0 ? v > best.value : best.value < 0 && v < best.value))) best = { value: v, where: 'mod', skill: m.skill };
+  }
+  return best;
+}
+
 /** An item's value for an attribute in one place, or its largest value in any place (the most negative one when none is above zero). */
 export function attrAt(attrs: Partial<Record<Scope, Record<string, number>>>, id: string, where?: Scope): { value: number; where?: Scope } {
   let best: { value: number; where?: Scope } = { value: 0 };
