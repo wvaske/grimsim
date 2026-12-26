@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { charLink, CopyLink, playerLink } from './links.tsx';
 import { api, type CharEntry, type Invite, type Me, type Sharing, type SyncKey } from './api.ts';
 
 const day = (t: number) => new Date(t).toLocaleDateString();
@@ -37,7 +38,7 @@ export function Account({ me, character, onSignedOut, onClose, onShared }: { me:
         </span>
       </h3>
       {error && <p className="note bad">{error}</p>}
-      {character && <Share key={character.id} character={character} users={users} onError={fail} onShared={onShared} />}
+      {character && <Share key={character.id} me={me} character={character} users={users} onError={fail} onShared={onShared} />}
       <Password onError={fail} />
       <Keys onError={fail} />
       {me.admin && <Invites onError={fail} />}
@@ -45,7 +46,7 @@ export function Account({ me, character, onSignedOut, onClose, onShared }: { me:
   );
 }
 
-function Share({ character, users, onError, onShared }: { character: CharEntry; users: string[]; onError: (e: unknown) => void; onShared: () => void }) {
+function Share({ me, character, users, onError, onShared }: { me: Me; character: CharEntry; users: string[]; onError: (e: unknown) => void; onShared: () => void }) {
   const [sharing, setSharing] = useState<Sharing>();
   useEffect(() => {
     api.sharing(character.id).then(setSharing).catch(onError);
@@ -74,6 +75,16 @@ function Share({ character, users, onError, onShared }: { character: CharEntry; 
               </label>
             ))}
           {!sharing.everyone && users.length === 0 && <span className="note">Nobody else has an account yet.</span>}
+        </div>
+      )}
+      {sharing && (
+        <div className="row">
+          <span className="note">
+            {sharing.everyone || sharing.users.length ? `A link opens ${character.name} for ${sharing.everyone ? 'any player on this server' : sharing.users.join(', ')}, once signed in.` : `Nobody can open a link to ${character.name} until you share it above.`}
+          </span>
+          <span>
+            <CopyLink link={charLink(me.name, character.id)} label="Copy link to this character" /> <CopyLink link={playerLink(me.name)} label="Copy link to all I share" />
+          </span>
         </div>
       )}
     </div>

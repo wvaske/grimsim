@@ -11,6 +11,8 @@ import type { ItemEntry } from '../../src/core/items.ts';
 import { api, settled, tex, type CharEntry, type CharacterResponse, type Moved, type Status } from './api.ts';
 import { Settings } from './Settings.tsx';
 import { Account } from './Account.tsx';
+import { Players } from './Players.tsx';
+import { clearLink, findLinked, readLink, type Link } from './links.tsx';
 import { Exchange } from './Exchange.tsx';
 import type { Me } from './api.ts';
 import { Items } from './Items.tsx';
@@ -88,6 +90,18 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
   const [error, setError] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
+  /** The player whose shared characters are shown, or undefined when that panel is closed. */
+  const [player, setPlayer] = useState<string>();
+  /** A link in the address bar that has yet to be followed (the characters may still be loading). */
+  const [link, setLink] = useState<Link | undefined>(() => (me ? readLink() : undefined));
+  /** Whether the list of characters has come in: a link is followed only then. */
+  const [listed, setListed] = useState(false);
+  useEffect(() => {
+    if (!me) return;
+    const read = () => setLink(readLink());
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, [me]);
   /** The name being typed for "Save as", or undefined when the box is closed. */
   const [saveAs, setSaveAs] = useState<string>();
   /** The name and level being typed for a new character, or undefined when the box is closed. */
@@ -117,6 +131,7 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
       if (!s.ready && !s.accounts) setShowSettings(true);
       const list = await api.characters();
       setChars(list);
+      setListed(true);
       setId((cur) => (cur && list.some((c) => c.id === cur) ? cur : list[0]?.id));
     } catch (e) {
       setError((e as Error).message);
@@ -294,6 +309,27 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
   /** The player's own characters: what others share is looked at, not searched for items or watched. */
   const own = chars.filter((c) => c.source !== 'shared');
   const viewing = chars.find((c) => c.id === id && c.source === 'shared');
+  /** Open one of the characters on the list, on the simulator's tabs. */
+  const openChar = (cid: string) => {
+    if (tab === 'Exchange') void setTab('Overview');
+    if (cid !== id) void pickCharacter(cid);
+  };
+  useEffect(() => {
+    if (!link || !me || !listed) return;
+    setLink(undefined);
+    clearLink();
+    setError('');
+    if (link.kind === 'player') return setPlayer(link.name);
+    const c = findLinked(chars, me.name, link.owner, link.char);
+    if (c) {
+      setPlayer(undefined);
+      openChar(c.id);
+    } else {
+      // not shared with this player, or gone: what that player does share is shown instead
+      setError(link.owner.toLowerCase() === me.name.toLowerCase() ? 'That link points at a character of yours that is no longer here.' : `${link.owner} has not shared that character with you, or it is no longer there.`);
+      setPlayer(link.owner);
+    }
+  }, [link, listed]);
   return (
     <div className="app">
       <header>
@@ -378,9 +414,14 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
           ))}
         </nav>
         {me ? (
-          <button className="ghost" aria-expanded={showAccount} onClick={() => setShowAccount((v) => !v)}>
-            {me.name}
-          </button>
+          <>
+            <button className="ghost" aria-expanded={player !== undefined} title="The players here and the characters they share with you" onClick={() => setPlayer((p) => (p === undefined ? me.name : undefined))}>
+              Players
+            </button>
+            <button className="ghost" aria-expanded={showAccount} onClick={() => setShowAccount((v) => !v)}>
+              {me.name}
+            </button>
+          </>
         ) : (
           <button className="ghost" onClick={() => setShowSettings((v) => !v)}>
             Sources
@@ -388,6 +429,19 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
         )}
       </header>
       {showAccount && me && <Account me={me} character={own.find((c) => c.id === id)} onSignedOut={() => onSignedOut?.()} onClose={() => setShowAccount(false)} onShared={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} />}
+      {player !== undefined && me && (
+        <Players
+          me={me}
+          chars={chars}
+          player={player}
+          onPlayer={setPlayer}
+          onOpen={(cid) => {
+            setPlayer(undefined);
+            openChar(cid);
+          }}
+          onClose={() => setPlayer(undefined)}
+        />
+      )}
       {showSettings && status && !status.accounts && <Settings status={status} onChanged={refresh} onClose={() => setShowSettings(false)} />}
       {error && <div className="banner bad">{error}</div>}
       {status && !status.ready && <div className="banner bad">{status.error} {status.accounts ? 'The game files are not set up on this server yet.' : 'Set the game directory under Sources.'}</div>}

@@ -42,7 +42,8 @@ function SignIn({ onDone }: { onDone: (user: Me) => void }) {
     try {
       const r = mode === 'in' ? await api.login(name.trim(), password) : await api.signup(name.trim(), password, invite.trim());
       // the code has done its work: take it out of the address bar
-      if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
+      // (a link to a character or a player stays: it is followed once signed in)
+      if (inviteFromLink()) window.history.replaceState(null, '', window.location.pathname);
       onDone(r.user);
     } catch (e) {
       setError((e as Error).message);
