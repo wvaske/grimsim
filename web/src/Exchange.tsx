@@ -133,7 +133,11 @@ function Saves({ files, busy, run }: { files: SaveFile[]; busy: boolean; run: Ru
           {...({ webkitdirectory: '' } as object)}
           onChange={(e) => {
             const list = e.target.files;
-            if (list?.length) void run(async () => `Sent ${(await sendPicked(list)).sent} save files.`);
+            if (list?.length)
+              void run(async () => {
+                const r = await sendPicked(list);
+                return `Sent ${r.sent} save files. ${r.notes.join(' ')}`;
+              });
             e.target.value = '';
           }}
         />

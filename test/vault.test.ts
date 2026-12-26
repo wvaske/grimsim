@@ -100,6 +100,46 @@ test('a newer save from the machine gets the waiting changes again', async () =>
   }
 });
 
+test('a change that cannot be made again to a newer save still waits, and the item stays held back', async () => {
+  const { v, wes, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    v.receive(wes.id, save, backups, 'transfer.gst', stashFile(77, [[A, B, C], []]), one);
+    const id = v.put(wes.id, save, backups, 'transfer.gst', shared(0), pick(B), '', one);
+    // the player moved B to a tab where nothing plain lies beside it, and sent that
+    const r = v.receive(wes.id, save, backups, 'transfer.gst', stashFile(79, [[A, C], [{ ...B, x: 0, y: 0 }]]), one);
+    assert.equal(r.pending, true);
+    assert.equal(r.notes.length, 1);
+    assert.equal(v.files(wes.id, save)[0].pending, true);
+    assert.equal(v.storageOf(wes.id)[0].leaving, 'transfer.gst');
+    refuses(() => v.take(wes.id, save, backups, id, 'transfer.gst', shared(0), one), 409);
+  } finally {
+    done();
+  }
+});
+
+test('files that are not saves, or are made to be costly, are turned away', async () => {
+  const { v, wes, at, done } = await setup();
+  try {
+    const { save, backups } = at(wes);
+    const good = stashFile(3, [[A]]);
+    // cut short
+    refuses(() => v.receive(wes.id, save, backups, 'transfer.gst', good.subarray(0, good.length - 9), one), 400);
+    refuses(() => v.receive(wes.id, save, backups, 'transfer.gst', good.subarray(0, 12), one), 400);
+    refuses(() => v.receive(wes.id, save, backups, 'transfer.gst', Buffer.alloc(0), one), 400);
+    // a block that says it is four gigabytes long
+    const long = Buffer.from(good);
+    long.writeUInt32LE(0xffffffff, 8);
+    const t = Date.now();
+    refuses(() => v.receive(wes.id, save, backups, 'transfer.gst', long, one), 400);
+    assert.ok(Date.now() - t < 500);
+    assert.equal(savePath(`main/${'é'.repeat(100)}/player.gdc`) !== undefined, true);
+    assert.equal(savePath(`main/${'é'.repeat(101)}/player.gdc`), undefined);
+  } finally {
+    done();
+  }
+});
+
 test('what cannot be written back is not stored', async () => {
   const { v, wes, at, done } = await setup();
   try {

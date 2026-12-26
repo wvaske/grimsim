@@ -100,6 +100,16 @@ def game_running() -> bool:
         return True
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The key goes to the server it was made for and nowhere a redirect points."""
+
+    def redirect_request(self, *a, **k):  # noqa: ANN002, ANN003
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 class Server:
     def __init__(self, url: str, key: str):
         self.url = url.rstrip("/")
@@ -110,7 +120,7 @@ class Server:
     def call(self, method: str, path: str, body: bytes | None = None, kind: str = "application/json") -> bytes:
         req = urllib.request.Request(self.url + path, data=body, method=method, headers={"authorization": f"Bearer {self.key}", "content-type": kind, "user-agent": "grimsim-sync"})
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with OPENER.open(req, timeout=60) as r:
                 return r.read(MAX_SAVE + 1)
         except urllib.error.HTTPError as e:
             try:
@@ -181,7 +191,13 @@ def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], runn
         digest = sha(data)
         if sent.get(path) == digest or len(data) > MAX_SAVE:
             continue
-        r = server.send(path, data)
+        try:
+            r = server.send(path, data)
+        except RuntimeError as e:
+            # one save the server will not take does not hold up the others; it is tried again when it changes
+            log(f"{path}: {e}")
+            sent[path] = digest
+            continue
         sent[path] = digest
         count["sent"] += 1
         for note in r.get("notes", []):
@@ -198,8 +214,8 @@ def sync(server: Server, save_dir: str, backups: str, sent: dict[str, str], runn
         target = local[path]
         with open(target, "rb") as fh:
             old = fh.read()
-        if sha(old) != sent.get(path):
-            # it was written since it was sent: the next pass sends it first
+        if sha(old) != sent.get(path) or entry.get("theirs") != sha(old):
+            # it was written since it was sent, or the server's copy came from another machine: never written over
             count["waiting"] += 1
             continue
         new = server.fetch(path)
@@ -260,6 +276,7 @@ def main() -> None:
         fd = os.open(CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump({"server": s["server"], "key": s["key"], "save": save_dir}, f, indent=2)
+        os.chmod(CONFIG, 0o600)
         print(f"Wrote {CONFIG}")
         return
     server = Server(s["server"], s["key"])

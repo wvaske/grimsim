@@ -51,8 +51,13 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const secret = (bytes = 32) => randomBytes(bytes).toString('base64url');
 
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 128 * 1024 * 1024 };
+/** Password hashing is costly on purpose: only so many at once, and only so many waiting, however many ask. */
+let hashing = 0;
+const HASHING_MAX = 24;
 function derive(password: string, salt: Buffer): Promise<Buffer> {
-  return new Promise((done, fail) => scrypt(password.normalize('NFKC'), salt, 32, SCRYPT, (e, k) => (e ? fail(e) : done(k))));
+  if (hashing >= HASHING_MAX) return Promise.reject(new AccountError(429, 'the server is busy; try again in a moment'));
+  hashing++;
+  return new Promise<Buffer>((done, fail) => scrypt(password.normalize('NFKC'), salt, 32, SCRYPT, (e, k) => (e ? fail(e) : done(k)))).finally(() => hashing--);
 }
 async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
@@ -89,6 +94,13 @@ export class Throttle {
     else this.tries.delete(key);
     return t.length >= this.max;
   }
+  /** Take back the newest try: it turned out to be a good one. */
+  forgive(key: string): void {
+    const t = this.tries.get(key);
+    if (!t) return;
+    t.pop();
+    if (!t.length) this.tries.delete(key);
+  }
   fail(key: string, now = Date.now()): void {
     this.tries.set(key, [...(this.tries.get(key) ?? []), now].slice(-this.max));
     // forget old keys now and then, so the map does not grow with every address that ever tried
@@ -99,7 +111,7 @@ export class Throttle {
 export class Accounts {
   db: DatabaseSync;
   private byAddress = new Throttle(20, 15 * 60 * 1000);
-  private byName = new Throttle(8, 15 * 60 * 1000);
+  private byName = new Throttle(30, 15 * 60 * 1000);
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
@@ -151,14 +163,16 @@ export class Accounts {
     if (typeof name !== 'string' || !NAME.test(name)) throw new AccountError(400, 'the name has to be 3 to 24 letters, digits, dots, dashes or underscores');
     const problem = passwordProblem(password);
     if (problem) throw new AccountError(400, problem);
+    // the invite is looked at before any costly work, and every try counts until it turns out good
+    const open = (c: unknown) => (typeof c === 'string' ? (this.db.prepare('SELECT id FROM invites WHERE code = ? AND used_by IS NULL AND expires > ?').get(sha(c.trim()), now) as { id: number } | undefined) : undefined);
+    this.byAddress.fail(address, now);
+    if (!open(code)) throw new AccountError(403, 'that invite code is not valid, has been used, or has run out');
+    this.byAddress.forgive(address);
     const hash = await hashPassword(password as string);
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      const inv = typeof code === 'string' ? (this.db.prepare('SELECT id FROM invites WHERE code = ? AND used_by IS NULL AND expires > ?').get(sha(code.trim()), now) as { id: number } | undefined) : undefined;
-      if (!inv) {
-        this.byAddress.fail(address, now);
-        throw new AccountError(403, 'that invite code is not valid, has been used, or has run out');
-      }
+      const inv = open(code);
+      if (!inv) throw new AccountError(403, 'that invite code is not valid, has been used, or has run out');
       if (this.userNamed(name)) throw new AccountError(409, 'that name is taken');
       const first = this.count() === 0;
       const id = Number(this.db.prepare('INSERT INTO users (name, pass, admin, created) VALUES (?, ?, ?, ?)').run(name, hash, first ? 1 : 0, now).lastInsertRowid);
@@ -175,13 +189,14 @@ export class Accounts {
     if (typeof name !== 'string' || typeof password !== 'string' || password.length > 200) throw new AccountError(400, 'name and password are needed');
     const who = name.toLowerCase().slice(0, 40);
     if (this.byAddress.blocked(address, now) || this.byName.blocked(who, now)) throw new AccountError(429, 'too many failed tries; wait a quarter of an hour');
+    // counted before the password is checked, so tries sent side by side cannot all slip past the limit
+    this.byAddress.fail(address, now);
+    this.byName.fail(who, now);
     const r = this.db.prepare('SELECT id, pass FROM users WHERE name = ?').get(name) as { id: number; pass: string } | undefined;
     const ok = await passwordIs(password, r?.pass ?? (await NOBODY));
-    if (!r || !ok) {
-      this.byAddress.fail(address, now);
-      this.byName.fail(who, now);
-      throw new AccountError(401, 'wrong name or password');
-    }
+    if (!r || !ok) throw new AccountError(401, 'wrong name or password');
+    this.byAddress.forgive(address);
+    this.byName.forgive(who);
     return this.user(r.id)!;
   }
 
@@ -191,8 +206,9 @@ export class Accounts {
     const problem = passwordProblem(next);
     if (problem) throw new AccountError(400, problem);
     this.db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(await hashPassword(next as string), user.id);
-    // whoever else was signed in with the old password is not any more
+    // whoever else was signed in with the old password is not any more, and the sync keys go with it
     this.db.prepare('DELETE FROM sessions WHERE user = ?').run(user.id);
+    this.db.prepare('DELETE FROM sync_keys WHERE user = ?').run(user.id);
   }
 
   /** A sign-in for a browser: the token goes in a cookie, its hash stays here. */

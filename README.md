@@ -147,9 +147,35 @@ Remote saves use your system's `ssh` and `scp`, so host aliases and keys from `~
 
 By default the app only answers on the machine it runs on. To reach it from other computers on your network, set `"host": "0.0.0.0"` in `grimsim.config.json` (or start it with `HOST=0.0.0.0`) and open `http://<that machine>:4777`.
 
-**There is no sign-in. Do this only on a network you trust.**
+**Without accounts there is no sign-in. Do this only on a network you trust.** For more than one player, or for the internet, see "A shared server with accounts".
 
 Sources can by default only be changed from the machine the app runs on. If that machine has no screen, add `"remoteSources": true` to `grimsim.config.json` and restart: Sources can then be changed from any machine with a private network address. That works when you open the app by address (`http://192.168.1.5:4777`); to also allow a name, list it: `"trustedHosts": ["grimsim.lan"]`. Neither setting can be changed from the web page. Anyone on that network can then point the app at other folders or another SSH host, so the same warning applies.
+
+## A shared server with accounts
+
+One grimsim can serve several players, each with their own saves and builds, and can then be opened to the internet (behind a tunnel or a reverse proxy that does https). Set `"multiUser": true` in `grimsim.config.json`, or start it with `GRIMSIM_MULTIUSER=1`.
+
+- **Invite only.** The first start prints an invite code in the server log; whoever signs up with it is the admin. The admin makes more invites under their name (top right): each is a link that works once, for two weeks.
+- **Sign-in.** A name and a password of ten characters or more. Passwords are kept as scrypt hashes; sign-in cookies, invite codes and sync keys only as hashes. Failed tries are held off for a quarter of an hour, by address and by name.
+- **Each player's own data.** Saves, saved builds, the item record and pins live in `<data>/users/<number>/`. Nothing of one player is read for another, except what they share.
+- **Sharing.** Under your name, choose who can see the character on screen: everyone on the server, or the players you tick. They find it under "Shared with me", can look at everything, and their first change makes a copy of their own. Only you can change yours.
+- **Saves.** Your saves stay on your machine; the server keeps a copy. On the **Exchange** tab, connect your save folder (Chrome and Edge) and press Sync, or send the folder by hand. When the server changes a save, the changed file has to go back into your save folder with the game closed: Sync writes it (keeping the old file beside it), or you download it and put it in place. [`tools/sync`](tools/sync/README.md) is a small program that does this by itself on the machine you play on.
+- **Storage.** Move an item from a bag or stash into your storage on the server, and from there into any of your characters. An item is in one place: storing it takes it out of the save, and it can be used again only once the changed save is back on your machine. Items with a component, an augment or an ascended bonus cannot be stored yet.
+- **Trades.** Offer items from your storage to another player, ask for some of theirs, or give without asking. Everything changes hands when they accept. Items made with Roll a Drop are marked "rolled".
+
+On such a server the Sources cannot be changed from the page, and no save on another machine is read over SSH: the game folder comes from the config file or `GD_GAME`, and saves come from the players.
+
+### In Docker
+
+The [`Dockerfile`](Dockerfile) builds an image with no game data in it. Mount a copy of your game's `database/` and `resources/` folders and a volume for the data:
+
+```bash
+docker build -t grimsim .
+docker run -d --name grimsim -p 4777:4777 -v grimsim-data:/data -v "/path/to/Grim Dawn:/game:ro" grimsim
+docker logs grimsim   # the first invite code
+```
+
+Put https in front of it before opening it to the internet, and set `GRIMSIM_TRUST_PROXY=1` when that proxy is the only way in (a Cloudflare tunnel, for one), so failed sign-ins are counted by the visitor's address and not the proxy's.
 
 ## Where things are kept
 
@@ -163,6 +189,7 @@ Everything the app writes stays on the machine it runs on, under folders that gi
 | `data/pins.json` | Pinned items |
 | `.cache/remote-save/` | Copies of saves fetched over SSH |
 | `data/backups/` | Save files as they were before an item was added to them |
+| `data/grimsim.db`, `data/users/` | With accounts: the accounts, storage and trades, and each player's folder |
 
 ## Accuracy
 
@@ -184,7 +211,7 @@ The formulas come from the game database where it has them (`combatformulas.dbr`
 ## Not built yet
 
 - Item roll quality: what a seed rolls on each stat
-- Stash management and moving items between stashes
+- Stash management inside one save; storing or trading items that carry a component, an augment or an ascended bonus
 - More save editing: putting back an item you sold from the item record, adding a component or augment to an added item, ascended affixes
 - Skill priority beyond over-cap points: taking points from low-priority skills to feed higher ones
 

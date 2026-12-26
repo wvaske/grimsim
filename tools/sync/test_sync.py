@@ -32,7 +32,7 @@ class FakeServer:
         self.have[path] = data
 
     def files(self):
-        return [{"path": p, "hash": gs.sha(d), "pending": self.theirs.get(p) != gs.sha(d), "changes": ["added: x"]} for p, d in self.have.items()]
+        return [{"path": p, "hash": gs.sha(d), "theirs": self.theirs.get(p), "pending": self.theirs.get(p) != gs.sha(d), "changes": ["added: x"]} for p, d in self.have.items()]
 
     def fetch(self, path):
         return self.have[path]
@@ -112,6 +112,27 @@ class SyncTest(unittest.TestCase):
         c = self.run_sync()
         self.assertEqual((c["written"], c["waiting"]), (0, 1))
         self.assertEqual(open(self.stash, "rb").read(), b"stash one")
+
+    def test_a_save_from_another_machine_is_not_written_over_this_one(self):
+        self.run_sync()
+        # another machine sent a different save of the same character, and the server changed that one
+        self.server.theirs["transfer.gst"] = gs.sha(b"the other machine's stash")
+        self.server.change("transfer.gst", b"the other machine's stash with a new item")
+        c = self.run_sync()
+        self.assertEqual((c["written"], c["waiting"]), (0, 1))
+        self.assertEqual(open(self.stash, "rb").read(), b"stash one")
+
+    def test_one_refused_save_does_not_stop_the_rest(self):
+        real = self.server.send
+
+        def send(path, data):
+            if path.startswith("main/"):
+                raise RuntimeError("the server said 400: that file cannot be read")
+            return real(path, data)
+
+        self.server.send = send
+        self.assertEqual(self.run_sync()["sent"], 1)
+        self.assertIn("transfer.gst", self.server.have)
 
     def test_the_key_is_not_sent_in_the_clear(self):
         with self.assertRaises(SystemExit):
