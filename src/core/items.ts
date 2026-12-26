@@ -405,6 +405,35 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
 }
 
 /** Every equippable item, component, augment, relic and affix in the game database. */
+/** The larger of two values that are there; below zero, the lower. */
+const larger = (a: number, b: number) => (!a ? b : !b ? a : a > 0 || b > 0 ? Math.max(a, b) : Math.min(a, b));
+
+/**
+ * Attributes that stand for several: resistance reduction of whichever kind (`rr:any:<type>`), and
+ * everything some item gives to pets as "to the character or to pets" (`either:<id>`), which an item
+ * has when it gives the one or the other.
+ */
+function grouped(index: ItemEntry[]): void {
+  const bags = new Set<Attrs>();
+  for (const e of index) {
+    for (const s of SCOPES) if (e.attrs[s]) bags.add(e.attrs[s]!);
+    for (const m of e.modifiers) if (m.attrs) bags.add(m.attrs);
+  }
+  for (const bag of bags)
+    for (const [k, v] of Object.entries(bag)) {
+      const m = k.match(/^((?:pet:)?rr:)(?:stack|flat|percent):(\w+)$/);
+      if (m) bag[`${m[1]}any:${m[2]}`] = larger(bag[`${m[1]}any:${m[2]}`] ?? 0, v);
+    }
+  // what pets get from some item, somewhere
+  const forPets = new Set<string>();
+  for (const bag of bags) for (const k of Object.keys(bag)) if (k.startsWith('pet:')) forPets.add(k.slice(4));
+  for (const bag of bags)
+    for (const id of forPets) {
+      const v = larger(Object.hasOwn(bag, id) ? bag[id] : 0, Object.hasOwn(bag, 'pet:' + id) ? bag['pet:' + id] : 0);
+      if (v) bag['either:' + id] = v;
+    }
+}
+
 export function buildItemIndex(db: GameDB): ItemEntry[] {
   const out: ItemEntry[] = [];
   const sets = new Map<string, SetInfo | undefined>();
@@ -424,6 +453,7 @@ export function buildItemIndex(db: GameDB): ItemEntry[] {
     const e = entry(db, path, rec, type, subtype, sets);
     if (e) out.push(e);
   }
+  grouped(out);
   const from = itemSources(db);
   const stock = factionStock(db);
   for (const e of out) {

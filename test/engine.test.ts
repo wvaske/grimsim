@@ -350,6 +350,30 @@ test('item search: an attribute only on modifiers of chosen skills or classes', 
   assert.match(queryProblem({ attrs: [{ id, on: 'Occultist' }] }) ?? '', /attrs must be/);
 });
 
+test('item search: resistance reduction of any kind, and what an item gives to the character or to pets', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { buildItemIndex, searchItems, attrOptions } = await import('../src/core/items.ts');
+  const ix = buildItemIndex(new GameDB(GAME));
+  const ids = (id: string) => new Set(searchItems(ix, { attrs: [{ id }], limit: 50000 }).items.map((e) => e.record));
+  const union = (...l: string[]) => new Set(l.flatMap((id) => [...ids(id)]));
+  // any kind is the three kinds together, for one resistance and for all
+  for (const t of ['Chaos', 'any']) assert.deepEqual(ids(`rr:any:${t}`), union(`rr:stack:${t}`, `rr:flat:${t}`, `rr:percent:${t}`));
+  assert.ok(ids('rr:any:Chaos').size > ids('rr:stack:Chaos').size);
+  // to the character or to pets is the two together
+  const opts = attrOptions(ix);
+  const petIds = opts.filter((o) => o.id.startsWith('pet:')).map((o) => o.id.slice(4));
+  assert.ok(petIds.length > 50 && petIds.includes('offensiveFireModifier') && petIds.includes('rr:any:Chaos'));
+  for (const id of petIds) {
+    assert.deepEqual(ids('either:' + id), union(id, 'pet:' + id), id);
+    assert.ok(ids('either:' + id).size >= ids(id).size);
+  }
+  assert.ok(ids('either:rr:any:any').size > ids('rr:any:any').size);
+  assert.equal(opts.find((o) => o.id === 'either:rr:any:Chaos')?.group, 'You or pets');
+  assert.match(opts.find((o) => o.id === 'rr:any:Chaos')!.label, /any kind, Chaos Resistance/);
+  // nothing is offered for the character or pets that no item gives to pets
+  assert.ok(opts.filter((o) => o.id.startsWith('either:')).every((o) => opts.some((p) => p.id === 'pet:' + o.id.slice(7))));
+});
+
 test('a summoning skill lists what the summon does', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
   const { skillLines } = await import('../src/core/engine/sim.ts');
   const db = new GameDB(GAME);
