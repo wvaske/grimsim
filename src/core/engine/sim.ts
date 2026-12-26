@@ -627,6 +627,17 @@ export function simulate(db: GameDB, build: Build): SimResult {
       if (pb) for (const l of recLines(pb, 1, source)) lines.push(`Pets: ${l}`);
       const skill = grantedSkill(db, rec, 1);
       if (skill) lines.push(`Grants skill: ${skill.name} (level ${skill.level})`);
+      // what it changes about the character's skills, line by line under the skill's name
+      for (let i = 1; i <= 6; i++) {
+        const target = str(rec['modifiedSkillName' + i]);
+        const mod = db.get(str(rec['modifierSkillName' + i]));
+        if (!target || !mod || !db.get(target)) continue;
+        const what = skillLines(db, mod, 1, source);
+        const all = [...what.lines, ...what.petLines.map((l) => `Pets: ${l}`)];
+        const to = `Modifies ${skillDisplayName(db, target)}`;
+        if (all.length) for (const l of all) lines.push(`${to}: ${l}`);
+        else lines.push(to);
+      }
       // a plain item has no level of its own: its affixes set what is needed to wear it
       if (role === 'base' || role === 'prefix' || role === 'suffix') view.level = Math.max(view.level, num(rec.levelRequirement));
       view.parts.push({ role, record: path, name: names[role] ?? role, lines, skill });
