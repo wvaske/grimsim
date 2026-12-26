@@ -375,6 +375,9 @@ table.sortable th button.sortbtn { padding: 5px 8px; }
 .attrfilter .how { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; font-size: 12px; color: var(--dim); }
 .attrfilter .how select { flex: 1; min-width: 0; }
 .attrfilter .how input[inputmode] { width: 54px; }
+.attrfilter .onskills { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--dim); }
+.attrfilter .onskills input { flex: 1; min-width: 120px; font-size: 12px; }
+.attrfilter .onskills .picked { background: none; border: 1px solid var(--accent); border-radius: 999px; padding: 2px 8px; font-size: 12px; color: var(--accent); cursor: pointer; }
 .attrfilter .how label { display: flex; gap: 3px; align-items: center; white-space: nowrap; }
 .addattr, .order { display: flex; gap: 6px; align-items: center; }
 .addattr select, .order select { flex: 1; min-width: 0; }
@@ -486,6 +489,8 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 
 .seenlist { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; margin: 4px 0; }
 .seenpick { display: flex; gap: 8px; align-items: flex-start; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
+.seenpick .seenrow { flex: 1; min-width: 0; }
+.seenpick .equipseen { flex: none; align-self: center; }
 .seenpick.on { border-color: var(--accent, var(--good)); }
 .seenrow .affix small { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
 .seenrow .good { color: var(--good); } .seenrow .warnc { color: var(--warn); }

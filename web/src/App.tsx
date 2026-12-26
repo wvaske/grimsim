@@ -8,6 +8,7 @@ import { readKept, writeKept } from './kept.ts';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
 import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
+import type { SeenVariant } from '../../src/core/seen.ts';
 import { api, settled, tex, type CharEntry, type CharacterResponse, type Moved, type Status } from './api.ts';
 import { Settings } from './Settings.tsx';
 import { Account } from './Account.tsx';
@@ -74,7 +75,7 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
   // an item of the item database opened to compare, roll or add to a save
   const [bench, setBench] = useState<{ entry: ItemEntry; roll: boolean }>();
   // an item of the item database about to be put on the open character
-  const [equipping, setEquipping] = useState<{ entry: ItemEntry; slot?: Slot; affixes?: { prefix?: string; suffix?: string; ascendant?: string } }>();
+  const [equipping, setEquipping] = useState<{ entry: ItemEntry; slot?: Slot; affixes?: { prefix?: string; suffix?: string; ascendant?: string }; variant?: SeenVariant }>();
   /** What was last put on from the item database, in words. */
   const [equipped, setEquipped] = useState('');
   useEffect(() => setEquipped(''), [id]);
@@ -531,7 +532,7 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
           {pane('Item database', () => (
             <>
               {equipped && <div className="banner good">{equipped}</div>}
-              <Items keep="grimsim.items" charId={id} sim={sim} onBench={(entry, roll) => setBench({ entry, roll })} onEquip={data && loaded ? (entry) => setEquipping({ entry }) : undefined} onEquipSet={data && loaded ? equipSet : undefined} />
+              <Items keep="grimsim.items" charId={id} sim={sim} onBench={(entry, roll) => setBench({ entry, roll })} onEquip={data && loaded ? (entry, variant) => setEquipping({ entry, variant }) : undefined} onEquipSet={data && loaded ? equipSet : undefined} />
               {bench && (
                 <ItemBench
                   key={bench.entry.record}
@@ -543,11 +544,12 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
                   charId={id}
                   onClose={() => setBench(undefined)}
                   onEquip={data && loaded ? (slot, affixes) => setEquipping({ entry: bench.entry, slot, affixes }) : undefined}
+                  onEquipSeen={data && loaded ? (variant) => setEquipping({ entry: bench.entry, variant }) : undefined}
                 />
               )}
               {equipping && data && sim && (
                 <EquipAsk
-                  key={equipping.entry.record}
+                  key={equipping.entry.record + (equipping.variant?.key ?? '')}
                   {...equipping}
                   build={data.build}
                   sim={sim}

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SeenList } from './SeenList.tsx';
+import { SLOTS_OF } from './EquipAsk.tsx';
+import type { SeenVariant } from '../../src/core/seen.ts';
 import { SetPieces } from './SetPieces.tsx';
 import { readKept, useKept } from './kept.ts';
 import { SkillLine } from './SkillTip.tsx';
@@ -9,7 +11,7 @@ import { GrantedSkillView } from './Debuffs.tsx';
 import type { AttrOption, FilterMode, ItemEntry, ItemQuery, SkillFilter, SkillOption, SkillRef } from '../../src/core/items.ts';
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import { FITS, fitLabel } from '../../src/core/fits.ts';
-import { attrAt, GROUPS, parseTerms, SCOPE_LABEL, SCOPES, type Scope } from '../../src/core/itemattrs.ts';
+import { ANY_SKILL_IN, attrAt, attrFor, GROUPS, modOn, parseTerms, SCOPE_LABEL, SCOPES, type Scope } from '../../src/core/itemattrs.ts';
 import { api, tex } from './api.ts';
 
 const TYPES = ['head', 'shoulders', 'chest', 'hands', 'legs', 'feet', 'waist', 'amulet', 'ring', 'medal', 'weapon', 'offhand', 'shield', 'relic', 'component', 'augment', 'prefix', 'suffix'];
@@ -19,6 +21,8 @@ interface AttrRow {
   /** What is typed: the name of an attribute. */
   name: string;
   where: Scope | '';
+  /** With "skill modifier": only modifiers on these skills or classes. */
+  on?: string[];
   min: string;
   max: string;
   mode: FilterMode;
@@ -81,7 +85,7 @@ export interface ItemsProps {
   /** Limit results to the components and augments that go on these kinds of equipment, and hide that filter. */
   fixedFits?: string[];
   /** Show "Equip" on each result that can be worn or attached. */
-  onEquip?: (e: ItemEntry) => void;
+  onEquip?: (e: ItemEntry, seen?: SeenVariant) => void;
   /** Put every item of a set on the open character; answers with what was done. */
   onEquipSet?: (set: string, keep: boolean) => Promise<string>;
 }
@@ -109,7 +113,7 @@ function skillsOf(sim: SimResult | undefined) {
 const wornOf = (sim: SimResult | undefined, set: string) => sim && new Set(sim.sets.find((s) => s.record.toLowerCase() === set.toLowerCase())?.members.filter((m) => m.worn).map((m) => m.record.toLowerCase()));
 
 /** The seen copies of one item, fetched once its list is opened. */
-function SeenWhenOpen({ record }: { record: string }) {
+function SeenWhenOpen({ record, onEquip }: { record: string; onEquip?: (v: SeenVariant) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -120,7 +124,7 @@ function SeenWhenOpen({ record }: { record: string }) {
     d.addEventListener('toggle', on);
     return () => d.removeEventListener('toggle', on);
   }, []);
-  return <div ref={ref}>{open && <SeenList record={record} />}</div>;
+  return <div ref={ref}>{open && <SeenList record={record} onEquip={onEquip} />}</div>;
 }
 
 export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep, onBench, charId, sim, fixedFits, onEquip, onEquipSet }: ItemsProps = {}) {
@@ -193,12 +197,18 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const byId = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
   const skillByName = useMemo(() => new Map(skillOpts.map((o) => [o.name.toLowerCase(), o.name])), [skillOpts]);
   const known = (r: AttrRow) => byName.get(r.name.trim().toLowerCase());
+  /** The skills some item modifies, classes first; a class is typed by its bare name. */
+  const modSkillOpts = useMemo(() => skillOpts.filter((o) => o.modified > 0 && (!o.wide || o.name.startsWith(ANY_SKILL_IN))).sort((a, b) => Number(b.wide) - Number(a.wide)), [skillOpts]);
+  const modSkillByName = useMemo(() => new Map(modSkillOpts.map((o) => [(o.wide ? o.name.slice(ANY_SKILL_IN.length) : o.name).toLowerCase(), o.name])), [modSkillOpts]);
+  /** What is being typed into each row's skill box. */
+  const [onDraft, setOnDraft] = useState<Record<number, string>>({});
 
   const query = useMemo<ItemQuery>(() => {
-    const attrs = rows.filter(known).map((r) => ({ id: known(r)!.id, where: r.where || undefined, min: number(r.min), max: number(r.max), mode: r.mode }));
+    const onOf = (r: AttrRow) => (r.where === 'mod' && r.on?.length ? r.on : undefined);
+    const attrs = rows.filter(known).map((r) => ({ id: known(r)!.id, where: r.where || undefined, on: onOf(r), min: number(r.min), max: number(r.max), mode: r.mode }));
     const picked = sortBy.startsWith('attr:') ? rows[Number(sortBy.slice(5))] : undefined;
     const sort: ItemQuery['sort'] =
-      picked && known(picked) ? { by: 'attr', id: known(picked)!.id, where: picked.where || undefined, asc } : sortBy === 'level' || sortBy === 'name' || sortBy === 'skills' ? { by: sortBy, asc: sortBy === 'name' ? !asc : asc } : undefined;
+      picked && known(picked) ? { by: 'attr', id: known(picked)!.id, where: picked.where || undefined, on: onOf(picked), asc } : sortBy === 'level' || sortBy === 'name' || sortBy === 'skills' ? { by: sortBy, asc: sortBy === 'name' ? !asc : asc } : undefined;
     return {
       text,
       types: fixedTypes ?? types,
@@ -374,6 +384,30 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                 <input inputMode="decimal" placeholder="min" aria-label="At least" value={r.min} onChange={(e) => setRow(i, { min: e.target.value.replace(/[^\d.-]/g, '') })} />
                 <input inputMode="decimal" placeholder="max" aria-label="At most" value={r.max} onChange={(e) => setRow(i, { max: e.target.value.replace(/[^\d.-]/g, '') })} />
               </div>
+              {r.where === 'mod' && (
+                <div className="onskills">
+                  <span>on</span>
+                  {(r.on ?? []).map((n) => (
+                    <button key={n} className="picked" title="Remove" onClick={() => setRow(i, { on: r.on!.filter((x) => x !== n) })}>
+                      {n.startsWith(ANY_SKILL_IN) ? `any ${n.slice(ANY_SKILL_IN.length)} skill` : n} ×
+                    </button>
+                  ))}
+                  <input
+                    list="modskill-options"
+                    placeholder={r.on?.length ? 'or…' : 'any skill: type a skill or class to narrow'}
+                    aria-label="Only modifiers on this skill or class"
+                    value={onDraft[i] ?? ''}
+                    onChange={(e) => {
+                      // a name from the list is taken at once; anything else stays as typed
+                      const name = modSkillByName.get(e.target.value.trim().toLowerCase());
+                      if (name) {
+                        if (!r.on?.includes(name)) setRow(i, { on: [...(r.on ?? []), name] });
+                        setOnDraft({ ...onDraft, [i]: '' });
+                      } else setOnDraft({ ...onDraft, [i]: e.target.value });
+                    }}
+                  />
+                </div>
+              )}
             </div>
           );
         })}
@@ -404,6 +438,14 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
           </select>
         </div>
         {rows.length + skills.length > 1 && <div className="hint">An item must match every AND filter, at least one of the OR filters when there are any, and no NOT filter. Attributes and skills count together.</div>}
+        <datalist id="modskill-options">
+          {modSkillOpts.map((o) => (
+            <option key={o.name} value={o.wide ? o.name.slice(ANY_SKILL_IN.length) : o.name}>
+              {o.wide ? 'class · ' : ''}
+              {o.modified} {o.modified === 1 ? 'item modifies' : 'items modify'} {o.wide ? 'one of its skills' : 'it'}
+            </option>
+          ))}
+        </datalist>
         <h4>Skills</h4>
         <datalist id="skill-options">
           {skillOpts.map((o) => (
@@ -505,19 +547,19 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                   <summary>
                     {result.seenCount[e.record]} {result.seenCount[e.record] === 1 ? 'copy' : 'copies'} seen in your saves
                   </summary>
-                  <SeenWhenOpen record={e.record} />
+                  <SeenWhenOpen record={e.record} onEquip={onEquip && SLOTS_OF[e.type] ? (v) => onEquip(e, v) : undefined} />
                 </details>
               )}
               {shown.length > 0 && (
                 <div className="hit">
                   {shown.map((s, i) => {
-                    const at = attrAt(e.attrs, s.id, s.where);
+                    const at: ReturnType<typeof attrFor> = attrFor(e, s.id, s.where, s.on);
                     return at.where ? (
                       <span key={i}>
                         {fmt(at.value)}{' '}
                         <small>
                           {byId.get(s.id)?.label ?? s.id}
-                          {at.where !== 'item' ? ` (${SCOPE_LABEL[at.where]})` : ''}
+                          {at.skill ? ` (modifier on ${at.skill})` : at.where !== 'item' ? ` (${SCOPE_LABEL[at.where]})` : ''}
                         </small>
                       </span>
                     ) : null;
@@ -541,7 +583,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                 </div>
               ))}
               {e.modifiers.map((m, i) => (
-                <div key={'m' + i} className={'modifier' + (wanted.includes(m.skill) ? ' wanted' : '')}>
+                <div key={'m' + i} className={'modifier' + (wanted.includes(m.skill) || shown.some((s) => s.on && modOn(m, s.on) && m.attrs && Object.hasOwn(m.attrs, s.id)) ? ' wanted' : '')}>
                   <div className={'line skillbonus' + mark({ skill: m.record, cls: m.mastery })}>
                     <SkillLine text={`Modifies ${m.skill}`} />
                     {yours({ skill: m.record })}
