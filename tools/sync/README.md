@@ -14,6 +14,19 @@ save sync: make one on the server's page (your name, top right, "Keys for the sy
 You do not need it to use the server: the Exchange tab can send and take saves from the browser.
 The program is for a machine that should stay in step by itself, such as a Steam Deck or Steam Machine.
 
+## The quick way
+
+A grimsim server hands out the program and an installer: on its Exchange tab, open **Sync program**,
+make a key, and run the one command it shows on the machine you play on.
+
+- Linux, Steam Deck, Steam Machine (`install.sh`): puts the program in `~/.local/share/grimsim-sync/bin`,
+  writes the settings, sends the saves once and starts a systemd user service.
+- Windows (`install.ps1`): puts it in `%LOCALAPPDATA%\grimsim-sync`, offers to install Python through
+  winget when there is none, and starts it without a window from a shortcut in the Startup folder
+  (no administrator rights). Its log is `sync.log` in that folder.
+
+Running the installer again updates the program and keeps the settings.
+
 ## Run it
 
 ```bash
@@ -23,7 +36,9 @@ python3 grimsim_sync.py
 
 `--init` writes `~/.config/grimsim-sync.json`, readable by you only. The save folder is found by
 itself (Steam on Linux, `Documents\My Games\Grim Dawn\save` on Windows); give it with `--save` when
-there is more than one. `--once` does one pass and stops.
+there is more than one: left to itself it uses the one the game wrote last, and says so. On Windows
+it also looks under Steam's `userdata` folder, where the saves are with Steam Cloud on. `--once` does
+one pass and stops; `--log FILE` also writes what happens to a file.
 
 ## As a service (SteamOS, Linux)
 

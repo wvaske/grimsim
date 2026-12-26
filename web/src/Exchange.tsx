@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, saveUrl, type CharEntry, type HeldItem, type Me, type SaveFile, type SavePlace, type ShownItem, type StoredItem, type Trade } from './api.ts';
+import { SyncSetup } from './SyncSetup.tsx';
 import { allowed, canOpenFolder, chooseFolder, forgetFolder, rememberedFolder, sendPicked, syncFolder } from './savefolder.ts';
 
 const when = (t: number) => new Date(t).toLocaleString();
@@ -30,6 +31,7 @@ export function Exchange({ me, chars, onChanged }: { me: Me; chars: CharEntry[];
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<'items' | 'sync'>('items');
   const saves = chars.filter((c) => c.source === 'local');
 
   const load = async () => {
@@ -62,18 +64,32 @@ export function Exchange({ me, chars, onChanged }: { me: Me; chars: CharEntry[];
 
   return (
     <div className="exchange">
+      <div className="row subnav" role="tablist" aria-label="Exchange pages">
+        <button role="tab" aria-selected={view === 'items'} className={view === 'items' ? 'on' : 'ghost'} onClick={() => setView('items')}>
+          Saves, storage and trades
+        </button>
+        <button role="tab" aria-selected={view === 'sync'} className={view === 'sync' ? 'on' : 'ghost'} onClick={() => setView('sync')}>
+          Sync program
+        </button>
+      </div>
       {error && <div className="banner bad">{error}</div>}
       {note && <div className="banner">{note}</div>}
-      <Saves files={files} busy={busy} run={run} />
-      <Storage mine={mine} saves={saves} busy={busy} run={run} />
-      <Trades me={me} trades={trades} mine={mine} others={others} busy={busy} run={run} />
+      {view === 'sync' ? (
+        <SyncSetup />
+      ) : (
+        <>
+          <Saves files={files} busy={busy} run={run} onSetup={() => setView('sync')} />
+          <Storage mine={mine} saves={saves} busy={busy} run={run} />
+          <Trades me={me} trades={trades} mine={mine} others={others} busy={busy} run={run} />
+        </>
+      )}
     </div>
   );
 }
 
 type Run = (fn: () => Promise<string | void>) => Promise<void>;
 
-function Saves({ files, busy, run }: { files: SaveFile[]; busy: boolean; run: Run }) {
+function Saves({ files, busy, run, onSetup }: { files: SaveFile[]; busy: boolean; run: Run; onSetup: () => void }) {
   const [folder, setFolder] = useState<Awaited<ReturnType<typeof rememberedFolder>>>();
   const picker = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -93,7 +109,11 @@ function Saves({ files, busy, run }: { files: SaveFile[]; busy: boolean; run: Ru
       <h3>My saves</h3>
       <p className="note">
         Your saves stay on your own machine; the server keeps a copy to simulate from and to move items in and out of. When the server changes a save (an item stored, taken out, traded or rolled), the changed file has to go back into your save folder, with the game closed.
-        The save folder is the one that holds <code>main</code> and <code>transfer.gst</code>.
+        The save folder is the one that holds <code>main</code> and <code>transfer.gst</code>.{' '}
+        <button className="link" onClick={onSetup}>
+          Set up the sync program
+        </button>{' '}
+        to have this done by itself on the machine you play on.
       </p>
       <div className="row">
         {canOpenFolder() ? (

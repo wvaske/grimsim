@@ -21,6 +21,8 @@ WORKDIR /app
 # the server is plain TypeScript run by Node, and uses nothing outside Node itself
 COPY package.json ./
 COPY src ./src
+# the sync program and its installers, handed out by the Sync program page
+COPY tools/sync ./tools/sync
 COPY --from=build /app/dist ./dist
 USER node
 VOLUME ["/data"]

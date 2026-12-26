@@ -996,6 +996,22 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon' };
 const DIST = resolve('dist');
 
+/**
+ * The sync program and its installers, for the machine a player's game runs on. They hold nothing secret and are
+ * fetched by curl and PowerShell on a machine that is not signed in, so no sign-in is asked: only these names are served.
+ */
+const DOWNLOADS = new Set(['grimsim_sync.py', 'grimsim-sync.service', 'install.sh', 'install.ps1']);
+const DOWNLOAD_DIR = resolve(process.env.GRIMSIM_SYNC_DIR ?? 'tools/sync');
+function serveDownload(url: URL, res: ServerResponse): void {
+  const name = url.pathname.slice('/download/'.length);
+  const file = join(DOWNLOAD_DIR, name);
+  if (!DOWNLOADS.has(name) || !existsSync(file)) {
+    res.writeHead(404, { 'content-type': 'text/plain' }).end('not found');
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' }).end(readFileSync(file));
+}
+
 function serveStatic(url: URL, res: ServerResponse): void {
   let path = '/';
   try {
@@ -1130,6 +1146,7 @@ const server = createServer(async (req, res) => {
   res.setHeader('x-frame-options', 'DENY');
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname.startsWith('/download/')) return serveDownload(url, res);
     if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
     res.setHeader('cache-control', 'no-store');
     if (url.pathname === '/api/auth/me') {
