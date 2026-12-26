@@ -94,11 +94,12 @@ export class Throttle {
     else this.tries.delete(key);
     return t.length >= this.max;
   }
-  /** Take back the newest try: it turned out to be a good one. */
-  forgive(key: string): void {
+  /** Take back the try counted at `at`: it turned out to be a good one, or was never judged. */
+  forgive(key: string, at: number): void {
     const t = this.tries.get(key);
-    if (!t) return;
-    t.pop();
+    const i = t?.lastIndexOf(at) ?? -1;
+    if (!t || i < 0) return;
+    t.splice(i, 1);
     if (!t.length) this.tries.delete(key);
   }
   fail(key: string, now = Date.now()): void {
@@ -167,7 +168,7 @@ export class Accounts {
     const open = (c: unknown) => (typeof c === 'string' ? (this.db.prepare('SELECT id FROM invites WHERE code = ? AND used_by IS NULL AND expires > ?').get(sha(c.trim()), now) as { id: number } | undefined) : undefined);
     this.byAddress.fail(address, now);
     if (!open(code)) throw new AccountError(403, 'that invite code is not valid, has been used, or has run out');
-    this.byAddress.forgive(address);
+    this.byAddress.forgive(address, now);
     const hash = await hashPassword(password as string);
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -193,10 +194,20 @@ export class Accounts {
     this.byAddress.fail(address, now);
     this.byName.fail(who, now);
     const r = this.db.prepare('SELECT id, pass FROM users WHERE name = ?').get(name) as { id: number; pass: string } | undefined;
-    const ok = await passwordIs(password, r?.pass ?? (await NOBODY));
+    const back = () => {
+      this.byAddress.forgive(address, now);
+      this.byName.forgive(who, now);
+    };
+    let ok: boolean;
+    try {
+      ok = await passwordIs(password, r?.pass ?? (await NOBODY));
+    } catch (e) {
+      // the password was never looked at (the server was busy): not a failed try
+      back();
+      throw e;
+    }
     if (!r || !ok) throw new AccountError(401, 'wrong name or password');
-    this.byAddress.forgive(address);
-    this.byName.forgive(who);
+    back();
     return this.user(r.id)!;
   }
 
@@ -205,10 +216,19 @@ export class Accounts {
     if (!r || typeof old !== 'string' || !(await passwordIs(old, r.pass))) throw new AccountError(403, 'the current password is wrong');
     const problem = passwordProblem(next);
     if (problem) throw new AccountError(400, problem);
-    this.db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(await hashPassword(next as string), user.id);
-    // whoever else was signed in with the old password is not any more, and the sync keys go with it
-    this.db.prepare('DELETE FROM sessions WHERE user = ?').run(user.id);
-    this.db.prepare('DELETE FROM sync_keys WHERE user = ?').run(user.id);
+    const hash = await hashPassword(next as string);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      // only if the password is still the one that was checked: of two changes sent at once, one wins and the other is told
+      if (this.db.prepare('UPDATE users SET pass = ? WHERE id = ? AND pass = ?').run(hash, user.id, r.pass).changes !== 1) throw new AccountError(409, 'the password was just changed somewhere else');
+      // whoever else was signed in with the old password is not any more, and the sync keys go with it
+      this.db.prepare('DELETE FROM sessions WHERE user = ?').run(user.id);
+      this.db.prepare('DELETE FROM sync_keys WHERE user = ?').run(user.id);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
   /** A sign-in for a browser: the token goes in a cookie, its hash stays here. */

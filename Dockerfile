@@ -24,6 +24,8 @@ COPY src ./src
 # the sync program and its installers, handed out by the Sync program page
 COPY tools/sync ./tools/sync
 COPY --from=build /app/dist ./dist
+# a new volume takes this folder's owner, so the server can write to it
+RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]
 EXPOSE 4777

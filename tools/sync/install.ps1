@@ -43,19 +43,30 @@ if ($LASTEXITCODE -ne 0) { throw 'The download is not the sync program.' }
 Move-Item -Force "$script.new" $script
 Write-Host "The program is at $script"
 
+# one that already runs is stopped first: two would write the same saves. Only the one installed here, by its full path.
+Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($script) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Seconds 1
+
 if (-not $Key -and -not (Test-Path $config)) { $Key = Read-Host 'Sync key (gs_..., from the Sync program page)' }
 if ($Key -or -not (Test-Path $config)) {
-  # the key goes by the environment, not the command line
-  $env:GRIMSIM_SERVER = $Server
-  $env:GRIMSIM_KEY = $Key.Trim()
-  & $python $script --init
-  $env:GRIMSIM_KEY = ''
-  if ($LASTEXITCODE -ne 0) { throw 'The settings could not be written (see above).' }
+  # the key goes by the environment, not the command line; what was set before is put back
+  $was = @{ server = $env:GRIMSIM_SERVER; key = $env:GRIMSIM_KEY }
+  try {
+    $env:GRIMSIM_SERVER = $Server
+    $env:GRIMSIM_KEY = $Key.Trim()
+    # (with several save folders on this PC, it asks which one)
+    & $python $script --init
+    if ($LASTEXITCODE -ne 0) { throw 'The settings could not be written (see above).' }
+  } finally {
+    $env:GRIMSIM_SERVER = $was.server
+    $env:GRIMSIM_KEY = $was.key
+  }
 }
 
 Write-Host 'Sending your saves once...'
 & $python $script --once
-if ($LASTEXITCODE -ne 0) { throw 'The first sync did not work (see above).' }
+# a save that could not be sent now does not stop the installation: the program tries again by itself
+if ($LASTEXITCODE -ne 0) { Write-Host 'Not every save was sent (see above). The program keeps trying.' }
 
 # started with Windows by a shortcut in the Startup folder, without a window
 $pythonw = Join-Path (Split-Path $python) 'pythonw.exe'
@@ -69,8 +80,6 @@ $s.WorkingDirectory = $dir
 $s.Description = 'grimsim sync'
 $s.Save()
 
-# one that already runs is stopped, and the new one started
-Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { $_.CommandLine -like '*grimsim_sync.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Process -FilePath $pythonw -ArgumentList "`"$script`" --log `"$log`"" -WorkingDirectory $dir -WindowStyle Hidden
 
 Write-Host ''

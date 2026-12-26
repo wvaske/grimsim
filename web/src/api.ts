@@ -92,6 +92,8 @@ export interface StoredItem extends ShownItem {
   state: 'stored' | 'offered';
   /** The save it came out of has not been taken back to the player's machine: it cannot be used yet. */
   leaving?: string;
+  /** The item is still in that save (worn, or it could not be taken out): it stays held back until a save without it is sent. */
+  stuck?: boolean;
   from: string;
   added: number;
 }
@@ -166,9 +168,15 @@ export interface Moved {
 /** The numbers to judge a build by: with its over-cap points moved, when any are. */
 export const settled = (d: { sim: SimResult; moved?: Moved }): SimResult => d.moved?.sim ?? d.sim;
 
+/** The player this page is for: sent with every request, so one made after another player signed in (in another tab) is refused. */
+let acting = '';
+export const actAs = (name: string) => void (acting = name);
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, init);
+  const r = await fetch(path, acting && !path.startsWith('/api/auth/') ? { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), 'x-grimsim-user': acting } } : init);
   const j = await r.json();
+  // someone else is signed in in this browser now: the page starts over as theirs
+  if (r.status === 412) window.dispatchEvent(new Event('grimsim-other-user'));
   // the sign-in ran out, or was ended somewhere else: back to the sign-in page
   if (r.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event('grimsim-signed-out'));
   if (!r.ok) throw new Error(j.error ?? r.statusText);

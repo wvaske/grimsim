@@ -3,7 +3,7 @@ import type { ItemSpan } from '../src/core/save/parse.ts';
 import type { SaveItem } from '../src/core/save/types.ts';
 
 /** A shared stash file made here, in the game's format: `tabs` lists of items in tabs of 8 by 16 cells. */
-export function stashFile(key: number, tabs: SaveItem[][]): Buffer {
+export function stashFile(key: number, tabs: SaveItem[][], w = 8, h = 16): Buffer {
   const head = Buffer.alloc(4);
   head.writeUInt32LE((key ^ 0x55555555) >>> 0);
   const e = new Enc(tableOf(head), key);
@@ -28,8 +28,8 @@ export function stashFile(key: number, tabs: SaveItem[][]): Buffer {
     e.int(tabs.length);
     for (const items of tabs) {
       block(0, () => {
-        e.int(8);
-        e.int(16);
+        e.int(w);
+        e.int(h);
         e.int(items.length);
         for (const it of items) encodeItem(e, it, span);
       });

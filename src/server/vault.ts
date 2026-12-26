@@ -36,6 +36,8 @@ const MAX_FILES = 120;
 const MAX_STORED = 2000;
 const MAX_OPEN_TRADES = 40;
 const KEEP_BACKUPS = 80;
+/** Before the path in a stored item's `leaving`: the item is still in that save and could not be taken out of it. */
+const STUCK = '!';
 
 /** A save file's path below the save folder, or undefined when it is not one this keeps. */
 export function savePath(p: unknown): string | undefined {
@@ -68,6 +70,8 @@ export function storeProblem(it: SaveItem): string | undefined {
   if (it.component) return 'it has a component on it: take that off in the game first';
   if (it.augment) return 'it has an augment on it';
   if (it.extra.some((x) => typeof x === 'string' && x)) return 'it has an ascended bonus, which cannot be written back yet';
+  // the server knows an item by its seed: without one it cannot be told from others like it, in this save or another
+  if (!it.seed) return 'the game gave it no number of its own, so it cannot be told from others like it';
   return undefined;
 }
 
@@ -82,6 +86,8 @@ export interface Stored {
   state: 'stored' | 'offered';
   /** Set while the save it came out of has not been taken back to the player's machine: it cannot be used yet. */
   leaving?: string;
+  /** Set with `leaving` when the item is still in that save (worn, or it could not be taken out): it stays held back until a save without it is sent. */
+  stuck?: boolean;
   from: string;
   added: number;
 }
@@ -123,7 +129,7 @@ export class Vault {
   private hashes = new Map<string, { stamp: string; hash: string }>();
   private hashOf(f: string): { hash: string; size: number; modified: number } {
     const st = statSync(f);
-    const stamp = `${st.mtimeMs}:${st.size}`;
+    const stamp = `${st.mtimeMs}:${st.ctimeMs}:${st.ino}:${st.size}`;
     let h = this.hashes.get(f);
     if (h?.stamp !== stamp) {
       h = { stamp, hash: sha(readFileSync(f)) };
@@ -137,11 +143,14 @@ export class Vault {
       CREATE TABLE IF NOT EXISTS save_state (user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, path TEXT NOT NULL, theirs TEXT NOT NULL, PRIMARY KEY (user, path));
       CREATE TABLE IF NOT EXISTS save_ops (id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, path TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, place TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS storage (id INTEGER PRIMARY KEY AUTOINCREMENT, owner INTEGER NOT NULL REFERENCES users(id), item TEXT NOT NULL, origin TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'stored', leaving TEXT, leaving_user INTEGER, from_char TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS holds (storage INTEGER NOT NULL, path TEXT NOT NULL, stuck INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (storage, path, stuck));
       CREATE TABLE IF NOT EXISTS made (key TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS moved (user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, key TEXT NOT NULL, PRIMARY KEY (user, key));
       CREATE TABLE IF NOT EXISTS trades (id INTEGER PRIMARY KEY, from_user INTEGER NOT NULL REFERENCES users(id), to_user INTEGER NOT NULL REFERENCES users(id), state TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, closed INTEGER);
       CREATE TABLE IF NOT EXISTS trade_items (trade INTEGER NOT NULL REFERENCES trades(id) ON DELETE CASCADE, storage INTEGER NOT NULL, side TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY (trade, storage));
     `);
+    // items held back before holds were kept one by one
+    db.exec("INSERT OR IGNORE INTO holds (storage, path, stuck) SELECT id, ltrim(leaving, '!'), leaving LIKE '!%' FROM storage WHERE leaving IS NOT NULL");
   }
 
   private tx<T>(fn: () => T): T {
@@ -177,13 +186,20 @@ export class Vault {
   private settled(user: number, path: string, hash: string): void {
     this.db.prepare('INSERT INTO save_state (user, path, theirs) VALUES (?, ?, ?) ON CONFLICT (user, path) DO UPDATE SET theirs = excluded.theirs').run(user, path, hash);
     this.db.prepare('DELETE FROM save_ops WHERE user = ? AND path = ?').run(user, path);
-    this.db.prepare('UPDATE storage SET leaving = NULL, leaving_user = NULL WHERE leaving_user = ? AND leaving = ?').run(user, path);
+    this.dropHolds(user, path, false);
+    this.showHolds(user);
+  }
+  /** Changes that undo each other leave the file as the player's machine has it: then nothing waits. */
+  private settleIfBack(user: number, path: string, data: Buffer): void {
+    const hash = sha(data);
+    if (this.theirs(user, path) === hash) this.settled(user, path, hash);
   }
   /** Put a file in place in one step, keeping what was there. */
   private write(saveDir: string, backups: string, path: string, data: Buffer): void {
     const f = this.file(saveDir, path);
     if (existsSync(f)) {
-      const keep = join(backups, stamp(), path);
+      let keep = join(backups, stamp(), path);
+      for (let n = 2; existsSync(keep); n++) keep = join(backups, `${stamp()}-${n}`, path);
       mkdirSync(dirname(keep), { recursive: true });
       writeFileSync(keep, readFileSync(f));
       try {
@@ -196,6 +212,7 @@ export class Vault {
     mkdirSync(dirname(f), { recursive: true });
     writeFileSync(`${f}.new`, data);
     renameSync(`${f}.new`, f);
+    this.hashes.delete(f);
   }
 
   /** The player's save files here, and which have changes waiting. */
@@ -212,23 +229,58 @@ export class Vault {
       const { hash, size, modified } = this.hashOf(join(saveDir, path));
       const theirs = this.theirs(user, path);
       const waiting = this.ops(user, path);
-      const pending = theirs !== hash || waiting.length > 0;
+      const pending = theirs !== hash;
       out.push({ path, hash, theirs, size, modified, pending, changes: pending ? waiting.map((o) => `${o.kind === 'add' ? 'added' : 'taken out'}: ${o.item.base.split('/').pop()!.replace(/\.dbr$/, '')}`) : [] });
     }
     return out;
   }
 
+  /** The keys of the items that left this player's saves for storage or a trade: none of them belongs in a save of theirs. */
+  private movedKeys(user: number): Set<string> {
+    // (never one without a seed: that would match every item like it)
+    return new Set((this.db.prepare('SELECT key FROM moved WHERE user = ?').all(user) as { key: string }[]).map((r) => r.key).filter((k) => !/\|0?$/.test(k)));
+  }
+
+  // A stored item is held back by every save of its owner that still has it, or has not been taken back
+  // to the player's machine without it. Each such save is one hold; the item is free when none is left.
+  /** Show on each of the player's stored items whether anything holds it back (one of its holds, a stuck one first). */
+  private showHolds(user: number): void {
+    for (const r of this.db.prepare('SELECT id FROM storage WHERE owner = ?').all(user) as { id: number }[]) {
+      const h = this.db.prepare('SELECT path, stuck FROM holds WHERE storage = ? ORDER BY stuck DESC, path LIMIT 1').get(r.id) as { path: string; stuck: number } | undefined;
+      this.db.prepare('UPDATE storage SET leaving = ?, leaving_user = ? WHERE id = ?').run(h ? (h.stuck ? STUCK : '') + h.path : null, h ? user : null, r.id);
+    }
+  }
+  private hold(storage: number, path: string, stuck: boolean): void {
+    this.db.prepare('INSERT OR IGNORE INTO holds (storage, path, stuck) VALUES (?, ?, ?)').run(storage, path, stuck ? 1 : 0);
+  }
+  /** The player's stored items with one of these keys. */
+  private storedWith(user: number, keys: Set<string>): number[] {
+    if (!keys.size) return [];
+    return (this.db.prepare('SELECT id, item FROM storage WHERE owner = ?').all(user) as { id: number; item: string }[]).filter((r) => keys.has(sameCopyKey(JSON.parse(r.item) as SaveItem))).map((r) => r.id);
+  }
+  private dropHolds(user: number, path: string, stuck: boolean): void {
+    this.db.prepare('DELETE FROM holds WHERE path = ? AND stuck = ? AND storage IN (SELECT id FROM storage WHERE owner = ?)').run(path, stuck ? 1 : 0, user);
+  }
+
   /**
    * A save file sent from the player's machine. When it is what the server has, the changes that
-   * waited are done. When it is something newer, it becomes the copy here, and the changes that
-   * were still waiting are made to it again.
+   * waited are done. When it is something newer, it becomes the copy here, and it is made to agree
+   * with what the server knows: an item that left this player's saves for storage or a trade is
+   * taken out of it wherever it lies (the player may have moved it, or sent an old file), and an
+   * item that was put into the save here and is missing from it is put in again.
    */
   receive(user: number, saveDir: string, backups: string, rawPath: unknown, data: Buffer, sizeOf: SizeOf): { state: 'same' | 'waiting' | 'taken'; pending: boolean; notes: string[] } {
     const path = savePath(rawPath);
     if (!path) throw new VaultError(400, 'that is not a save file this server keeps');
     if (data.length > MAX_SAVE) throw new VaultError(413, 'the file is too large');
+    let worn: SaveItem[] = [];
+    let first: Lists[];
     try {
-      listsOf(path, data);
+      first = listsOf(path, data);
+      if (!isStash(path)) {
+        const inv = parseCharacter(data).inventory;
+        worn = inv ? [...inv.equipment, ...inv.weapon1, ...inv.weapon2] : [];
+      }
     } catch (e) {
       throw new VaultError(400, `that file cannot be read as a Grim Dawn save: ${(e as Error).message}`);
     }
@@ -242,56 +294,92 @@ export class Vault {
     // what the player's machine already had when the server changed its copy: the change still waits
     if (have !== undefined && this.theirs(user, path) === hash) return { state: 'waiting', pending: true, notes: [] };
     if (have === undefined && this.files(user, saveDir).length >= MAX_FILES) throw new VaultError(409, 'there are too many save files here already');
-    // a newer file: the changes that were waiting are made to it
     const notes: string[] = [];
     let now = data;
-    const done: number[] = [];
-    for (const op of this.ops(user, path)) {
-      const key = sameCopyKey(op.item);
-      const lists = listsOf(path, now);
-      const at = lists.find((l) => l.span.items.some((i) => sameCopyKey(i) === key && i.stack === op.item.stack));
-      if (op.kind === 'remove') {
-        if (!at) {
-          done.push(op.id);
-          continue;
+    const gone = this.movedKeys(user);
+    /** Items that should not be in this save and could not be taken out of it. */
+    const stuck = new Set<string>();
+    /** Items taken out of it here: the stored ones wait until the machine has this file. */
+    const removed = new Set<string>();
+    const name = (it: SaveItem) => it.base.split('/').pop()!.replace(/\.dbr$/, '');
+    for (const it of worn) {
+      if (!gone.has(sameCopyKey(it))) continue;
+      stuck.add(sameCopyKey(it));
+      notes.push(`${name(it)} is in storage or was traded, and this character is wearing it: take it off and it is taken out of the save at the next sync`);
+    }
+    // the file is read once to see which of them are in it at all
+    const inFile = new Set(first.flatMap((l) => l.span.items.map((i) => sameCopyKey(i))));
+    for (const key of gone) {
+      if (!inFile.has(key)) continue;
+      const has = (k: string) => listsOf(path, now).find((l) => l.span.items.some((i) => sameCopyKey(i) === k));
+      try {
+        now = removeItem(now, has(key)!.place, (i) => sameCopyKey(i) === key, undefined, sizeOf).data;
+        removed.add(key);
+        // one was stored, one is taken out: a second copy of it in the same file is not the server's to judge
+        if (has(key)) {
+          stuck.add(key);
+          notes.push('an item that is in storage or was traded is in this save more than once: one was taken out, and the stored one is held back while another is there');
         }
-        try {
-          now = removeItem(now, at.place, (i) => sameCopyKey(i) === key && i.stack === op.item.stack, undefined, sizeOf).data;
-        } catch (e) {
-          notes.push(`an item that is in storage could not be taken out of the newer save again: ${(e as Error).message}`);
-        }
-      } else if (at) done.push(op.id);
-      else {
-        const size = sizeOf(op.item.base);
-        // where it was put before, or anywhere else with room
-        const order = [...lists.filter((l) => l.place.kind === op.place.kind && l.place.index === op.place.index), ...lists.filter((l) => !(l.place.kind === op.place.kind && l.place.index === op.place.index))];
-        let put = false;
-        for (const l of size ? order : []) {
-          try {
-            if (!freeCells(l.span, size!, sizeOf).length) continue;
-            now = addItem(now, l.place, op.item, sizeOf, undefined, true).data;
-            put = true;
-            break;
-          } catch {
-            // the next bag or tab
-          }
-        }
-        if (!put) {
-          // no room in the newer save: it goes to the player's storage instead of being lost
-          this.db.prepare("INSERT INTO storage (owner, item, origin, from_char, added) VALUES (?, ?, ?, ?, ?)").run(user, JSON.stringify(op.item), this.origin(op.item), path, Date.now());
-          done.push(op.id);
-          notes.push('an item that was to be put into this save had no room in the newer file and is in your storage');
-        }
+      } catch (e) {
+        stuck.add(key);
+        notes.push(`an item that is in storage or was traded is still in this save and could not be taken out of it: ${(e as Error).message}`);
       }
     }
+    // what was put into the save here and has not reached the player's machine
+    const back: SaveItem[] = [];
+    /** The changes that still wait once this file is the one here: what was put in again, and what was taken out. */
+    const keep: number[] = [];
+    for (const op of this.ops(user, path)) {
+      const key = sameCopyKey(op.item);
+      if (op.kind === 'remove') {
+        if (removed.has(key)) keep.push(op.id);
+        continue;
+      }
+      // put in and then taken out again before the machine ever had it: nothing to do
+      if (gone.has(key)) continue;
+      const lists = listsOf(path, now);
+      if (lists.some((l) => l.span.items.some((i) => sameCopyKey(i) === key)) || worn.some((i) => sameCopyKey(i) === key)) continue;
+      const size = sizeOf(op.item.base);
+      // where it was put before, or anywhere else with room
+      const order = [...lists.filter((l) => l.place.kind === op.place.kind && l.place.index === op.place.index), ...lists.filter((l) => !(l.place.kind === op.place.kind && l.place.index === op.place.index))];
+      let put = false;
+      for (const l of size ? order : []) {
+        try {
+          if (!freeCells(l.span, size!, sizeOf).length) continue;
+          now = addItem(now, l.place, op.item, sizeOf, undefined, true).data;
+          put = true;
+          break;
+        } catch {
+          // the next bag or tab
+        }
+      }
+      if (put) keep.push(op.id);
+      else {
+        // no room in the newer save: it goes to the player's storage instead of being lost
+        back.push(op.item);
+        notes.push(`${name(op.item)} was to be put into this save, had no room in the newer file, and is in your storage`);
+      }
+    }
+    const changed = sha(now) !== hash;
     this.write(saveDir, backups, path, now);
     this.tx(() => {
-      for (const id of done) this.db.prepare('DELETE FROM save_ops WHERE id = ?').run(id);
-      // settled only when nothing is left to do: a change that could not be made again still waits
-      if (sha(now) === hash && this.ops(user, path).length === 0) this.settled(user, path, hash);
-      else this.db.prepare('INSERT INTO save_state (user, path, theirs) VALUES (?, ?, ?) ON CONFLICT (user, path) DO UPDATE SET theirs = excluded.theirs').run(user, path, hash);
+      for (const item of back) {
+        this.db.prepare('INSERT INTO storage (owner, item, origin, from_char, added) VALUES (?, ?, ?, ?, ?)').run(user, JSON.stringify(item), this.origin(item), path, Date.now());
+        this.db.prepare('INSERT OR IGNORE INTO moved (user, key) VALUES (?, ?)').run(user, sameCopyKey(item));
+      }
+      // every change that is done with, was cancelled, or went to storage instead is forgotten: it is never made again
+      for (const op of this.ops(user, path)) if (!keep.includes(op.id)) this.db.prepare('DELETE FROM save_ops WHERE id = ?').run(op.id);
+      this.dropHolds(user, path, true);
+      for (const id of this.storedWith(user, stuck)) this.hold(id, path, true);
+      if (changed) {
+        // the changes wait until the machine has this file
+        this.db.prepare('INSERT INTO save_state (user, path, theirs) VALUES (?, ?, ?) ON CONFLICT (user, path) DO UPDATE SET theirs = excluded.theirs').run(user, path, hash);
+        for (const id of this.storedWith(user, removed)) this.hold(id, path, false);
+        this.showHolds(user);
+      } else this.settled(user, path, hash);
     });
-    return { state: 'taken', pending: sha(now) !== hash || this.ops(user, path).length > 0, notes };
+    if (stuck.size) console.warn(`vault: user ${user} sent ${path} with ${stuck.size} item(s) that are in storage or traded and could not be taken out`);
+    return { state: 'taken', pending: changed, notes };
   }
 
   read(saveDir: string, path: string): Buffer {
@@ -310,7 +398,11 @@ export class Vault {
   forget(user: number, saveDir: string, backups: string, path: string): void {
     const f = this.file(saveDir, path);
     if (!existsSync(f)) throw new VaultError(404, 'no such save file here');
-    if (this.ops(user, path).length) throw new VaultError(409, 'a change to this save is still waiting to be taken to your machine');
+    if (this.theirs(user, path) !== sha(readFileSync(f))) throw new VaultError(409, 'a change to this save is still waiting to be taken to your machine');
+    // an item that is in storage and still in this save: with the save gone, nothing could ever show it was taken out
+    if (this.db.prepare('SELECT 1 FROM holds WHERE path = ? AND storage IN (SELECT id FROM storage WHERE owner = ?) LIMIT 1').get(path, user)) throw new VaultError(409, 'an item in your storage is still in this save: take it out in the game and sync first');
+    this.db.prepare('DELETE FROM save_ops WHERE user = ? AND path = ?').run(user, path);
+    this.hashes.delete(f);
     const keep = join(backups, stamp(), path);
     mkdirSync(dirname(keep), { recursive: true });
     renameSync(f, keep);
@@ -355,9 +447,11 @@ export class Vault {
     // the file before the first change is what the player's machine has
     return this.tx(() => {
       const id = Number(this.db.prepare('INSERT INTO storage (owner, item, origin, leaving, leaving_user, from_char, added) VALUES (?, ?, ?, ?, ?, ?, ?)').run(user, JSON.stringify(item), this.origin(item), path, user, from.slice(0, 80), Date.now()).lastInsertRowid);
+      this.hold(id, path, false);
       this.addOp(user, path, 'remove', item, place);
       this.db.prepare('INSERT OR IGNORE INTO moved (user, key) VALUES (?, ?)').run(user, sameCopyKey(item));
       this.write(saveDir, backups, path, out);
+      this.settleIfBack(user, path, out);
       return id;
     });
   }
@@ -377,9 +471,11 @@ export class Vault {
     }
     return this.tx(() => {
       if (this.db.prepare("DELETE FROM storage WHERE id = ? AND owner = ? AND state = 'stored' AND leaving IS NULL").run(storageId, user).changes !== 1) throw new VaultError(409, 'that item was just taken');
+      this.db.prepare('DELETE FROM holds WHERE storage = ?').run(storageId);
       this.addOp(user, path, 'add', added.item, place);
       this.db.prepare('DELETE FROM moved WHERE user = ? AND key = ?').run(user, sameCopyKey(added.item));
       this.write(saveDir, backups, path, added.data);
+      this.settleIfBack(user, path, added.data);
       return added.item;
     });
   }
@@ -388,7 +484,7 @@ export class Vault {
 
   private stored(where: string, ...args: (number | string)[]): Stored[] {
     const rows = this.db.prepare(`SELECT s.id, s.owner, u.name AS ownerName, s.item, s.origin, s.state, s.leaving, s.from_char, s.added FROM storage s JOIN users u ON u.id = s.owner WHERE ${where} ORDER BY s.added DESC, s.id DESC`).all(...args) as Record<string, unknown>[];
-    return rows.map((r) => ({ id: r.id as number, owner: r.owner as number, ownerName: r.ownerName as string, item: JSON.parse(r.item as string) as SaveItem, origin: r.origin as Stored['origin'], state: r.state as Stored['state'], leaving: (r.leaving as string | null) ?? undefined, from: r.from_char as string, added: r.added as number }));
+    return rows.map((r) => ({ id: r.id as number, owner: r.owner as number, ownerName: r.ownerName as string, item: JSON.parse(r.item as string) as SaveItem, origin: r.origin as Stored['origin'], state: r.state as Stored['state'], leaving: (r.leaving as string | null)?.replace(/^!/, '') ?? undefined, stuck: (r.leaving as string | null)?.startsWith(STUCK) || undefined, from: r.from_char as string, added: r.added as number }));
   }
   /** What a player keeps on the server. */
   storageOf(user: number): Stored[] {
@@ -403,13 +499,21 @@ export class Vault {
     const items = this.db.prepare('SELECT storage, side, item FROM trade_items WHERE trade = ?').all(r.id as number) as { storage: number; side: string; item: string }[];
     const live = new Map(this.stored(`s.id IN (${items.map(() => '?').join(',') || 'NULL'})`, ...items.map((i) => i.storage)).map((s) => [s.id, s]));
     // an item that has since left storage is shown as it was when the trade was made
-    const side = (which: string): Stored[] => items.filter((i) => i.side === which).map((i) => live.get(i.storage) ?? { id: i.storage, owner: 0, ownerName: '', item: JSON.parse(i.item) as SaveItem, origin: 'found', state: 'stored', from: '', added: 0 });
+    const side = (which: string): Stored[] =>
+      items
+        .filter((i) => i.side === which)
+        .map((i) => {
+          const then = JSON.parse(i.item) as SaveItem;
+          const s = r.state === 'open' ? live.get(i.storage) : undefined;
+          return s && sameCopyKey(s.item) === sameCopyKey(then) ? s : { id: i.storage, owner: 0, ownerName: '', item: then, origin: this.origin(then), state: 'stored', from: '', added: 0 };
+        });
     return { id: r.id as number, from: r.fromName as string, to: r.toName as string, state: r.state as Trade['state'], note: r.note as string, created: r.created as number, closed: (r.closed as number | null) ?? undefined, give: side('give'), want: side('want') };
   }
   /** The player's open trades, and the last that were closed. */
   trades(user: number): Trade[] {
-    const rows = this.db.prepare("SELECT t.*, f.name AS fromName, o.name AS toName FROM trades t JOIN users f ON f.id = t.from_user JOIN users o ON o.id = t.to_user WHERE (t.from_user = ? OR t.to_user = ?) ORDER BY (t.state = 'open') DESC, t.created DESC LIMIT 60").all(user, user) as Record<string, unknown>[];
-    return rows.map((r) => this.tradeRow(r));
+    const q = (where: string, limit: string) => this.db.prepare(`SELECT t.*, f.name AS fromName, o.name AS toName FROM trades t JOIN users f ON f.id = t.from_user JOIN users o ON o.id = t.to_user WHERE (t.from_user = ? OR t.to_user = ?) AND ${where} ORDER BY t.created DESC ${limit}`).all(user, user) as Record<string, unknown>[];
+    // every open one (each holds items until it is answered), and the last that were closed
+    return [...q("t.state = 'open'", ''), ...q("t.state != 'open'", 'LIMIT 60')].map((r) => this.tradeRow(r));
   }
 
   /** Offer some of one's stored items to another player, for some of theirs or for nothing. What is offered is held until the trade is answered. */
@@ -450,11 +554,18 @@ export class Vault {
     return this.tx(() => {
       const t = this.db.prepare("SELECT from_user, to_user FROM trades WHERE id = ? AND state = 'open'").get(tradeId as number) as { from_user: number; to_user: number } | undefined;
       if (!t || (what === 'cancel' ? t.from_user !== user : t.to_user !== user)) throw new VaultError(404, 'no such open trade');
-      const items = this.db.prepare('SELECT storage, side FROM trade_items WHERE trade = ?').all(tradeId as number) as { storage: number; side: string }[];
+      const items = this.db.prepare('SELECT storage, side, item FROM trade_items WHERE trade = ?').all(tradeId as number) as { storage: number; side: string; item: string }[];
       const give = items.filter((i) => i.side === 'give').map((i) => i.storage);
       const want = items.filter((i) => i.side === 'want').map((i) => i.storage);
       let state: Trade['state'] = what === 'cancel' ? 'cancelled' : 'declined';
       if (what === 'accept') {
+        // each has to be the very item the trade was made about, not another that has its number since
+        for (const i of items) {
+          const row = this.db.prepare('SELECT item FROM storage WHERE id = ?').get(i.storage) as { item: string } | undefined;
+          if (!row || sameCopyKey(JSON.parse(row.item) as SaveItem) !== sameCopyKey(JSON.parse(i.item) as SaveItem)) throw new VaultError(409, 'one of the items in this trade is no longer there; decline the trade or ask for a new one');
+        }
+        const count = (u: number) => (this.db.prepare('SELECT COUNT(*) AS n FROM storage WHERE owner = ?').get(u) as { n: number }).n;
+        if (count(t.to_user) + give.length - want.length > MAX_STORED || count(t.from_user) + want.length - give.length > MAX_STORED) throw new VaultError(409, 'a storage would be too full after this trade');
         for (const s of want) {
           // what was asked for has to be there still, and free
           if (this.db.prepare("UPDATE storage SET owner = ? WHERE id = ? AND owner = ? AND state = 'stored' AND leaving IS NULL").run(t.from_user, s, t.to_user).changes !== 1) throw new VaultError(409, 'one of the items asked for is no longer available; decline the trade or ask for a new one');

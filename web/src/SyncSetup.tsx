@@ -11,12 +11,19 @@ function Command({ text, label }: { text: string; label: string }) {
       <pre aria-label={label}>{text}</pre>
       <button
         className="ghost"
-        onClick={() =>
-          void navigator.clipboard.writeText(text).then(() => {
+        onClick={() => {
+          const done = () => {
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
-          })
-        }
+          };
+          // where the browser will not copy, the text is selected for the player to copy
+          const select = () => window.getSelection()?.selectAllChildren(document.querySelector('.syncsetup .command pre')!);
+          try {
+            navigator.clipboard.writeText(text).then(done, select);
+          } catch {
+            select();
+          }
+        }}
       >
         {copied ? 'Copied' : 'Copy'}
       </button>
@@ -25,7 +32,7 @@ function Command({ text, label }: { text: string; label: string }) {
 }
 
 /** Getting the sync program onto the machine the game runs on: the downloads, and the steps for a Steam Machine and for Windows. */
-export function SyncSetup() {
+export function SyncSetup({ onChecked }: { onChecked?: () => void }) {
   const [os, setOs] = useState<Os>(/Windows/i.test(navigator.userAgent) ? 'windows' : 'linux');
   const [keys, setKeys] = useState<SyncKey[]>([]);
   const [fresh, setFresh] = useState('');
@@ -39,8 +46,8 @@ export function SyncSetup() {
       .catch((e) => setError((e as Error).message));
   useEffect(() => void load(), []);
 
-  const key = fresh || 'gs_YOUR_KEY';
-  const command = os === 'linux' ? `curl -fsSL ${server}/download/install.sh | bash -s -- ${server} ${key}` : `& ([scriptblock]::Create((irm ${server}/download/install.ps1))) -Server ${server} -Key ${key}`;
+  // without a new key the command has none: the installer keeps the settings it has, or asks for a key
+  const command = os === 'linux' ? `curl -fsSL ${server}/download/install.sh | bash -s -- ${server}${fresh ? ` ${fresh}` : ''}` : `& ([scriptblock]::Create((irm ${server}/download/install.ps1))) -Server ${server}${fresh ? ` -Key ${fresh}` : ''}`;
   const working = keys.filter((k) => k.used);
 
   return (
@@ -104,7 +111,7 @@ export function SyncSetup() {
         </ol>
       )}
       <Command text={command} label="The command to run" />
-      {!fresh && <p className="note">Make a key in step 1 and it replaces gs_YOUR_KEY here. Leave the key off the end of the command and the installer asks for it.</p>}
+      {!fresh && <p className="note">Make a key in step 1 and it is added to this command. Without one, the installer asks for a key on a new machine, and on a machine that is already set up it only updates the program.</p>}
       <p className="note">
         The installer downloads the program, finds your save folder, sends your saves once, and sets the program to start by itself:{' '}
         {os === 'linux' ? 'as a service of your user, running whenever the machine is on, also in Gaming Mode.' : 'from your Startup folder, without a window, whenever you sign in to Windows.'} Running the same command again later updates the program.
@@ -117,7 +124,13 @@ export function SyncSetup() {
         <p className="note">No machine has synced yet. After the command has finished, your characters appear in the list at the top and under My saves.</p>
       )}
       <div className="row">
-        <button className="ghost" onClick={() => void load()}>
+        <button
+          className="ghost"
+          onClick={() => {
+            void load();
+            onChecked?.();
+          }}
+        >
           Check again
         </button>
       </div>
@@ -141,7 +154,15 @@ export function SyncSetup() {
                   <button
                     className="ghost"
                     onClick={() => {
-                      if (window.confirm(`Remove the key "${k.name}"? The machine that uses it stops syncing.`)) void api.dropSyncKey(k.id).then((r) => setKeys(r.keys));
+                      if (window.confirm(`Remove the key "${k.name}"? The machine that uses it stops syncing.`))
+                        void api
+                          .dropSyncKey(k.id)
+                          .then((r) => {
+                            setKeys(r.keys);
+                            // a key just made may be the one removed: its command is not shown any more
+                            setFresh('');
+                          })
+                          .catch((x) => setError((x as Error).message));
                     }}
                   >
                     Remove

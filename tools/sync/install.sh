@@ -21,19 +21,34 @@ python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$BIN/grimsim_s
 mv "$BIN/grimsim_sync.py.new" "$BIN/grimsim_sync.py"
 echo "The program is at $BIN/grimsim_sync.py"
 
+# one that already runs is stopped first: two would write the same saves
+HAVE_SYSTEMD=0
+if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  HAVE_SYSTEMD=1
+  if systemctl --user is-active --quiet grimsim-sync; then
+    systemctl --user stop grimsim-sync 2>/dev/null || true
+    # if this does not get to the end, the one that ran is started again
+    trap 'systemctl --user start grimsim-sync 2>/dev/null || true' EXIT
+  fi
+fi
+# questions are asked at the keyboard, also when this script itself comes down a pipe
+if (exec </dev/tty) 2>/dev/null; then TTY=/dev/tty; else TTY=/dev/null; fi
+
 if [ -z "$KEY" ] && [ ! -f "$CONFIG" ]; then
-  # asked at the keyboard, also when this script itself comes down a pipe
-  read -r -p "Sync key (gs_..., from the Sync program page): " KEY </dev/tty
+  read -r -p "Sync key (gs_..., from the Sync program page): " KEY <"$TTY"
 fi
 if [ -n "$KEY" ] || [ ! -f "$CONFIG" ]; then
   # the key goes by the environment, not the command line, where other programs could read it
-  GRIMSIM_SERVER="$SERVER" GRIMSIM_KEY="$KEY" python3 "$BIN/grimsim_sync.py" --init
+  # (with several save folders on this machine, it asks which one)
+  GRIMSIM_SERVER="$SERVER" GRIMSIM_KEY="$KEY" python3 "$BIN/grimsim_sync.py" --init <"$TTY"
 fi
 
 echo "Sending your saves once..."
-python3 "$BIN/grimsim_sync.py" --once
+# a save that could not be sent now does not stop the installation: the program tries again by itself
+python3 "$BIN/grimsim_sync.py" --once || echo "Not every save was sent (see above). The program keeps trying."
+trap - EXIT
 
-if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+if [ "$HAVE_SYSTEMD" = 1 ]; then
   curl -fsSL "$SERVER/download/grimsim-sync.service" -o "$HOME/.config/systemd/user/grimsim-sync.service"
   systemctl --user daemon-reload
   systemctl --user enable grimsim-sync >/dev/null 2>&1

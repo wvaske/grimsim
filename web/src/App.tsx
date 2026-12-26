@@ -94,6 +94,7 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
   const [player, setPlayer] = useState<string>();
   /** A link in the address bar that has yet to be followed (the characters may still be loading). */
   const [link, setLink] = useState<Link | undefined>(() => (me ? readLink() : undefined));
+  const linkTurn = useRef(0);
   /** Whether the list of characters has come in: a link is followed only then. */
   const [listed, setListed] = useState(false);
   useEffect(() => {
@@ -319,16 +320,26 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
     setLink(undefined);
     clearLink();
     setError('');
-    if (link.kind === 'player') return setPlayer(link.name);
-    const c = findLinked(chars, me.name, link.owner, link.char);
-    if (c) {
-      setPlayer(undefined);
-      openChar(c.id);
-    } else {
-      // not shared with this player, or gone: what that player does share is shown instead
-      setError(link.owner.toLowerCase() === me.name.toLowerCase() ? 'That link points at a character of yours that is no longer here.' : `${link.owner} has not shared that character with you, or it is no longer there.`);
-      setPlayer(link.owner);
-    }
+    // a link followed after this one wins
+    const turn = ++linkTurn.current;
+    // the list is fetched again first: the character may have been shared a moment ago
+    void api
+      .characters()
+      .catch(() => chars)
+      .then((list) => {
+        if (turn !== linkTurn.current) return;
+        setChars(list);
+        if (link.kind === 'player') return setPlayer(link.name);
+        const c = findLinked(list, me.name, link.owner, link.char);
+        if (c) {
+          setPlayer(undefined);
+          openChar(c.id);
+        } else {
+          // not shared with this player, or gone: what that player does share is shown instead
+          setError(link.owner.toLowerCase() === me.name.toLowerCase() ? 'That link points at a character of yours that is no longer here.' : `${link.owner} has not shared that character with you, or it is no longer there.`);
+          setPlayer(link.owner);
+        }
+      });
   }, [link, listed]);
   return (
     <div className="app">

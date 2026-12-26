@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { App } from './App.tsx';
-import { api, type Me } from './api.ts';
+import { actAs, api, type Me } from './api.ts';
 
 /** An invite link carries its code after the #, which a browser keeps to itself: it is not sent to any server or written to a log. */
 const inviteFromLink = () => new URLSearchParams(window.location.hash.replace(/^#/, '')).get('invite') ?? '';
@@ -17,9 +17,15 @@ export function Gate() {
   useEffect(() => {
     void load();
     const out = () => setState((s) => (s?.accounts ? { accounts: true } : s));
+    const other = () => void load();
     window.addEventListener('grimsim-signed-out', out);
-    return () => window.removeEventListener('grimsim-signed-out', out);
+    window.addEventListener('grimsim-other-user', other);
+    return () => {
+      window.removeEventListener('grimsim-signed-out', out);
+      window.removeEventListener('grimsim-other-user', other);
+    };
   }, []);
+  actAs(state?.user?.name ?? '');
   if (!state) return <div className="signin">{error ? <div className="banner bad">{error}</div> : <p className="note">Loading…</p>}</div>;
   if (!state.accounts) return <App />;
   if (!state.user) return <SignIn onDone={(user) => setState({ accounts: true, user })} />;

@@ -19,7 +19,7 @@ export function readLink(hash = window.location.hash): Link | undefined {
 }
 /** The address bar without the link, once it has been followed. */
 export function clearLink(): void {
-  if (readLink()) window.history.replaceState(null, '', window.location.pathname);
+  if (readLink()) window.history.replaceState(null, '', window.location.pathname + window.location.search);
 }
 
 /** The character a link points at, among those this player can open. */
@@ -31,14 +31,22 @@ export function findLinked(chars: CharEntry[], me: string, owner: string, char: 
 export function CopyLink({ link, label = 'Copy link' }: { link: string; label?: string }) {
   return (
     <button
+      key={link}
       className="ghost"
       title={link}
       onClick={(e) => {
         const b = e.currentTarget;
-        void navigator.clipboard.writeText(link).then(() => {
-          b.textContent = 'Copied';
+        const say = (text: string) => {
+          b.textContent = text;
           setTimeout(() => (b.textContent = label), 1500);
-        });
+        };
+        // where the browser will not copy, the link is shown to be copied by hand
+        const byHand = () => void window.prompt('Copy this link:', link);
+        try {
+          navigator.clipboard.writeText(link).then(() => say('Copied'), byHand);
+        } catch {
+          byHand();
+        }
       }}
     >
       {label}
