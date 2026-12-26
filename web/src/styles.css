@@ -489,6 +489,8 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 
 .seenlist { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; margin: 4px 0; }
 .seenpick { display: flex; gap: 8px; align-items: flex-start; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
+.seenpick .seenrow { flex: 1; min-width: 0; }
+.seenpick .equipseen { flex: none; align-self: center; }
 .seenpick.on { border-color: var(--accent, var(--good)); }
 .seenrow .affix small { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
 .seenrow .good { color: var(--good); } .seenrow .warnc { color: var(--warn); }

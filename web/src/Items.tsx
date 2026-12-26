@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SeenList } from './SeenList.tsx';
+import { SLOTS_OF } from './EquipAsk.tsx';
+import type { SeenVariant } from '../../src/core/seen.ts';
 import { SetPieces } from './SetPieces.tsx';
 import { readKept, useKept } from './kept.ts';
 import { SkillLine } from './SkillTip.tsx';
@@ -83,7 +85,7 @@ export interface ItemsProps {
   /** Limit results to the components and augments that go on these kinds of equipment, and hide that filter. */
   fixedFits?: string[];
   /** Show "Equip" on each result that can be worn or attached. */
-  onEquip?: (e: ItemEntry) => void;
+  onEquip?: (e: ItemEntry, seen?: SeenVariant) => void;
   /** Put every item of a set on the open character; answers with what was done. */
   onEquipSet?: (set: string, keep: boolean) => Promise<string>;
 }
@@ -111,7 +113,7 @@ function skillsOf(sim: SimResult | undefined) {
 const wornOf = (sim: SimResult | undefined, set: string) => sim && new Set(sim.sets.find((s) => s.record.toLowerCase() === set.toLowerCase())?.members.filter((m) => m.worn).map((m) => m.record.toLowerCase()));
 
 /** The seen copies of one item, fetched once its list is opened. */
-function SeenWhenOpen({ record }: { record: string }) {
+function SeenWhenOpen({ record, onEquip }: { record: string; onEquip?: (v: SeenVariant) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -122,7 +124,7 @@ function SeenWhenOpen({ record }: { record: string }) {
     d.addEventListener('toggle', on);
     return () => d.removeEventListener('toggle', on);
   }, []);
-  return <div ref={ref}>{open && <SeenList record={record} />}</div>;
+  return <div ref={ref}>{open && <SeenList record={record} onEquip={onEquip} />}</div>;
 }
 
 export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, keep, onBench, charId, sim, fixedFits, onEquip, onEquipSet }: ItemsProps = {}) {
@@ -545,7 +547,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                   <summary>
                     {result.seenCount[e.record]} {result.seenCount[e.record] === 1 ? 'copy' : 'copies'} seen in your saves
                   </summary>
-                  <SeenWhenOpen record={e.record} />
+                  <SeenWhenOpen record={e.record} onEquip={onEquip && SLOTS_OF[e.type] ? (v) => onEquip(e, v) : undefined} />
                 </details>
               )}
               {shown.length > 0 && (
