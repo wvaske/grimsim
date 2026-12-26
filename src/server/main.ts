@@ -1,6 +1,8 @@
 import { movedOf, overCap, rebalance } from '../core/priority.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { AccountError, Accounts, type User } from './accounts.ts';
 import type { SaveItem } from '../core/save/types.ts';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { GameDB } from '../core/gamedb.ts';
@@ -35,40 +37,99 @@ import { addToSave, places } from './savewrite.ts';
 let config = loadConfig();
 let db: GameDB | undefined;
 let dbError = '';
-const REMOTE_MIRROR = resolve('.cache/remote-save');
-/** Builds saved from the app. `data/` is not in git, like the saves and game files. */
-const builds = new BuildStore(resolve(process.env.GRIMSIM_BUILDS ?? 'data/builds'));
-/** What has been seen of each watched character's items, kept for good. Not in git either. */
-const ledgers = new LedgerStore(resolve(process.env.GRIMSIM_RECORD ?? 'data/record'));
-/** Items the player is after. */
-const pins = new PinStore(resolve(process.env.GRIMSIM_PINS ?? 'data/pins.json'));
-/** A copy of the record the watcher keeps on the game's machine, when there is one. */
-const watcher = new WatcherMirror(resolve('.cache/remote-watch/items.jsonl'));
 const WATCHER_EVERY = 60 * 1000;
-const joined = new Map<string, { stamp: string; ledger: Ledger; watcher: number }>();
+
+/**
+ * Everything that belongs to one player: where their saves are, their saved builds, item records
+ * and pins. Without accounts there is one, for whoever opens the app; with accounts each player
+ * has their own folder under the data folder, and nothing of one is read for another.
+ */
+interface Tenant {
+  user?: User;
+  /** The save folder (the one that holds main/ and transfer.gst). */
+  readonly saveDir: string;
+  /** Copies of the saves on another machine, and how to reach it. Not used with accounts. */
+  readonly mirror: string;
+  readonly ssh: SshSource | undefined;
+  /** Builds saved from the app. */
+  builds: BuildStore;
+  /** What has been seen of each watched character's items, kept for good. */
+  ledgers: LedgerStore;
+  /** Items the player is after. */
+  pins: PinStore;
+  /** A copy of the record the watcher keeps on the game's machine, when there is one. */
+  watcher: WatcherMirror;
+  joined: Map<string, { stamp: string; ledger: Ledger; watcher: number }>;
+  /** Copies of save files as they were before the app changed them. */
+  backups: string;
+  watches: Map<string, Watch>;
+  ownedCache?: { stamp: string; records: Map<string, Set<string>>; keys: Set<string>; failed: boolean };
+  seenCache?: { stamp: string; records: Set<string>; copies: Map<string, SeenCopy[]> };
+}
+/** Where everything that is not in git is kept: saves, builds, records, and with accounts the players' folders. */
+const DATA = resolve(process.env.GRIMSIM_DATA ?? 'data');
+/** With accounts: players sign in, and each has their own saves and builds. Set in the config file or by GRIMSIM_MULTIUSER=1. */
+const accounts = config.multiUser === true || process.env.GRIMSIM_MULTIUSER === '1' ? new Accounts(join(DATA, 'grimsim.db')) : undefined;
+const solo: Tenant | undefined = accounts
+  ? undefined
+  : {
+      get saveDir() {
+        return config.saveDir;
+      },
+      mirror: resolve('.cache/remote-save'),
+      get ssh() {
+        return config.ssh;
+      },
+      builds: new BuildStore(resolve(process.env.GRIMSIM_BUILDS ?? join(DATA, 'builds'))),
+      ledgers: new LedgerStore(resolve(process.env.GRIMSIM_RECORD ?? join(DATA, 'record'))),
+      pins: new PinStore(resolve(process.env.GRIMSIM_PINS ?? join(DATA, 'pins.json'))),
+      watcher: new WatcherMirror(resolve('.cache/remote-watch/items.jsonl')),
+      joined: new Map(),
+      backups: resolve(process.env.GRIMSIM_BACKUPS ?? join(DATA, 'backups')),
+      watches: new Map(),
+    };
+const tenants = new Map<number, Tenant>();
+/** The folder of one player. The id is a number from the accounts database, never text a player chose. */
+const userDir = (u: User) => join(DATA, 'users', String(u.id));
+function tenantOf(user: User): Tenant {
+  let t = tenants.get(user.id);
+  if (!t) {
+    const dir = userDir(user);
+    mkdirSync(join(dir, 'save'), { recursive: true });
+    t = { user, saveDir: join(dir, 'save'), mirror: '', ssh: undefined, builds: new BuildStore(join(dir, 'builds')), ledgers: new LedgerStore(join(dir, 'record')), pins: new PinStore(join(dir, 'pins.json')), watcher: new WatcherMirror(join(dir, 'watch', 'items.jsonl')), joined: new Map(), backups: join(dir, 'backups'), watches: new Map() };
+    tenants.set(user.id, t);
+  }
+  t.user = user;
+  return t;
+}
+const current = new AsyncLocalStorage<Tenant>();
+/** Whose request this is. */
+function T(): Tenant {
+  const t = current.getStore();
+  if (!t) throw new Error('internal error: no player for this work');
+  return t;
+}
 /**
  * A character's item record. For a save on the other machine with a watcher there: the app's own
  * record up to where the watcher's begins, then the watcher's, which misses no save.
  */
 function recordOf(id: string): { ledger: Ledger; watcher: number } {
-  const own = ledgers.get(id);
-  if (id.startsWith('ssh:')) watcher.load();
-  const entry = id.startsWith('ssh:') && watcher.lines.length ? listCharacters().find((c) => c.id === id) : undefined;
+  const own = T().ledgers.get(id);
+  if (id.startsWith('ssh:')) T().watcher.load();
+  const entry = id.startsWith('ssh:') && T().watcher.lines.length ? listCharacters().find((c) => c.id === id) : undefined;
   if (!entry) return { ledger: own, watcher: 0 };
-  const stamp = `${watcher.version}:${own.stamp}:${own.events.length}:${entry.name}:${entry.hardcore}`;
-  let j = joined.get(id);
+  const stamp = `${T().watcher.version}:${own.stamp}:${own.events.length}:${entry.name}:${entry.hardcore}`;
+  let j = T().joined.get(id);
   if (j?.stamp !== stamp) {
-    const theirs = ledgerFromWatcher(watcher.lines, entry);
+    const theirs = ledgerFromWatcher(T().watcher.lines, entry);
     // the newest save the fetched record tells of: what the app saw after it stands until the record catches up
-    const through = watcher.lines.reduce((a, l) => Math.max(a, l.t), 0);
+    const through = T().watcher.lines.reduce((a, l) => Math.max(a, l.t), 0);
     j = { stamp, ledger: joinLedgers(own, theirs, through), watcher: theirs.started };
-    joined.set(id, j);
+    T().joined.set(id, j);
   }
   return { ledger: j.ledger, watcher: j.watcher };
 }
 const MAX_BODY = 2 * 1024 * 1024;
-/** Copies of save files as they were before the app changed them. Not in git. */
-const BACKUPS = resolve(process.env.GRIMSIM_BACKUPS ?? 'data/backups');
 
 const sizes = new Map<string, [number, number] | undefined>();
 /** How many inventory cells an item takes, from its picture (32 pixels a cell). */
@@ -94,6 +155,8 @@ function itemSize(base: string): [number, number] | undefined {
 
 /** Why this caller may not write to game saves, or undefined when it may. */
 function saveEditProblem(req: IncomingMessage): string | undefined {
+  // with accounts a player's saves are their own copies here: writing to them is theirs to decide
+  if (accounts) return undefined;
   if (config.saveEdits !== true) return 'Writing to game saves is off. To allow it, set "saveEdits": true in grimsim.config.json and restart.';
   return sourcesChangeProblem({ from: req.socket.remoteAddress ?? '', host: req.headers.host ?? '', origin: req.headers.origin }, config)?.replace(/Sources can(not)? (only )?be changed/, 'Game saves can$1 $2be written');
 }
@@ -170,8 +233,8 @@ function listCharacters(): CharEntry[] {
       }
     }
   };
-  if (config.saveDir) scan(config.saveDir, 'local');
-  if (existsSync(REMOTE_MIRROR)) scan(REMOTE_MIRROR, 'ssh');
+  if (T().saveDir) scan(T().saveDir, 'local');
+  if (existsSync(T().mirror)) scan(T().mirror, 'ssh');
   return out.sort((a, b) => b.level - a.level);
 }
 
@@ -191,7 +254,6 @@ interface Watch {
   asked: number;
   changed: number;
 }
-const watches = new Map<string, Watch>();
 const LIVE_EVERY = 5000;
 /** How long the server keeps looking at a save by itself after the last page asked and the last write. */
 const KEEP_WATCHING = 30 * 60 * 1000;
@@ -199,7 +261,7 @@ const KEEP_WATCHING = 30 * 60 * 1000;
 /** Note in the character's item record what a newly written save holds. A save that cannot be read just now is tried again at the next look. */
 function record(id: string, file: string, stashFile: string, hardcore: boolean, modified: number, stashModified: number): void {
   try {
-    const l = ledgers.get(id);
+    const l = T().ledgers.get(id);
     const read = `${modified}:${stashModified}`;
     if (l.stamp === read) return;
     const save = parseCharacter(readFileSync(file));
@@ -209,16 +271,18 @@ function record(id: string, file: string, stashFile: string, hardcore: boolean, 
     const stamp = existsSync(stashFile) && !stash ? `${read}:stash unread` : read;
     if (changes === 0 && l.stamp === stamp) return;
     l.stamp = stamp;
-    ledgers.save(id);
+    T().ledgers.save(id);
   } catch (e) {
     console.warn(`item record: cannot take in ${file}: ${(e as Error).message}`);
   }
 }
 
 setInterval(() => {
-  for (const [id, w] of watches) {
-    if (Date.now() - Math.max(w.asked, w.changed) > KEEP_WATCHING) continue;
-    live(id, false).catch((e) => console.warn(`watching ${id}: ${(e as Error).message}`));
+  for (const t of solo ? [solo] : tenants.values()) {
+    for (const [id, w] of t.watches) {
+      if (Date.now() - Math.max(w.asked, w.changed) > KEEP_WATCHING) continue;
+      current.run(t, () => live(id, false)).catch((e) => console.warn(`watching ${id}: ${(e as Error).message}`));
+    }
   }
 }, LIVE_EVERY).unref();
 
@@ -233,13 +297,15 @@ async function live(id: string, asked = true): Promise<{ id: string; modified: n
   if (!entry) throw new HttpError(404, `unknown character ${id}`);
   const file = entry.file;
   const remote = entry.source === 'ssh';
-  const w = watches.get(id) ?? { checked: 0, error: '', saves: [], copies: 0, asked: 0, changed: 0 };
-  watches.set(id, w);
+  const w = T().watches.get(id) ?? { checked: 0, error: '', saves: [], copies: 0, asked: 0, changed: 0 };
+  T().watches.set(id, w);
   if (asked) w.asked = Date.now();
   const stashName = entry.hardcore ? 'transfer.gsh' : 'transfer.gst';
   const stashFile = join(dirname(dirname(dirname(file))), stashName);
-  if (remote && config.ssh && Date.now() - w.checked >= LIVE_EVERY) {
-    const ssh = config.ssh;
+  const ssh = T().ssh;
+  const mirror = T().mirror;
+  const theirs = T().watcher;
+  if (remote && ssh && Date.now() - w.checked >= LIVE_EVERY) {
     w.running ??= (async () => {
       try {
         const rel = id.slice(4) + '/player.gdc';
@@ -250,11 +316,11 @@ async function live(id: string, asked = true): Promise<{ id: string; modified: n
         const stale = (r: { time: number; size: number } | undefined, local: string) => r !== undefined && (!existsSync(local) || Math.floor(statSync(local).mtimeMs / 1000) !== r.time || statSync(local).size !== r.size);
         const want = [...(stale(char, file) ? [rel] : []), ...(stale(stash, stashFile) ? [stashName] : [])];
         if (want.length) {
-          await pullFiles(ssh, want, REMOTE_MIRROR);
+          await pullFiles(ssh, want, mirror);
           w.copies++;
         }
         // the watcher's record over there: when a save was written, and now and then besides
-        if (want.length || Date.now() - watcher.checked >= WATCHER_EVERY) await watcher.refresh(ssh);
+        if (want.length || Date.now() - theirs.checked >= WATCHER_EVERY) await theirs.refresh(ssh);
         w.error = '';
       } catch (e) {
         w.error = (e as Error).message;
@@ -279,7 +345,6 @@ async function live(id: string, asked = true): Promise<{ id: string; modified: n
   return { id, modified, stashModified, checked: w.checked, error: w.error, saves: w.saves, copies: w.copies, remote };
 }
 
-let ownedCache: { stamp: string; records: Map<string, Set<string>>; keys: Set<string>; failed: boolean } | undefined;
 /**
  * Every database record the player's characters hold, lower case, with who holds it: items worn,
  * in bags and stashes, and the affixes, components and augments on them. Read again when a save changes.
@@ -290,12 +355,12 @@ function ownedRecords(): Map<string, Set<string>> {
   } catch (e) {
     // a save that went away between two looks, a folder that cannot be listed: the search itself goes on
     console.warn(`owned items: ${(e as Error).message}`);
-    return ownedCache?.records ?? new Map();
+    return T().ownedCache?.records ?? new Map();
   }
 }
 function readOwned(): Map<string, Set<string>> {
   const files: { file: string; shared?: string }[] = [];
-  for (const root of [config.saveDir, existsSync(REMOTE_MIRROR) ? REMOTE_MIRROR : '']) {
+  for (const root of [T().saveDir, existsSync(T().mirror) ? T().mirror : '']) {
     if (!root) continue;
     for (const group of ['main', 'user']) {
       const dir = join(root, group);
@@ -305,7 +370,8 @@ function readOwned(): Map<string, Set<string>> {
     for (const [name, label] of [['transfer.gst', 'Shared stash'], ['transfer.gsh', 'Shared stash (hardcore)']]) if (existsSync(join(root, name))) files.push({ file: join(root, name), shared: label });
   }
   const stamp = files.map((f) => `${f.file}:${statSync(f.file).mtimeMs}:${statSync(f.file).size}`).join('|');
-  if (ownedCache?.stamp === stamp) return ownedCache.records;
+  const had = T().ownedCache;
+  if (had?.stamp === stamp) return had.records;
   const records = new Map<string, Set<string>>();
   // every copy a save holds now, by the key the item records use
   const keys = new Set<string>();
@@ -334,20 +400,19 @@ function readOwned(): Map<string, Set<string>> {
     }
   }
   // a save that could not be read just now (being written) is tried again at the next search
-  ownedCache = { stamp: failed ? '' : stamp, records, keys, failed };
+  T().ownedCache = { stamp: failed ? '' : stamp, records, keys, failed };
   return records;
 }
 
-let seenCache: { stamp: string; records: Set<string>; copies: Map<string, SeenCopy[]> } | undefined;
 /** Every copy the item records hold, by base record. */
 function seenByBase(): Map<string, SeenCopy[]> {
   seenRecords();
-  return seenCache?.copies ?? new Map();
+  return T().seenCache?.copies ?? new Map();
 }
 /** Whether a save holds this very copy now, whatever has since been attached to it or taken off. */
 function heldNow(item: SaveItem): boolean {
   ownedRecords();
-  return ownedCache?.keys.has(sameCopyKey(item)) ?? false;
+  return T().ownedCache?.keys.has(sameCopyKey(item)) ?? false;
 }
 /**
  * Every database record a save has held since the item records began, lower case: from the app's own
@@ -358,11 +423,11 @@ function seenRecords(): Set<string> {
   try {
     // one record that cannot be read does not hide the other
     try {
-      watcher.load();
+      T().watcher.load();
     } catch (e) {
       console.warn(`seen items: the watcher's record: ${(e as Error).message}`);
     }
-    const files = existsSync(ledgers.dir) ? readdirSync(ledgers.dir).filter((f) => f.endsWith('.json')).map((f) => join(ledgers.dir, f)) : [];
+    const files = existsSync(T().ledgers.dir) ? readdirSync(T().ledgers.dir).filter((f) => f.endsWith('.json')).map((f) => join(T().ledgers.dir, f)) : [];
     const stat = (f: string) => {
       try {
         const s = statSync(f);
@@ -371,8 +436,9 @@ function seenRecords(): Set<string> {
         return 'gone';
       }
     };
-    const stamp = `${watcher.version}:${watcher.lines.length}|` + files.map((f) => `${f}:${stat(f)}`).join('|');
-    if (seenCache?.stamp === stamp) return seenCache.records;
+    const stamp = `${T().watcher.version}:${T().watcher.lines.length}|` + files.map((f) => `${f}:${stat(f)}`).join('|');
+    const had = T().seenCache;
+    if (had?.stamp === stamp) return had.records;
     const records = new Set<string>();
     const read: SeenLedger[] = [];
     const add = (it: Partial<SaveItem> | null | undefined) => {
@@ -387,12 +453,12 @@ function seenRecords(): Set<string> {
         console.warn(`seen items: cannot read ${f}: ${(e as Error).message}`);
       }
     }
-    for (const line of watcher.lines) add(line.item);
-    seenCache = { stamp, records, copies: seenCopies(read, watcher.lines) };
+    for (const line of T().watcher.lines) add(line.item);
+    T().seenCache = { stamp, records, copies: seenCopies(read, T().watcher.lines) };
     return records;
   } catch (e) {
     console.warn(`seen items: ${(e as Error).message}`);
-    return seenCache?.records ?? new Set();
+    return T().seenCache?.records ?? new Set();
   }
 }
 
@@ -407,6 +473,23 @@ function sharedStash(characterFile: string, hardcore: boolean): StashSave | unde
     console.warn(`cannot read ${file}: ${(e as Error).message}`);
     return undefined;
   }
+}
+
+/** A saved build or a game save of the player whose request this is. */
+function loadBuild(cid: string): { build: Build; saveWarnings: string[] } {
+  if (cid.startsWith('saved:')) {
+    const e = T().builds.get(cid.slice(6));
+    if (!e) throw new HttpError(404, `unknown character ${cid}`);
+    // a copy: the request may change it (the difficulty)
+    return { build: structuredClone(e.build), saveWarnings: [] };
+  }
+  const save = parseCharacter(readFileSync(characterFile(cid)));
+  return { build: buildFromSave(save), saveWarnings: save.warnings };
+}
+/** The saved builds and game saves of the player whose request this is, as the character list shows them. */
+function ownCharacters() {
+  const saved = T().builds.list().map((e) => ({ id: `saved:${e.id}`, source: 'saved' as const, name: e.name, level: e.build.level, className: db?.tag(e.build.classTag) ?? '', hardcore: !!e.build.hardcore, modified: e.saved, from: e.from }));
+  return [...saved, ...listCharacters().map(({ file: _f, ...c }) => c)];
 }
 
 let factionCache: { db: GameDB; factions: Faction[] } | undefined;
@@ -450,8 +533,11 @@ async function body(req: IncomingMessage): Promise<unknown> {
 async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   const p = url.pathname;
   if (p === '/api/status') {
+    // with accounts the server's own folders are nobody's business but the admin's at the machine
+    if (accounts) return { ready: !!db, error: dbError, config: { gameDir: '', saveDir: '' }, databases: [], accounts: true };
     return { ready: !!db, error: dbError, config: { ...config, ssh: config.ssh ? { ...config.ssh } : undefined }, databases: db?.sources ?? [] };
   }
+  if (accounts && (p === '/api/config' || p === '/api/ssh/pull')) throw new HttpError(403, 'On a server with accounts the sources are set in its config file.');
   if (p === '/api/config' && req.method === 'POST') {
     // Sources decide which files this machine reads and which host it copies saves from: see access.ts for who may change them.
     const problem = sourcesChangeProblem({ from: req.socket.remoteAddress ?? '', host: req.headers.host ?? '', origin: req.headers.origin }, config);
@@ -482,8 +568,33 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   if (p === '/api/layout/masteries') return layout().masteries;
   if (p === '/api/layout/devotions') return layout().devotions;
   if (p === '/api/characters') {
-    const saved = builds.list().map((e) => ({ id: `saved:${e.id}`, source: 'saved' as const, name: e.name, level: e.build.level, className: db?.tag(e.build.classTag) ?? '', hardcore: !!e.build.hardcore, modified: e.saved, from: e.from }));
-    return [...saved, ...listCharacters().map(({ file: _f, ...c }) => c)];
+    const own = ownCharacters();
+    if (!accounts || !T().user) return own;
+    // what others let this player see: read from their folder, shown with their name
+    const me = T().user!;
+    const mine = new Set(accounts.sharedBy(me));
+    const theirs: unknown[] = [];
+    const lists = new Map<number, ReturnType<typeof ownCharacters>>();
+    for (const sh of accounts.sharedWith(me)) {
+      const owner = accounts.user(sh.owner);
+      if (!owner) continue;
+      if (!lists.has(owner.id)) lists.set(owner.id, current.run(tenantOf(owner), ownCharacters));
+      const c = lists.get(owner.id)!.find((x) => x.id === sh.char);
+      if (c) theirs.push({ ...c, id: `shared:${owner.id}:${c.id}`, name: `${c.name} (${owner.name})`, source: 'shared', owner: owner.name, from: undefined });
+    }
+    return [...own.map((c) => (mine.has(c.id) ? { ...c, shared: true } : c)), ...theirs];
+  }
+  if (p === '/api/shares') {
+    if (!accounts || !T().user) throw new HttpError(404, 'this server has no accounts');
+    const me = T().user!;
+    if (req.method === 'POST') {
+      const sent = (await body(req)) as { id?: unknown; everyone?: unknown; users?: unknown };
+      if (typeof sent.id !== 'string' || !ownCharacters().some((c) => c.id === sent.id)) throw new HttpError(404, 'unknown character');
+      if (sent.users !== undefined && (!Array.isArray(sent.users) || sent.users.length > 200 || sent.users.some((u) => typeof u !== 'string'))) throw new HttpError(400, 'users must be a list of names');
+      accounts.setSharing(me, sent.id, sent.everyone === true, (sent.users as string[] | undefined) ?? []);
+      return accounts.sharing(me, sent.id);
+    }
+    return accounts.sharing(me, url.searchParams.get('id') ?? '');
   }
   if (p === '/api/builds' && req.method === 'POST') {
     const raw = await body(req);
@@ -492,21 +603,21 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     let name = typeof sent.name === 'string' ? sent.name.trim() : '';
     if (!name || name.length > 80) throw new HttpError(400, 'name must be 1 to 80 characters');
     // a copy made by the app itself (autosave, duplicate) gets a number when the name is taken
-    if (sent.unique === true && sent.id === undefined) name = builds.freeName(name);
+    if (sent.unique === true && sent.id === undefined) name = T().builds.freeName(name);
     const problem = buildProblem(sent.build);
     if (problem) throw new HttpError(400, problem);
-    if (sent.id !== undefined && (typeof sent.id !== 'string' || !builds.get(sent.id.replace(/^saved:/, '')))) throw new HttpError(404, 'unknown saved build');
-    const e = builds.put(name, sent.build as Build, typeof sent.from === 'string' ? sent.from.slice(0, 80) : undefined, typeof sent.id === 'string' ? sent.id.replace(/^saved:/, '') : undefined);
+    if (sent.id !== undefined && (typeof sent.id !== 'string' || !T().builds.get(sent.id.replace(/^saved:/, '')))) throw new HttpError(404, 'unknown saved build');
+    const e = T().builds.put(name, sent.build as Build, typeof sent.from === 'string' ? sent.from.slice(0, 80) : undefined, typeof sent.id === 'string' ? sent.id.replace(/^saved:/, '') : undefined);
     return { id: `saved:${e.id}`, name: e.name };
   }
   if (p === '/api/compare' && req.method === 'POST') {
     const sent = (await body(req)) as { columns?: unknown } | null;
     const cols = sent?.columns;
     if (!Array.isArray(cols) || cols.length > 24 || cols.some((c) => typeof c !== 'string' || c.length > 300)) throw new HttpError(400, 'columns must be a list of at most 24 character ids');
-    builds.setColumns(cols as string[]);
+    T().builds.setColumns(cols as string[]);
     return { ok: true };
   }
-  if (p === '/api/compare') return { columns: builds.columns() };
+  if (p === '/api/compare') return { columns: T().builds.columns() };
   if (p === '/api/pins' && req.method === 'POST') {
     const sent = (await body(req)) as { record?: unknown; on?: unknown } | null;
     if (typeof sent?.record !== 'string' || typeof sent.on !== 'boolean') throw new HttpError(400, 'record must be an item record and on true or false');
@@ -514,27 +625,26 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     // only what the item database knows; unpinning also works for a record a game update took away
     const e = items().find((i) => i.record.toLowerCase() === wanted);
     if (!e && sent.on) throw new HttpError(404, 'unknown item record');
-    return { pins: pins.set(e ? { record: e.record, name: e.name, type: e.subtype || e.type, rarity: e.rarity, level: e.level } : { record: sent.record.slice(0, 300), name: '', type: '', rarity: '', level: 0 }, sent.on) };
+    return { pins: T().pins.set(e ? { record: e.record, name: e.name, type: e.subtype || e.type, rarity: e.rarity, level: e.level } : { record: sent.record.slice(0, 300), name: '', type: '', rarity: '', level: 0 }, sent.on) };
   }
-  if (p === '/api/pins') return { pins: pins.list() };
+  if (p === '/api/pins') return { pins: T().pins.list() };
   if (p === '/api/builds' && req.method === 'DELETE') {
-    if (!builds.remove((url.searchParams.get('id') ?? '').replace(/^saved:/, ''))) throw new HttpError(404, 'unknown saved build');
+    if (!T().builds.remove((url.searchParams.get('id') ?? '').replace(/^saved:/, ''))) throw new HttpError(404, 'unknown saved build');
+    if (accounts && T().user) accounts.dropSharing(T().user!, url.searchParams.get('id') ?? '');
     return { ok: true };
   }
   if (p === '/api/character') {
     const d = needDb();
     const cid = url.searchParams.get('id') ?? '';
-    let build: Build;
-    let saveWarnings: string[] = [];
-    if (cid.startsWith('saved:')) {
-      const e = builds.get(cid.slice(6));
-      if (!e) throw new HttpError(404, `unknown character ${cid}`);
-      build = e.build;
-    } else {
-      const save = parseCharacter(readFileSync(characterFile(cid)));
-      build = buildFromSave(save);
-      saveWarnings = save.warnings;
-    }
+    const shared = /^shared:(\d+):(.+)$/s.exec(cid);
+    let loaded: { build: Build; saveWarnings: string[] };
+    if (shared) {
+      // another player's character: only when they share it with this one, and only to look at
+      const owner = accounts?.user(Number(shared[1]));
+      if (!accounts || !owner || !T().user || !accounts.maySee(T().user!, owner.id, shared[2])) throw new HttpError(404, `unknown character ${cid}`);
+      loaded = current.run(tenantOf(owner), () => loadBuild(shared[2]));
+    } else loaded = loadBuild(cid);
+    const { build, saveWarnings } = loaded;
     const diff = url.searchParams.get('difficulty');
     if (diff !== null) {
       const d = Number(diff);
@@ -597,7 +707,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const since = Number(url.searchParams.get('since') ?? 0);
     if (!Number.isFinite(since)) throw new HttpError(400, 'since must be a time in ms');
     const r = recordOf(id);
-    return { ...liveRecord(needDb(), r.ledger, since), watcher: r.watcher || undefined, watcherError: (id.startsWith('ssh:') && watcher.error) || undefined };
+    return { ...liveRecord(needDb(), r.ledger, since), watcher: r.watcher || undefined, watcherError: (id.startsWith('ssh:') && T().watcher.error) || undefined };
   }
   if (p === '/api/candidates' && req.method === 'POST') {
     const sent = (await body(req)) as { build?: unknown; source?: unknown; keepAttachments?: unknown; slot?: unknown; gone?: unknown } | null;
@@ -648,7 +758,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     const { factions } = factionCache;
     let id = url.searchParams.get('id') ?? '';
     // a saved build stands where the save it was made from stands
-    if (id.startsWith('saved:')) id = builds.list().find((e) => `saved:${e.id}` === id)?.from ?? '';
+    if (id.startsWith('saved:')) id = T().builds.list().find((e) => `saved:${e.id}` === id)?.from ?? '';
     const entry = id ? listCharacters().find((c) => c.id === id) : undefined;
     if (!entry) return { factions };
     const save = parseCharacter(readFileSync(entry.file));
@@ -699,7 +809,7 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
       if (!again) throw new HttpError(404, 'the records have no such copy of this item');
       if (heldNow(again.item)) throw new HttpError(409, 'a save still holds that copy');
       // a save that could not be read may be the one that holds it
-      if (!ownedCache || ownedCache.failed) throw new HttpError(409, 'not every save could be read just now, so it is not known that no save holds that copy; try again');
+      if (T().ownedCache?.failed !== false) throw new HttpError(409, 'not every save could be read just now, so it is not known that no save holds that copy; try again');
     }
     const prefix = again ? again.item.prefix : ((it.prefix as string | undefined) ?? '').toLowerCase();
     const suffix = again ? again.item.suffix : ((it.suffix as string | undefined) ?? '').toLowerCase();
@@ -715,11 +825,11 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
     }
     const stack = again ? Math.min(again.item.stack || 1, info.maxStack) : it.stack === undefined ? 1 : it.stack;
     if (!Number.isInteger(stack) || (stack as number) < 1 || (stack as number) > info.maxStack) throw new HttpError(400, `the stack has to be from 1 to ${info.maxStack}`);
-    const root = entry.source === 'ssh' ? REMOTE_MIRROR : config.saveDir;
-    if (entry.source === 'ssh' && !config.ssh) throw new HttpError(400, 'No SSH source configured.');
+    const root = entry.source === 'ssh' ? T().mirror : T().saveDir;
+    if (entry.source === 'ssh' && !T().ssh) throw new HttpError(400, 'No SSH source configured.');
     const rel = kind === 'shared' ? (entry.hardcore ? 'transfer.gsh' : 'transfer.gst') : entry.id.replace(/^\w+:/, '') + '/player.gdc';
     try {
-      const done = await addToSave({ root, rel, ssh: entry.source === 'ssh' ? config.ssh : undefined }, { kind, index } as Place, blankItem(str(d.get(known.record)?._path) || known.record, { prefix, suffix, stack: stack as number, ...(again ? { seed: again.item.seed, modifier: again.item.modifier, transmute: again.item.transmute } : {}) }), itemSize, BACKUPS, !!again);
+      const done = await addToSave({ root, rel, ssh: entry.source === 'ssh' ? T().ssh : undefined }, { kind, index } as Place, blankItem(str(d.get(known.record)?._path) || known.record, { prefix, suffix, stack: stack as number, ...(again ? { seed: again.item.seed, modifier: again.item.modifier, transmute: again.item.transmute } : {}) }), itemSize, T().backups, !!again);
       console.log(`save edit: added ${known.record} to ${entry.id} ${kind} ${index}; old file kept at ${done.backup}`);
       return { ok: true, name: known.name, x: done.item.x, y: done.item.y, seed: done.item.seed, backup: done.backup, remoteBackup: done.remoteBackup };
     } catch (e) {
@@ -729,8 +839,9 @@ async function api(req: IncomingMessage, url: URL): Promise<unknown> {
   if (p === '/api/items/skills') return skillOptions(items());
   if (p === '/api/items/attrs') return attrOptions(items());
   if (p === '/api/ssh/pull' && req.method === 'POST') {
-    if (!config.ssh) throw new HttpError(400, 'No SSH source configured.');
-    return pullSaves(config.ssh, REMOTE_MIRROR);
+    const ssh = T().ssh;
+    if (!ssh) throw new HttpError(400, 'No SSH source configured.');
+    return pullSaves(ssh, T().mirror);
   }
   throw new HttpError(404, 'not found');
 }
@@ -752,13 +863,153 @@ function serveStatic(url: URL, res: ServerResponse): void {
     res.writeHead(404, { 'content-type': 'text/plain' }).end('UI not built. Run: npm run build');
     return;
   }
-  res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+  const html = extname(file) === '.html';
+  res.writeHead(200, {
+    'content-type': MIME[extname(file)] ?? 'application/octet-stream',
+    // the page loads nothing from anywhere else, and no other page can frame it
+    ...(html ? { 'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", 'cache-control': 'no-cache' } : {}),
+  }).end(readFileSync(file));
+}
+
+/** The address a request comes from: behind a proxy that is trusted (GRIMSIM_TRUST_PROXY=1, e.g. a Cloudflare tunnel) the one it reports. */
+function addressOf(req: IncomingMessage): string {
+  const told = process.env.GRIMSIM_TRUST_PROXY === '1' ? req.headers['cf-connecting-ip'] ?? String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() : '';
+  return (typeof told === 'string' && told) || req.socket.remoteAddress || '';
+}
+const COOKIE = 'grimsim';
+function cookieOf(req: IncomingMessage): string | undefined {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === COOKIE) return part.slice(i + 1).trim();
+  }
+  return undefined;
+}
+function setCookie(req: IncomingMessage, res: ServerResponse, token: string, expires: number): void {
+  // over https (the tunnel says so) the cookie is only ever sent over https
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('set-cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.max(0, Math.floor((expires - Date.now()) / 1000))}${secure}`);
+}
+/** A request that changes something has to come from the app's own page: a browser says which page is asking. */
+function ownPage(req: IncomingMessage): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  try {
+    return new URL(req.headers.origin ?? '').host.toLowerCase() === (req.headers.host ?? '').trim().toLowerCase();
+  } catch {
+    return false;
+  }
+}
+/** Who is asking, on a server with accounts: a signed-in browser, or the sync program with its key. */
+function signedIn(req: IncomingMessage): User | undefined {
+  if (!accounts) return undefined;
+  const auth = req.headers.authorization;
+  if (auth?.startsWith('Bearer ')) return accounts.byKey(auth.slice(7).trim());
+  const user = accounts.session(cookieOf(req));
+  if (user && !ownPage(req)) throw new HttpError(403, 'this request did not come from the grimsim page');
+  return user;
+}
+const publicUser = (u: User) => ({ name: u.name, admin: u.admin });
+
+/** Signing in and out, and what an account holds besides characters. Only on a server with accounts. */
+async function accountApi(a: Accounts, req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> {
+  const p = url.pathname;
+  const post = req.method === 'POST';
+  if (p === '/api/auth/login' && post) {
+    if (!ownPage(req)) throw new HttpError(403, 'this request did not come from the grimsim page');
+    const sent = (await body(req)) as { name?: unknown; password?: unknown };
+    const user = await a.login(sent.name, sent.password, addressOf(req));
+    const s = a.startSession(user);
+    setCookie(req, res, s.token, s.expires);
+    return { user: publicUser(user) };
+  }
+  if (p === '/api/auth/signup' && post) {
+    if (!ownPage(req)) throw new HttpError(403, 'this request did not come from the grimsim page');
+    const sent = (await body(req)) as { name?: unknown; password?: unknown; invite?: unknown };
+    const user = await a.signup(sent.name, sent.password, sent.invite, addressOf(req));
+    console.log(`accounts: ${user.name} signed up${user.admin ? ' (admin)' : ''}`);
+    const s = a.startSession(user);
+    setCookie(req, res, s.token, s.expires);
+    return { user: publicUser(user) };
+  }
+  if (p === '/api/auth/logout' && post) {
+    if (ownPage(req)) a.endSession(cookieOf(req));
+    setCookie(req, res, '', 0);
+    return { ok: true };
+  }
+  const user = signedIn(req);
+  if (!user) throw new HttpError(401, 'sign in first');
+  // the sync program's key is for saves only: the account itself is managed from a signed-in page
+  if (req.headers.authorization) throw new HttpError(403, 'a sync key cannot manage the account');
+  if (p === '/api/auth/password' && post) {
+    const sent = (await body(req)) as { old?: unknown; next?: unknown };
+    await a.setPassword(user, sent.old, sent.next);
+    const s = a.startSession(user);
+    setCookie(req, res, s.token, s.expires);
+    return { ok: true };
+  }
+  if (p === '/api/account/users') return a.users().map((u) => (user.admin ? { name: u.name, admin: u.admin, created: u.created } : { name: u.name }));
+  if (p === '/api/account/invites') {
+    if (!user.admin) throw new HttpError(403, 'only an admin can invite');
+    if (post) {
+      const sent = (await body(req)) as { note?: unknown };
+      return { code: a.invite(user, typeof sent.note === 'string' ? sent.note : ''), invites: a.invites() };
+    }
+    if (req.method === 'DELETE') {
+      if (!a.revokeInvite(Number(url.searchParams.get('id')))) throw new HttpError(404, 'no unused invite with that number');
+      return { invites: a.invites() };
+    }
+    return { invites: a.invites() };
+  }
+  if (p === '/api/account/keys') {
+    if (post) {
+      const sent = (await body(req)) as { name?: unknown };
+      return { key: a.syncKey(user, sent.name), keys: a.syncKeys(user) };
+    }
+    if (req.method === 'DELETE' && !a.dropSyncKey(user, Number(url.searchParams.get('id')))) throw new HttpError(404, 'no such key');
+    return { keys: a.syncKeys(user) };
+  }
+  throw new HttpError(404, 'not found');
+}
+
+if (accounts && accounts.count() === 0) {
+  // nobody yet: one invite for whoever sets the server up, shown here and nowhere else
+  accounts.db.prepare('DELETE FROM invites WHERE by IS NULL AND used_by IS NULL').run();
+  console.log(`accounts: no players yet. Sign up as the admin with this invite code: ${accounts.invite(undefined, 'first account')}`);
 }
 
 const server = createServer(async (req, res) => {
+  res.setHeader('x-content-type-options', 'nosniff');
+  res.setHeader('referrer-policy', 'same-origin');
+  res.setHeader('x-frame-options', 'DENY');
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (!url.pathname.startsWith('/api/')) return serveStatic(url, res);
+    res.setHeader('cache-control', 'no-store');
+    if (url.pathname === '/api/auth/me') {
+      const user = signedIn(req);
+      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ accounts: !!accounts, user: user && publicUser(user) }));
+    }
+    let tenant = solo;
+    if (accounts) {
+      if (url.pathname.startsWith('/api/auth/') || url.pathname.startsWith('/api/account/')) {
+        const out = await accountApi(accounts, req, res, url);
+        return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+      }
+      const user = signedIn(req);
+      if (!user) throw new HttpError(401, 'sign in first');
+      // the sync program's key reaches the save sync and nothing else
+      if (req.headers.authorization && !url.pathname.startsWith('/api/sync/')) throw new HttpError(403, 'a sync key is for syncing saves only');
+      tenant = tenantOf(user);
+    }
+    await current.run(tenant!, () => handle(req, res, url));
+  } catch (e) {
+    const status = e instanceof HttpError || e instanceof AccountError ? e.status : 500;
+    if (status === 500) console.error(e);
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: status === 500 && accounts ? 'something went wrong on the server' : (e as Error).message }));
+  }
+});
+
+async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  {
     if (url.pathname === '/api/tex') {
       // game art, converted to PNG on first use
       let png: Buffer | undefined;
@@ -768,18 +1019,14 @@ const server = createServer(async (req, res) => {
         console.error(`texture ${url.searchParams.get('p')}: ${(e as Error).message}`);
       }
       if (!png) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('no such texture');
-      return void res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }).end(png);
+      return void res.writeHead(200, { 'content-type': 'image/png', 'cache-control': `${accounts ? 'private' : 'public'}, max-age=86400` }).end(png);
     }
     const out = await api(req, url);
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
-  } catch (e) {
-    const status = e instanceof HttpError ? e.status : 500;
-    if (status === 500) console.error(e);
-    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: (e as Error).message }));
   }
-});
+}
 
-// Loopback unless the config or HOST says otherwise. There is no sign-in, so only open it to a network you trust.
+// Loopback unless the config or HOST says otherwise. Without accounts there is no sign-in, so only open it to a network you trust.
 server.on('error', (e) => {
   console.error(`grimsim could not listen on ${config.host}:${config.port}: ${e.message}`);
   process.exit(1);

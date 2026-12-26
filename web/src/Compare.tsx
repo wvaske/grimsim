@@ -355,7 +355,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
             )}
             <optgroup label="Game saves">
               {free
-                .filter((c) => c.source !== 'saved')
+                .filter((c) => c.source !== 'saved' && c.source !== 'shared')
                 .map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} · {c.level} {c.className}
@@ -363,6 +363,17 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
                   </option>
                 ))}
             </optgroup>
+            {free.some((c) => c.source === 'shared') && (
+              <optgroup label="Shared with me">
+                {free
+                  .filter((c) => c.source === 'shared')
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} · {c.level} {c.className}
+                    </option>
+                  ))}
+              </optgroup>
+            )}
           </select>
         </label>
         <label className="picker">
@@ -434,7 +445,7 @@ export function Compare({ chars, currentId, onCharsChanged, flushRef }: { chars:
                       <div className="colname">{d?.sim.name ?? '…'}</div>
                       <div className="colmeta">
                         {i === 0 ? 'baseline · ' : ''}
-                        {c.id.startsWith('saved:') ? `saved build${e?.from ? ` of ${e.from}` : ''}` : `game save${c.id.startsWith('ssh:') ? ' (remote)' : ''}`}
+                        {c.id.startsWith('saved:') ? `saved build${e?.from ? ` of ${e.from}` : ''}` : c.id.startsWith('shared:') ? `shared by ${e?.owner ?? 'another player'}` : `game save${c.id.startsWith('ssh:') ? ' (remote)' : ''}`}
                       </div>
                       {d?.moved && (
                         <div className="colmeta moved" title="Gear pushes these skills past their cap. The numbers in this column are with the wasted points moved down the build's skill priority list; the skills listed below are the points as they are set.">

@@ -28,6 +28,8 @@ export interface Config {
   trustedHosts?: string[];
   /** Allow the app to write to game saves (add an item). Off by default; can only be set in the config file. */
   saveEdits?: boolean;
+  /** Players sign in with accounts (invite only), and each has their own saves and builds. Off by default; can only be set in the config file or by GRIMSIM_MULTIUSER=1. */
+  multiUser?: boolean;
 }
 
 const FILE = resolve(process.env.GRIMSIM_CONFIG ?? 'grimsim.config.json');

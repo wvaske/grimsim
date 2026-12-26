@@ -10,6 +10,8 @@ import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '.
 import type { ItemEntry } from '../../src/core/items.ts';
 import { api, settled, tex, type CharEntry, type CharacterResponse, type Moved, type Status } from './api.ts';
 import { Settings } from './Settings.tsx';
+import { Account } from './Account.tsx';
+import type { Me } from './api.ts';
 import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
 import { AutoSaver } from './autosave.ts';
@@ -61,7 +63,7 @@ const range = (a: number, b: number) => (Math.abs(a - b) < 0.5 ? n(a) : `${n(a)}
 const TABS = ['Overview', 'Damage', 'Debuffs', 'Equipment', 'Skills', 'Devotions', 'Pets', 'All stats', 'Boss', 'Compare', 'Live', 'Item database'] as const;
 type Tab = (typeof TABS)[number];
 
-export function App() {
+export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } = {}) {
   const [status, setStatus] = useState<Status>();
   const [chars, setChars] = useState<CharEntry[]>([]);
   const [id, setId] = useState<string>();
@@ -84,6 +86,7 @@ export function App() {
   }, [tab]);
   const [error, setError] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
   /** The name being typed for "Save as", or undefined when the box is closed. */
   const [saveAs, setSaveAs] = useState<string>();
   /** The name and level being typed for a new character, or undefined when the box is closed. */
@@ -110,7 +113,7 @@ export function App() {
     try {
       const s = await api.status();
       setStatus(s);
-      if (!s.ready) setShowSettings(true);
+      if (!s.ready && !s.accounts) setShowSettings(true);
       const list = await api.characters();
       setChars(list);
       setId((cur) => (cur && list.some((c) => c.id === cur) ? cur : list[0]?.id));
@@ -287,6 +290,9 @@ export function App() {
   };
 
   const sim = data?.sim;
+  /** The player's own characters: what others share is looked at, not searched for items or watched. */
+  const own = chars.filter((c) => c.source !== 'shared');
+  const viewing = chars.find((c) => c.id === id && c.source === 'shared');
   return (
     <div className="app">
       <header>
@@ -310,7 +316,7 @@ export function App() {
             )}
             <optgroup label="Game saves">
               {chars
-                .filter((c) => c.source !== 'saved')
+                .filter((c) => c.source !== 'saved' && c.source !== 'shared')
                 .map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} · {c.level} {c.className}
@@ -318,6 +324,17 @@ export function App() {
                   </option>
                 ))}
             </optgroup>
+            {chars.some((c) => c.source === 'shared') && (
+              <optgroup label="Shared with me">
+                {chars
+                  .filter((c) => c.source === 'shared')
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} · {c.level} {c.className}
+                    </option>
+                  ))}
+              </optgroup>
+            )}
           </select>
         </label>
         {fresh === undefined ? (
@@ -359,13 +376,20 @@ export function App() {
             </button>
           ))}
         </nav>
-        <button className="ghost" onClick={() => setShowSettings((v) => !v)}>
-          Sources
-        </button>
+        {me ? (
+          <button className="ghost" aria-expanded={showAccount} onClick={() => setShowAccount((v) => !v)}>
+            {me.name}
+          </button>
+        ) : (
+          <button className="ghost" onClick={() => setShowSettings((v) => !v)}>
+            Sources
+          </button>
+        )}
       </header>
-      {showSettings && status && <Settings status={status} onChanged={refresh} onClose={() => setShowSettings(false)} />}
+      {showAccount && me && <Account me={me} character={own.find((c) => c.id === id)} onSignedOut={() => onSignedOut?.()} onClose={() => setShowAccount(false)} onShared={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} />}
+      {showSettings && status && !status.accounts && <Settings status={status} onChanged={refresh} onClose={() => setShowSettings(false)} />}
       {error && <div className="banner bad">{error}</div>}
-      {status && !status.ready && <div className="banner bad">{status.error} Set the game directory under Sources.</div>}
+      {status && !status.ready && <div className="banner bad">{status.error} {status.accounts ? 'The game files are not set up on this server yet.' : 'Set the game directory under Sources.'}</div>}
       {sim && (
         <main>
           {tab !== 'Compare' && tab !== 'Live' && (
@@ -404,7 +428,7 @@ export function App() {
                 Delete saved build
               </button>
             )}
-            {note ? <span className="saved-note">{note}</span> : <span className="meta">{isSaved ? 'Changes are saved as you make them.' : 'Change anything and a saved build of this character is made for you; the game save is not touched.'}</span>}
+            {note ? <span className="saved-note">{note}</span> : <span className="meta">{isSaved ? 'Changes are saved as you make them.' : viewing ? `This is ${viewing.owner}'s character. Change anything and a copy of your own is made; theirs is not touched.` : 'Change anything and a saved build of this character is made for you; the game save is not touched.'}</span>}
           </div>
           {showBasics && data && loaded && <Basics build={data.build} onChange={change} />}
           {[...sim.warnings, ...(data?.saveWarnings.filter((w) => !/block (1|8) /.test(w)) ?? [])].map((w) => (
@@ -415,7 +439,7 @@ export function App() {
             </>
           )}
           {pane('Overview', () => <Overview sim={sim} onPets={() => void setTab('Pets')} onDamage={() => void setTab('Damage')} />)}
-          {data && pane('Equipment', () => <Equipment sim={sim} build={data.build} onChange={change} chars={chars} charId={id} onEquipSet={loaded ? equipSet : undefined} />)}
+          {data && pane('Equipment', () => <Equipment sim={sim} build={data.build} onChange={change} chars={own} charId={id} onEquipSet={loaded ? equipSet : undefined} />)}
           {pane('Compare', () => <Compare chars={chars} currentId={id} onCharsChanged={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} flushRef={compareFlush} />)}
           {data && pane('Skills', () => (
             <>
@@ -431,7 +455,7 @@ export function App() {
           {pane('Debuffs', () => <Debuffs sim={sim} />)}
           {pane('All stats', () => <AllStats sim={sim} />)}
           {data && pane('Boss', () => <Boss build={data.build} sim={sim} />)}
-          {pane('Live', () => <Live chars={chars} currentId={id} />)}
+          {pane('Live', () => <Live chars={own} currentId={id} />)}
           {pane('Item database', () => (
             <>
               {equipped && <div className="banner good">{equipped}</div>}
@@ -443,7 +467,7 @@ export function App() {
                   startRolled={bench.roll}
                   build={data?.build}
                   sim={sim}
-                  chars={chars}
+                  chars={own}
                   charId={id}
                   onClose={() => setBench(undefined)}
                   onEquip={data && loaded ? (slot, affixes) => setEquipping({ entry: bench.entry, slot, affixes }) : undefined}
