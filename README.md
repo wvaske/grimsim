@@ -33,7 +33,7 @@ Equipment, skills and devotions can all be edited. The skill trees and the const
 ![The Devotions tab: the constellation map, affinities and celestial power bindings](docs/screenshots/devotions.jpg)
 
 - **Skills**: add and remove points on the tree. A lookup finds any skill of any class by name, class or what it does. A skill that summons something lists what the summon does (a seal's auras, a totem's attack), and a shape change lists the abilities it gives.
-- **Devotions**: take stars on the map, see affinities, and bind celestial powers to skills.
+- **Devotions**: take stars on the map, see affinities, and bind celestial powers to skills. Pointing at a star tells what its celestial power is and does at its highest level. "List and search" shows the constellations as a list to search like the item database: by text, by attribute among the star bonuses or on the power (resistance reduction of any kind, on what a power summons too), by kind of power, by affinity given or affordable now; stars and whole constellations are taken and dropped from the list.
 - **Skill priority**: list the skills that points should go to when gear takes another skill past its cap. The Skills tab shows the points that are wasted now and moves them on request, and every item you own is judged with them moved. Only points past a cap move.
 - **New character**: "New…" starts an empty build from a name and a level. "Level and attributes" sets any build's level and attribute points.
 - **Saved builds**: changes save themselves. Changing a game save makes a saved build named "<character> (edited)"; "Save as…" makes a copy under a new name.

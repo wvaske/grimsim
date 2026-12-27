@@ -2,7 +2,9 @@ import type { Rec } from './arz.ts';
 import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
 import { extractStats } from './engine/collect.ts';
-import { bagLines, MODIFIER_CLASS, skillDisplayName, skillLines } from './engine/sim.ts';
+import { targetsEnemy } from './engine/debuffs.ts';
+import { bagLines, MODIFIER_CLASS, skillDisplayName, skillLines, summonAbilities } from './engine/sim.ts';
+import { bagAttrs, groupAttrs, recAttrs, skillAttrs, type Attrs } from './items.ts';
 
 /** Mastery level that unlocks each skill tier (tier 1 first). */
 const TIER_LEVEL = [1, 5, 10, 15, 20, 25, 32, 40, 50];
@@ -50,7 +52,16 @@ export interface StarNode {
   icon?: string;
   /** Highest level the celestial power can reach. */
   powerMaxLevel?: number;
+  /** What the power is: the game's own words for it, and its numbers at its highest level (and what it gives pets). */
+  powerDescription?: string;
+  powerLines?: string[];
+  powerPetLines?: string[];
+  /** An attack, something cast on the character (a buff, a shield, a heal), or a summon. */
+  powerKind?: PowerKind;
 }
+
+export type PowerKind = 'attack' | 'buff' | 'summon';
+export const POWER_KINDS: readonly PowerKind[] = ['attack', 'buff', 'summon'];
 
 export interface Constellation {
   name: string;
@@ -60,6 +71,8 @@ export interface Constellation {
   requires: Record<string, number>;
   grants: Record<string, number>;
   stars: StarNode[];
+  /** What a search looks at, by attribute id as for items: the bonuses of all its stars together, and its celestial power at its highest level. */
+  attrs: { stars?: Attrs; power?: Attrs };
 }
 
 export interface DevotionLayout {
@@ -136,6 +149,15 @@ export function masteryLayouts(db: GameDB): MasteryLayout[] {
   return out;
 }
 
+/** Character level a power's summon is shown at: its abilities can grow with the character. */
+const POWER_SHOWN_AT = 100;
+
+/** Highest level of a celestial power: it grows by experience, one level for each step of its experience table. */
+function powerTop(rec: Rec | undefined, linked: Rec | undefined): number {
+  const steps = [rec?.skillExperienceLevels, linked?.skillExperienceLevels].find((x) => Array.isArray(x));
+  return (Array.isArray(steps) ? steps.length : 0) || num(rec?.skillMaxLevel) || num(linked?.skillMaxLevel) || 1;
+}
+
 /** The devotion map: constellations, their stars and the links between them. */
 export function devotionLayout(db: GameDB): DevotionLayout {
   const master = db.get('records/ui/skills/devotion/devotion_mastertable.dbr');
@@ -146,7 +168,7 @@ export function devotionLayout(db: GameDB): DevotionLayout {
     const c = db.get(str(master[`devotionConstellation${i}`]));
     if (!c) continue;
     const bg = db.get(str(c.constellationBackground));
-    const con: Constellation = { name: db.tag(c.constellationDisplayTag) || str(c.FileDescription), image: str(bg?.bitmapName), x: num(bg?.bitmapPositionX), y: num(bg?.bitmapPositionY), requires: {}, grants: {}, stars: [] };
+    const con: Constellation = { name: db.tag(c.constellationDisplayTag) || str(c.FileDescription), image: str(bg?.bitmapName), x: num(bg?.bitmapPositionX), y: num(bg?.bitmapPositionY), requires: {}, grants: {}, stars: [], attrs: {} };
     for (let a = 1; a <= 5; a++) {
       const need = str(c[`affinityRequiredName${a}`]);
       if (need) con.requires[need] = num(c[`affinityRequired${a}`]);
@@ -155,6 +177,8 @@ export function devotionLayout(db: GameDB): DevotionLayout {
       if (need) affinities.add(need);
       if (give) affinities.add(give);
     }
+    const allStars = new Bag();
+    const allPets = new Bag();
     for (let s = 1; s <= 20; s++) {
       const ui = db.get(str(c[`devotionButton${s}`]));
       if (!ui) break;
@@ -165,13 +189,31 @@ export function devotionLayout(db: GameDB): DevotionLayout {
       const bag = new Bag();
       const pet = new Bag();
       let power: string | undefined;
+      let told: Pick<StarNode, 'powerDescription' | 'powerLines' | 'powerPetLines' | 'powerKind'> = {};
       if (rec) {
         const passive = str(rec.Class) === 'Skill_Passive';
         if (passive) {
           extractStats(rec, 1, src, bag);
+          extractStats(rec, 1, src, allStars);
           const pb = db.get(str(rec.petBonusName));
           if (pb) extractStats(pb, 1, src, pet);
-        } else power = db.tag(rec.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(rec.FileDescription);
+          if (pb) extractStats(pb, 1, src, allPets);
+        } else {
+          power = db.tag(rec.skillDisplayName) || db.tag(linked?.skillDisplayName) || str(rec.FileDescription);
+          const top = powerTop(rec, linked);
+          const { lines, petLines } = skillLines(db, rec, top, src, POWER_SHOWN_AT);
+          const cls = str(rec.Class);
+          told = {
+            powerDescription: cleanText(db.tag(rec.skillBaseDescription) || db.tag(linked?.skillBaseDescription) || ''),
+            powerLines: lines,
+            powerPetLines: petLines,
+            powerKind: /SpawnPet/.test(cls) ? 'summon' : /Attack/.test(cls) ? 'attack' : 'buff',
+          };
+          const of: Attrs = (con.attrs.power ??= {});
+          skillAttrs(db, rec, top, of);
+          // what its summon does: an attack or an aura on enemies lands on them, the rest is the summon's own
+          for (const a of summonAbilities(db, rec, top, POWER_SHOWN_AT)) for (const r of [a.rec, a.buff]) if (r) recAttrs(r, a.level, a.onEnemies || targetsEnemy(a.rec), of);
+        }
       }
       const link = num(c[`devotionLinks${s}`]);
       con.stars.push({
@@ -183,11 +225,17 @@ export function devotionLayout(db: GameDB): DevotionLayout {
         petLines: bagLines(pet),
         power,
         icon: power ? str(rec?.skillUpBitmapName) || str(linked?.skillUpBitmapName) : undefined,
-        powerMaxLevel: power ? num(rec?.skillMaxLevel) || num(linked?.skillMaxLevel) || 1 : undefined,
+        powerMaxLevel: power ? powerTop(rec, linked) : undefined,
+        ...told,
       });
     }
+    const ofStars: Attrs = {};
+    bagAttrs(allStars, false, ofStars, '');
+    bagAttrs(allPets, false, ofStars, 'pet:');
+    if (Object.keys(ofStars).length) con.attrs.stars = ofStars;
     if (con.stars.length) out.constellations.push(con);
   }
+  groupAttrs(out.constellations.flatMap((c) => [c.attrs.stars, c.attrs.power].filter((a): a is Attrs => !!a)));
   out.affinities = [...affinities];
   return out;
 }

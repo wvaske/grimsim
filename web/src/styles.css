@@ -561,3 +561,18 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .players .who button.on { background: var(--panel2); color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
 .players .who small { color: var(--dim); }
 .players h4 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+.devolist { grid-template-columns: 300px minmax(0, 1fr); }
+.devolist .grid.items { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.devocard.part { border-color: #6b5a2a; } .devocard.done { border-color: #ffd257; }
+.devocard .short { color: var(--warn); }
+.devocard .starinfo { opacity: 1; padding: 4px 0; }
+.devocard .line.found { background: #3a3113; border-radius: 3px; }
+.starpick { width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 11px; border: 1px solid var(--line); background: none; color: var(--dim); cursor: pointer; }
+.starpick[aria-pressed="true"] { background: #ffd257; border-color: #ffd257; color: #1a1408; font-weight: 700; }
+.devoview { margin-bottom: 10px; }
+.powerinfo { margin-bottom: 4px; }
+.powerinfo img { width: 18px; height: 18px; vertical-align: -4px; margin-right: 5px; }
+.powerinfo .told { color: var(--dim); font-style: italic; }
+.powerinfo .skillbonus small { color: var(--dim); }
+.devo .devoside { position: sticky; top: 64px; }

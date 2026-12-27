@@ -733,3 +733,33 @@ test('real data: a boss fight gives each attack after resistances on every targe
   assert.equal(d.fromBoss.length, f.targets.length);
   assert.ok(d.fromBoss.every((x) => x.raw > 0 && x.all >= x.always - 1e-9));
 });
+
+test('devotion search: star bonuses, celestial powers at their highest level, and what a power is', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { devotionLayout } = await import('../src/core/layout.ts');
+  const { searchDevotions, devoAttrOptions, devoAttr } = await import('../src/core/devosearch.ts');
+  const list = devotionLayout(new GameDB(GAME)).constellations;
+  const names = (q: Parameters<typeof searchDevotions>[1]) => searchDevotions(list, q).map((c) => c.name);
+  // every power says what it is, and its level is the top of its experience table, not 1
+  const powers = list.flatMap((c) => c.stars).filter((s) => s.power);
+  assert.ok(powers.length > 50);
+  for (const s of powers) assert.ok(s.powerLines?.length && s.powerDescription && s.powerKind && (s.powerMaxLevel ?? 0) >= 10, s.power);
+  // resistance reduction on a power, on what a power summons, and by text
+  assert.ok(names({ attrs: [{ id: 'rr:any:Chaos', where: 'power' }] }).includes('Manticore'));
+  assert.ok(names({ attrs: [{ id: 'rr:stack:Aether' }] }).includes('Widow'));
+  assert.deepEqual(names({ attrs: [{ id: 'rr:any:Chaos', where: 'stars' }] }), []);
+  assert.ok(names({ text: '"elemental storm"' }).length === 1);
+  // star bonuses are those of the whole constellation, largest first
+  const fire = searchDevotions(list, { attrs: [{ id: 'offensiveFireModifier', where: 'stars' }] });
+  assert.ok(fire.length > 3 && fire.every((c, i) => !i || devoAttr(fire[i - 1], 'offensiveFireModifier').value >= devoAttr(c, 'offensiveFireModifier').value));
+  // kinds of power, affinity, state, and the modes
+  assert.ok(names({ power: 'summon' }).includes('Revenant') && !names({ power: 'none' }).some((n) => names({ power: 'any' }).includes(n)));
+  assert.equal(names({ power: 'any' }).length + names({ power: 'none' }).length, list.length);
+  assert.ok(searchDevotions(list, { afford: {} }).length > 0 && searchDevotions(list, { afford: {} }).every((c) => !Object.keys(c.requires).length));
+  assert.ok(searchDevotions(list, { gives: ['Chaos'] }).length > 3 && searchDevotions(list, { gives: ['Chaos'] }).every((c) => c.grants.Chaos > 0));
+  const one = list[0];
+  assert.deepEqual(searchDevotions(list, { taken: true }, (c) => (c === one ? 1 : 0)), [one]);
+  const not = names({ attrs: [{ id: 'offensiveFireModifier' }, { id: 'rr:any:any', mode: 'not' }] });
+  assert.ok(not.length > 0 && not.length < fire.length + 5 && !not.includes('Ulzuin\'s Torch') === names({ attrs: [{ id: 'rr:any:any' }] }).includes('Ulzuin\'s Torch'));
+  assert.ok(devoAttrOptions(list).some((o) => o.id === 'skill:skillCooldownTime' && o.where.power));
+});

@@ -4,6 +4,8 @@ import type { Build } from '../../src/core/engine/types.ts';
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import { api, tex } from './api.ts';
 import { points, setPoints } from './SkillTree.tsx';
+import { DevotionList, PowerInfo } from './DevotionList.tsx';
+import { useKept } from './kept.ts';
 
 const STAR = 64; // star buttons are 64 px squares in the game's layout
 const MAX_POINTS = 55;
@@ -21,6 +23,10 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 0.3 });
   const [hover, setHover] = useState<{ c: Constellation; s?: StarNode }>();
   const [find, setFind] = useState('');
+  /** The map, or the constellations as a list to search. */
+  const [mode, setMode] = useKept<string>('devo.view', 'map', (v) => v === 'map' || v === 'list');
+  /** A constellation to show once the map is back. */
+  const [show, setShow] = useState<Constellation>();
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<{ px: number; py: number; x: number; y: number } | undefined>(undefined);
 
@@ -51,7 +57,7 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
     if (!el || !layout) return;
     const k = 0.3;
     setView({ k, x: el.clientWidth / 2 - (bounds.w / 2) * k, y: el.clientHeight / 2 - (bounds.h / 2) * k });
-  }, [layout, bounds]);
+  }, [layout, bounds, mode]);
 
   // zoom on the wheel without also scrolling the page (needs a non-passive listener)
   const zoomRef = useRef<(factor: number, cx?: number, cy?: number) => void>(() => {});
@@ -65,7 +71,7 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [layout]);
+  }, [layout, mode]);
 
   const powers = sim.skills.filter((s) => s.power);
   const bindable = sim.skills.filter((s) => s.bindable);
@@ -98,22 +104,33 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout, build]);
 
+  // after the centring above, once the map is drawn again
+  useEffect(() => {
+    if (mode !== 'map' || !show || !box.current) return;
+    goToRef.current(show);
+    setShow(undefined);
+  }, [mode, show]);
+  const goToRef = useRef<(c: Constellation) => void>(() => {});
+
   if (error) return <div className="banner bad">{error}</div>;
   if (!layout) return <div className="meta">Loading the devotion map…</div>;
 
+  const setStar = (b: Build, star: StarNode, on: boolean) => {
+    if (points(b, star.record) > 0 === on) return;
+    setPoints(b, star.record, on ? 1 : 0);
+    if (star.power) {
+      if (on) b.devotionLevels[star.record] = star.powerMaxLevel ?? 1;
+      else {
+        delete b.devotionLevels[star.record];
+        for (const [k, v] of Object.entries(b.bindings)) if (k === star.record || v === star.record) delete b.bindings[k];
+      }
+    }
+  };
+  const setAll = (c: Constellation, on: boolean) => onChange((b) => c.stars.forEach((s) => setStar(b, s, on)));
   const toggle = (c: Constellation, i: number) => {
     const s = c.stars[i];
     onChange((b) => {
-      const set = (star: StarNode, on: boolean) => {
-        setPoints(b, star.record, on ? 1 : 0);
-        if (star.power) {
-          if (on) b.devotionLevels[star.record] = star.powerMaxLevel ?? 1;
-          else {
-            delete b.devotionLevels[star.record];
-            for (const [k, v] of Object.entries(b.bindings)) if (k === star.record || v === star.record) delete b.bindings[k];
-          }
-        }
-      };
+      const set = (star: StarNode, on: boolean) => setStar(b, star, on);
       if (points(b, s.record) > 0) {
         // dropping a star drops every star that hangs off it
         const drop = new Set([i]);
@@ -154,13 +171,28 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
     setView({ k, x: el.clientWidth / 2 - cx * k, y: el.clientHeight / 2 - cy * k });
     setHover({ c });
   };
+  goToRef.current = goTo;
 
   const q = find.trim().toLowerCase();
-  const matches = q ? layout.constellations.filter((c) => c.name.toLowerCase().includes(q) || c.stars.some((s) => s.power?.toLowerCase().includes(q) || s.lines.some((l) => l.toLowerCase().includes(q)) || s.petLines.some((l) => l.toLowerCase().includes(q)))) : [];
+  const matches = q ? layout.constellations.filter((c) => c.name.toLowerCase().includes(q) || c.stars.some((s) => s.power?.toLowerCase().includes(q) || s.powerDescription?.toLowerCase().includes(q) || s.powerLines?.some((l) => l.toLowerCase().includes(q)) || s.lines.some((l) => l.toLowerCase().includes(q)) || s.petLines.some((l) => l.toLowerCase().includes(q)))) : [];
   const matchSet = new Set(matches);
 
   return (
     <div className="devo">
+      {mode === 'list' ? (
+        <DevotionList
+          layout={layout}
+          colors={AFFINITY_COLOR}
+          have={state.have}
+          taken={taken}
+          onToggle={toggle}
+          onAll={setAll}
+          onShow={(c) => {
+            setShow(c);
+            setMode('map');
+          }}
+        />
+      ) : (
       <div
         className="devomap"
         ref={box}
@@ -228,7 +260,16 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
           </button>
         </div>
       </div>
+      )}
       <aside className="panel devoside">
+        <div className="chips devoview" role="group" aria-label="How the constellations are shown">
+          <button className={mode === 'map' ? 'on' : ''} aria-pressed={mode === 'map'} onClick={() => setMode('map')}>
+            Map
+          </button>
+          <button className={mode === 'list' ? 'on' : ''} aria-pressed={mode === 'list'} onClick={() => setMode('list')}>
+            List and search
+          </button>
+        </div>
         <h3>Devotion</h3>
         <div className={'big' + (state.used > MAX_POINTS ? ' over' : '')}>
           {state.used} <small>of {MAX_POINTS} points</small>
@@ -268,8 +309,8 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
             <div className="meta">A power only fires through the skill it is bound to. A skill holds one power.</div>
           </div>
         )}
-        <input className="search" placeholder="Find a constellation, power or bonus…" value={find} onChange={(e) => setFind(e.target.value)} />
-        {q && (
+        {mode === 'map' && <input className="search" placeholder="Find a constellation, power or bonus…" value={find} onChange={(e) => setFind(e.target.value)} />}
+        {mode === 'map' && q && (
           <div className="found">
             {matches.slice(0, 30).map((c, i) => (
               <button key={i} className="linkish" onClick={() => goTo(c)}>
@@ -279,7 +320,7 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
             {!matches.length && <span className="meta">Nothing matches.</span>}
           </div>
         )}
-        {hover ? (
+        {mode === 'list' ? null : hover ? (
           <div className="devoinfo">
             <h3>{hover.c.name}</h3>
             <div className="meta">
@@ -290,7 +331,7 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
               <div key={i} className={'starinfo' + (s === hover.s ? ' cur' : '') + (taken(s) ? ' on' : '')}>
                 <b>{i + 1}</b>
                 <div>
-                  {s.power && <div className="line skillbonus">Celestial power: {s.power}</div>}
+                  {s.power && <PowerInfo star={s} />}
                   {s.lines.map((l, j) => (
                     <div key={j} className="line">
                       {l}

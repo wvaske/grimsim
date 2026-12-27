@@ -459,12 +459,23 @@ export function summonLines(db: GameDB, rec: Rec, level: number, src: Source, pl
     const called = db.tag(swapped.description);
     return called ? [`Changes what is summoned to: ${called}`] : [];
   }
+  const out: string[] = [];
+  for (const a of summonAbilities(db, rec, level, playerLevel)) {
+    const who = a.buff ? (a.onEnemies ? ' (enemies near it)' : ' (allies near it)') : '';
+    const lines = a.buff ? [...new Set([...recLines(a.rec, a.level, src), ...recLines(a.buff, a.level, src)])] : recLines(a.rec, a.level, src);
+    for (const l of lines) out.push(`${a.name}${who}: ${l}`);
+  }
+  return out;
+}
+
+/** The abilities the game shows on what a skill summons, each at the level the summon has it. */
+export function summonAbilities(db: GameDB, rec: Rec, level: number, playerLevel = 1): { name: string; rec: Rec; buff?: Rec; level: number; onEnemies: boolean }[] {
   const path = str(rec.spawnObjects, level);
   const pet = path ? db.get(path) : undefined;
   if (!pet) return [];
   const petLevel = Math.max(1, Math.round(evalEquation(pet.charLevel, { charLevel: playerLevel, averagePlayerLevel: playerLevel }) || playerLevel));
   const vars = { charLevel: petLevel, averagePlayerLevel: playerLevel };
-  const out: string[] = [];
+  const out: ReturnType<typeof summonAbilities> = [];
   const seen = new Set<string>();
   for (let i = 1; i <= 30; i++) {
     const sp = str(pet['skillName' + i]).toLowerCase();
@@ -479,10 +490,7 @@ export function summonLines(db: GameDB, rec: Rec, level: number, src: Source, pl
     const name = db.tag(sr.skillDisplayName) || db.tag(buff?.skillDisplayName);
     if (!name) continue;
     // an aura on enemies is told from one on allies by the game's own flag
-    const onEnemies = !!num(buff?.debufSkill) || /Debuf/.test(str(buff?.Class));
-    const who = buff ? (onEnemies ? ' (enemies near it)' : ' (allies near it)') : '';
-    const lines = buff ? [...new Set([...recLines(sr, lvl, src), ...recLines(buff, lvl, src)])] : recLines(sr, lvl, src);
-    for (const l of lines) out.push(`${name}${who}: ${l}`);
+    out.push({ name, rec: sr, buff, level: lvl, onEnemies: !!num(buff?.debufSkill) || /Debuf/.test(str(buff?.Class)) });
   }
   return out;
 }

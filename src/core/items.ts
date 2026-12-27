@@ -136,7 +136,7 @@ function put(out: Attrs, id: string, v: number): void {
 /** Negative resistances on something that lands on enemies are resistance reduction, not the wearer's resistance. */
 const ENEMY_RESIST = /^defensive(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|ElementalResistance|AllResistance)$/;
 
-function bagAttrs(bag: Bag, onEnemy: boolean, out: Attrs, prefix: string): void {
+export function bagAttrs(bag: Bag, onEnemy: boolean, out: Attrs, prefix: string): void {
   const done = new Set<string>();
   for (const key of bag.keys()) {
     const m = key.match(/^(.*)(Min|Max)$/);
@@ -168,7 +168,7 @@ function bagAttrs(bag: Bag, onEnemy: boolean, out: Attrs, prefix: string): void 
 }
 
 /** Attributes of one record at a level: stats (a range as its average), conversions, and resistance reduction. */
-function recAttrs(rec: Rec, level: number, onEnemy: boolean, out: Attrs, prefix = ''): void {
+export function recAttrs(rec: Rec, level: number, onEnemy: boolean, out: Attrs, prefix = ''): void {
   const bag = new Bag();
   extractStats(rec, level, SRC, bag);
   bagAttrs(bag, onEnemy, out, prefix);
@@ -180,7 +180,7 @@ function recAttrs(rec: Rec, level: number, onEnemy: boolean, out: Attrs, prefix 
 }
 
 /** Attributes of a skill at a level: the skill, its buff or pet ability, and its bonuses to pets. */
-function skillAttrs(db: GameDB, rec: Rec, level: number, out: Attrs, hitsEnemy = false): void {
+export function skillAttrs(db: GameDB, rec: Rec, level: number, out: Attrs, hitsEnemy = false): void {
   const buff = db.get(str(rec.buffSkillName));
   const petSkill = db.get(str(rec.petSkillName));
   const petBuff = !buff && petSkill ? db.get(str(petSkill.buffSkillName)) : undefined;
@@ -419,6 +419,11 @@ function grouped(index: ItemEntry[]): void {
     for (const s of SCOPES) if (e.attrs[s]) bags.add(e.attrs[s]!);
     for (const m of e.modifiers) if (m.attrs) bags.add(m.attrs);
   }
+  groupAttrs(bags);
+}
+
+/** The same for any collection of attributes (each one once): what "pets get somewhere" is taken from the collection itself. */
+export function groupAttrs(bags: Iterable<Attrs>): void {
   for (const bag of bags)
     for (const [k, v] of Object.entries(bag)) {
       const m = k.match(/^((?:pet:)?rr:)(?:stack|flat|percent):(\w+)$/);
