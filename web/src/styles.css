@@ -369,9 +369,9 @@ table.sortable th button.sortbtn { padding: 5px 8px; }
 .attrfilter select.mode { font-size: 11px; font-weight: 700; padding: 2px 4px; }
 .attrfilter select.mode.or { color: var(--accent); border-color: var(--accent); }
 .attrfilter select.mode.not { color: var(--bad); border-color: var(--bad); }
-.attrfilter > input { width: 100%; min-width: 0; }
-.attrfilter > input.unknown { border-color: var(--warn); }
-.attrfilter.not > input { text-decoration: line-through; }
+.attrfilter > input, .attrpick > input { width: 100%; min-width: 0; }
+.attrfilter > input.unknown, .attrpick > input.unknown { border-color: var(--warn); }
+.attrfilter.not > input, .attrfilter.not .attrpick > input { text-decoration: line-through; }
 .attrfilter .how { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; font-size: 12px; color: var(--dim); }
 .attrfilter .how select { flex: 1; min-width: 0; }
 .attrfilter .how input[inputmode] { width: 54px; }
@@ -576,3 +576,14 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .powerinfo .told { color: var(--dim); font-style: italic; }
 .powerinfo .skillbonus small { color: var(--dim); }
 .devo .devoside { position: sticky; top: 64px; }
+
+.attrfilter { position: relative; }
+.attrpick { min-width: 0; display: flex; }
+.attrpick > input { padding-right: 24px; }
+.attrpick .drop { margin-left: -24px; width: 23px; padding: 0; border: 0; background: none; font-size: 11px; color: var(--dim); }
+.attrlist { position: absolute; z-index: 30; left: 0; right: 0; top: 33px; max-height: 340px; overflow-y: auto; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px #000a; font-size: 12.5px; }
+.attrlist .group { position: sticky; z-index: 1; top: 0; background: var(--panel2); color: var(--dim); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; padding: 5px 8px 3px; }
+.attrlist .opt { display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; cursor: pointer; }
+.attrlist .opt small { color: var(--dim); }
+.attrlist .opt:hover, .attrlist .opt.active { background: #3a3113; }
+.attrlist .opt.cur { color: var(--accent); font-weight: 600; }

@@ -13,6 +13,7 @@ import type { SimResult } from '../../src/core/engine/sim.ts';
 import { FITS, fitLabel } from '../../src/core/fits.ts';
 import { ANY_SKILL_IN, attrAt, attrFor, GROUPS, modOn, parseTerms, SCOPE_LABEL, SCOPES, type Scope } from '../../src/core/itemattrs.ts';
 import { api, tex } from './api.ts';
+import { AttrPicker } from './AttrPicker.tsx';
 
 const TYPES = ['head', 'shoulders', 'chest', 'hands', 'legs', 'feet', 'waist', 'amulet', 'ring', 'medal', 'weapon', 'offhand', 'shield', 'relic', 'component', 'augment', 'prefix', 'suffix'];
 const RARITIES = ['Common', 'Magical', 'Rare', 'Epic', 'Legendary'];
@@ -355,19 +356,12 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
           <input inputMode="numeric" placeholder="max" aria-label="Highest level" value={maxLevel} onChange={(e) => setMaxLevel(e.target.value.replace(/\D/g, ''))} />
         </div>
         <h4>Attributes</h4>
-        <datalist id="attr-options">
-          {options.map((o) => (
-            <option key={o.id} value={o.label}>
-              {o.group} · {o.count} items
-            </option>
-          ))}
-        </datalist>
         {rows.map((r, i) => {
           const o = known(r);
           return (
             <div className={'attrfilter' + (r.mode === 'not' ? ' not' : '')} key={i}>
               <Mode value={r.mode} onChange={(mode) => setRow(i, { mode })} />
-              <input list="attr-options" className={r.name && !o ? 'unknown' : ''} placeholder="type an attribute…" aria-label="Attribute" title={r.name && !o ? 'No item has an attribute of this name; pick one from the list' : undefined} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} />
+              <AttrPicker options={options} things="items" unknown={!!r.name && !o} title={r.name && !o ? 'No item has an attribute of this name; pick one from the list' : undefined} value={r.name} onChange={(name) => setRow(i, { name })} />
               <button className="ghost" aria-label="Remove attribute filter" onClick={() => removeRow(i)}>
                 ×
               </button>

@@ -4,6 +4,7 @@ import { DEVO_SCOPE_LABEL, DEVO_SCOPES, devoAttr, devoAttrOptions, searchDevotio
 import { GROUPS, parseTerms } from '../../src/core/itemattrs.ts';
 import { tex } from './api.ts';
 import { useKept } from './kept.ts';
+import { AttrPicker } from './AttrPicker.tsx';
 
 interface Row {
   /** What is typed: the name of an attribute. */
@@ -182,13 +183,6 @@ export function DevotionList({ layout, colors, have, taken, onToggle, onAll, onS
           <span>devotion points to finish it</span>
         </div>
         <h4>Attributes</h4>
-        <datalist id="devoattr-options">
-          {options.map((o) => (
-            <option key={o.id} value={o.label}>
-              {o.group} · {o.count} {o.count === 1 ? 'constellation' : 'constellations'}
-            </option>
-          ))}
-        </datalist>
         {rows.map((r, i) => {
           const o = known(r);
           return (
@@ -200,7 +194,7 @@ export function DevotionList({ layout, colors, have, taken, onToggle, onAll, onS
                   </option>
                 ))}
               </select>
-              <input list="devoattr-options" className={r.name && !o ? 'unknown' : ''} placeholder="type an attribute…" aria-label="Attribute" title={r.name && !o ? 'No constellation has an attribute of this name; pick one from the list' : undefined} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} />
+              <AttrPicker options={options} things="constellations" unknown={!!r.name && !o} title={r.name && !o ? 'No constellation has an attribute of this name; pick one from the list' : undefined} value={r.name} onChange={(name) => setRow(i, { name })} />
               <button className="ghost" aria-label="Remove attribute filter" onClick={() => removeRow(i)}>
                 ×
               </button>
