@@ -763,3 +763,61 @@ test('devotion search: star bonuses, celestial powers at their highest level, an
   assert.ok(not.length > 0 && not.length < fire.length + 5 && !not.includes('Ulzuin\'s Torch') === names({ attrs: [{ id: 'rr:any:any' }] }).includes('Ulzuin\'s Torch'));
   assert.ok(devoAttrOptions(list).some((o) => o.id === 'skill:skillCooldownTime' && o.where.power));
 });
+
+test('real data: a skill with its modifiers counted in, and every total is what its lines add up to', { skip: !existsSync(`${GAME}/database/database.arz`) || !existsSync(roon) }, () => {
+  const db = new GameDB(GAME);
+  const build = buildFromSave(parseCharacter(readFileSync(roon)));
+  const P = 'records/skills/playerclass08/';
+  for (const k of Object.keys(build.skills)) if (k.toLowerCase().startsWith(P + 'soulsiphon')) delete build.skills[k];
+  build.skills[P + 'soulsiphon1.dbr'] = 12;
+  build.skills[P + 'soulsiphon1b.dbr'] = 1; // Sear Souls: vitality to aether, 10% less damage
+  build.skills[P + 'soulsiphon2.dbr'] = 8;
+  build.equipment.head = { base: 'records/items/gearhead/d317_head.dbr' }; // +15% converted to health, +2s
+  build.equipment.amulet = { base: 'records/items/gearaccessories/necklaces/d122_necklace.dbr' }; // +160 aether, +1s
+  const sim = simulate(db, build);
+  const siphon = sim.skills.find((s) => s.record === P + 'soulsiphon1.dbr')!;
+  const t = siphon.totals!;
+  assert.ok(t.onEnemy);
+  const attr = (key: string) => t.attrs.find((a) => a.key === key)!;
+  // modifiers are not skills of their own here, and point at the skill they change
+  const mods = sim.skills.filter((s) => s.parentRecord === siphon.record);
+  assert.ok(mods.length >= 4);
+  assert.ok(mods.every((m) => !m.totals));
+  // the two sources of life steal stack, and the health returned is that share of the hit
+  assert.equal(attr('offensiveLifeLeech').value, 39);
+  assert.equal(attr('offensiveLifeLeech').steps.filter((s) => s.op === '+').length, 2);
+  const hit = attr('dmg:hit');
+  assert.ok(Math.abs(hit.value - siphon.attack!.damage.totalMin) < 1e-6);
+  assert.ok(Math.abs(attr('dmg:leech').value - hit.value * 0.39) < 1e-6);
+  // duration: the skill, the transmuter and both items
+  assert.equal(attr('skillActiveDuration').steps.filter((s) => s.op === '+').length, 4);
+  // Sear Souls: the skill's vitality becomes aether, and everything is a tenth less
+  assert.ok(attr('dmg:Life').steps.some((s) => s.label === 'converted to Aether' && s.value < 0));
+  assert.ok(attr('dmg:Aether').steps.some((s) => s.op === '×' && s.value === -10));
+  assert.ok(attr('dmg:Aether').steps.some((s) => s.label === 'converted from Vitality'));
+
+  // every breakdown of every skill replays to the figures it states
+  let checked = 0;
+  for (const s of sim.skills) {
+    for (const a of s.totals?.attrs ?? []) {
+      let lo = 0;
+      let hi = 0;
+      a.steps.forEach((st, i) => {
+        const max = st.max ?? st.value;
+        if (st.op === '+') (lo += st.value), (hi += max);
+        else if (st.op === '×') (lo *= 1 + st.value / 100), (hi *= 1 + st.value / 100);
+        else if (st.op === '%') (lo *= st.value / 100), (hi *= st.value / 100);
+        else {
+          if (i > 0) {
+            assert.ok(Math.abs(lo - st.value) < 1e-6 && Math.abs(hi - max) < 1e-6, `${s.name} / ${a.label}: "${st.label}" says ${st.value}-${max}, the lines give ${lo}-${hi}`);
+            checked++;
+          }
+          lo = st.value;
+          hi = max;
+        }
+      });
+      assert.ok(Math.abs(lo - a.value) < 1e-6 && Math.abs(hi - (a.max ?? a.value)) < 1e-6, `${s.name} / ${a.label}: ends at ${lo}-${hi}, shown as ${a.value}-${a.max ?? a.value}`);
+    }
+  }
+  assert.ok(checked > 50);
+});

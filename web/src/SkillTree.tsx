@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { MasteryLayout, SkillNode } from '../../src/core/layout.ts';
 import { skillLinks } from '../../src/core/skilllinks.ts';
 import type { SimResult } from '../../src/core/engine/sim.ts';
@@ -18,7 +18,7 @@ export function setPoints(build: Build, record: string, value: number): void {
 
 const PANEL_W = 983;
 const PANEL_H = 605;
-export function SkillTree({ build, sim, onChange }: { build: Build; sim: SimResult; onChange: (fn: (b: Build) => void) => void }) {
+export function SkillTree({ build, sim, onChange, onDetail }: { build: Build; sim: SimResult; onChange: (fn: (b: Build) => void) => void; onDetail?: (record: string) => void }) {
   const [layouts, setLayouts] = useState<MasteryLayout[]>([]);
   const [error, setError] = useState('');
   const [tab, setTab] = useState(0);
@@ -107,7 +107,7 @@ export function SkillTree({ build, sim, onChange }: { build: Build; sim: SimResu
           </select>
         )}
         <span className="meta">Skill points spent: {spent}</span>
-        <span className="meta">Click adds a point, right-click removes one, Shift does five at a time.</span>
+        <span className="meta">Click adds a point, right-click removes one, Shift does five at a time. The Σ on a skill you have shows it with all its modifiers.</span>
       </div>
       {m && (
         <div className="treewrap">
@@ -139,9 +139,11 @@ export function SkillTree({ build, sim, onChange }: { build: Build; sim: SimResu
               const base = points(build, s.record);
               const total = simByRecord.get(s.record)?.level ?? base;
               const blocked = why(s);
+              const inSim = simByRecord.get(s.record);
+              const canDetail = !!onDetail && !!inSim && (!!inSim.totals || !!inSim.parentRecord);
               return (
+                <Fragment key={s.record}>
                 <button
-                  key={s.record}
                   className={'skillbtn' + (s.circular ? ' round' : '') + (base > 0 ? ' has' : '') + (blocked ? ' locked' : '') + (base >= s.maxLevel ? ' full' : '')}
                   style={{ left: s.x, top: s.y }}
                   aria-label={`${s.name}, ${base} of ${s.maxLevel}${blocked ? ', ' + blocked : ''}`}
@@ -158,6 +160,12 @@ export function SkillTree({ build, sim, onChange }: { build: Build; sim: SimResu
                     {total > base ? total : base}/{s.maxLevel}
                   </span>
                 </button>
+                {canDetail && (
+                  <button className="skilltotal" style={{ left: s.x + 29, top: s.y - 7 }} title={`${s.name}: totals with every modifier`} aria-label={`${s.name}: totals with every modifier`} onMouseEnter={() => setHover(s)} onClick={() => onDetail!(s.record)}>
+                    Σ
+                  </button>
+                )}
+                </Fragment>
               );
             })}
           </div>
@@ -171,6 +179,11 @@ export function SkillTree({ build, sim, onChange }: { build: Build; sim: SimResu
                   {info.ultimateLevel > info.maxLevel ? ` · up to ${info.ultimateLevel} with bonuses` : ''}
                 </div>
                 {why(info) && <div className="line warn">{why(info)}</div>}
+                {onDetail && infoSim && (infoSim.totals || infoSim.parentRecord) && (
+                  <button className="link" onClick={() => onDetail(info.record)}>
+                    {infoSim.parentRecord ? `Totals of ${infoSim.parent} with its modifiers` : 'Totals with its modifiers'}
+                  </button>
+                )}
                 <p>{info.description}</p>
                 {infoSim?.lines.map((l, i) => (
                   <div key={i} className="line">

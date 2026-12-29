@@ -47,6 +47,7 @@ const CHAR: Record<string, [string, string]> = {
   skillCooldownReduction: ['Skill Cooldown Reduction', '%'],
   skillManaCostReduction: ['Skill Energy Cost', '-%'],
   offensiveTotalDamageModifier: ['All Damage', '%'],
+  offensiveDamageMultModifier: ['Total Damage Modified', '%'],
   offensiveCritDamageModifier: ['Crit Damage', '%'],
   offensiveLifeLeechMin: ['Attack Damage Converted to Health', '%'],
   offensivePierceRatioMin: ['Armor Piercing', '%'],

@@ -4,6 +4,7 @@ import { Bag } from './bag.ts';
 import { evalEquation, extractSkillBonuses, extractStats, fmt, type SkillBonuses } from './collect.ts';
 import { runDamage, type DamageResult, type Vec } from './damage.ts';
 import { keyLabel } from './labels.ts';
+import { skillTotals, type SkillTotals } from './skilltotals.ts';
 import { debuffEffects, debuffTiming, summarizeDebuffs, targetsEnemy, type DebuffSource, type DebuffSummary } from './debuffs.ts';
 import type { Build, Contribution, Conversion, ItemRef, Slot, Source } from './types.ts';
 import { DAMAGE_TYPES, DOT_TYPES, ELEMENTAL, SLOTS, TYPE_LABEL } from './types.ts';
@@ -150,9 +151,13 @@ export interface SkillView {
   /** A celestial power can be bound to this skill. */
   bindable: boolean;
   parent?: string;
+  /** For a modifier: the record of the skill it changes. */
+  parentRecord?: string;
   lines: string[];
   petLines: string[];
   attack?: AttackView;
+  /** For a skill that is not a modifier: its numbers with every modifier counted in. */
+  totals?: SkillTotals;
 }
 
 export interface PetVariant {
@@ -1101,6 +1106,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
       power: isPower(s) ? (s.unbound ? {} : { boundTo: boundTarget(s)!.path, boundToName: boundTarget(s)!.name }) : undefined,
       bindable: bindable(s),
       parent: s.parent?.name,
+      parentRecord: s.parent?.path,
       lines,
       petLines,
     };
@@ -1114,17 +1120,21 @@ export function simulate(db: GameDB, build: Build): SimResult {
     // a buff's flat damage is added to the attacks of whoever has the buff; the buff itself hits nothing
     const isBuff = /^Skill_Buff/.test(s.cls) && !isDebuff(s);
     const isAttack = !MODIFIER_CLASS.test(s.cls) && !ALWAYS_ON.test(s.cls) && !isSpawn(s.statRec) && !isBuff && !s.unbound;
-    if (isAttack) {
-      const own = new Bag();
-      extractStats(s.statRec, s.level, src, own);
-      let weaponPct = num(s.statRec.weaponDamagePct, s.level);
-      for (const c of s.children) {
-        const cs: Source = { ...c.source, detail: `level ${c.level}` };
-        extractStats(c.statRec, c.level, cs, own);
-        weaponPct += num(c.statRec.weaponDamagePct, c.level);
+    // the skill and its modifiers together, each stat under the part it comes from
+    const shown = (m: SkillState): Source => (m.kind === 'item' && m.parent ? { kind: 'item', name: m.levelParts[0]?.source.name ?? m.name, detail: 'item modifier' } : { ...m.source, detail: `level ${m.level}` });
+    const own = new Bag();
+    let weaponPct = 0;
+    if (!s.parent) {
+      for (const m of [s, ...s.children]) {
+        extractStats(m.statRec, m.level, shown(m), own);
+        weaponPct += num(m.statRec.weaponDamagePct, m.level);
       }
+    }
+    if (isAttack) {
       const baseDmg = flatPool(own);
       if (baseDmg.size || weaponPct) {
+        // "Total Damage Modified" on the skill or a modifier scales everything the skill deals
+        const mult = 1 + own.sum('offensiveDamageMultModifier') / 100;
         const dmg = new Map<string, Vec>();
         for (const [t, v] of baseDmg) dmg.set(t, [v[0], v[1]]);
         for (const [t, v] of playerPool) {
@@ -1133,6 +1143,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
           d[1] += (v[1] * weaponPct) / 100;
           dmg.set(t, d);
         }
+        if (mult !== 1) for (const v of dmg.values()) (v[0] *= mult), (v[1] *= mult);
         const bonus = (t: string) => {
           const b = playerBonus(t);
           const extra = bonusParts(own, t);
@@ -1141,9 +1152,22 @@ export function simulate(db: GameDB, build: Build): SimResult {
         const damage = runDamage(dmg, [own.conversions, player.conversions], bonus);
         const notes: string[] = [];
         if (weaponPct) notes.push(`${fmt(weaponPct)}% weapon damage`);
+        if (mult !== 1) notes.push(`${fmt((mult - 1) * 100)}% total damage modified`);
         view.attack = { name: s.name, record: s.path, level: s.level, weaponPct, cooldown: num(s.statRec.skillCooldownTime, s.level) || undefined, notes, damage };
         if (damage.lines.length) attacks.push(attackRow(s.path, s.group, view.attack, useRate(weaponPct, view.attack.cooldown, s.proc)));
       }
+    }
+    if (!s.parent && s.cls !== 'Skill_Mastery' && !(s.kind === 'devotion' && s.cls === 'Skill_Passive')) {
+      view.totals = skillTotals({
+        members: [s, ...s.children].map((m) => ({ rec: m.rec, statRec: m.statRec, level: m.level, source: shown(m) })),
+        own,
+        damage: view.attack?.damage,
+        weaponPct,
+        weaponPool: playerPool,
+        player,
+        cdr,
+        onEnemy: isAttack || isDebuff(s),
+      });
     }
     skillViews.push(view);
   }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TabActive } from './pins.ts';
 import { SkillCard, SkillLine, useAllSkills } from './SkillTip.tsx';
 import { searchSkills } from './skillinfo.ts';
@@ -33,6 +33,7 @@ import { SetPieces } from './SetPieces.tsx';
 import { AscendPick, classesOf } from './AscendPick.tsx';
 import { fitOfClass, fitLabel } from '../../src/core/fits.ts';
 import { SkillTree } from './SkillTree.tsx';
+import { SkillDetail } from './SkillDetail.tsx';
 import { Devotions } from './Devotions.tsx';
 
 import { Damage, DamageOverview } from './Damage.tsx';
@@ -515,12 +516,7 @@ export function App({ me, onSignedOut }: { me?: Me; onSignedOut?: () => void } =
           {data && pane('Equipment', () => <Equipment sim={sim} build={data.build} onChange={change} chars={own} charId={id} onEquipSet={loaded ? equipSet : undefined} />)}
           {pane('Compare', () => <Compare chars={chars} currentId={id} onCharsChanged={() => api.characters().then(setChars).catch((e) => setError((e as Error).message))} flushRef={compareFlush} />)}
           {data && pane('Skills', () => (
-            <>
-              <SkillSearch />
-              <SkillTree build={data.build} sim={sim} onChange={change} />
-              <SkillPriority build={data.build} onChange={change} />
-              <Skills sim={sim} onToggle={(rec, on) => change((b) => void (b.toggles[rec] = on))} />
-            </>
+            <SkillsPane build={data.build} sim={sim} onChange={change} />
           ))}
           {data && pane('Devotions', () => <Devotions build={data.build} sim={sim} onChange={change} />)}
           {pane('Pets', () => <Pets sim={sim} />)}
@@ -1034,7 +1030,7 @@ function SkillSearch() {
   );
 }
 
-export function Skills({ sim, onToggle }: { sim: SimResult; onToggle: (record: string, on: boolean) => void }) {
+export function Skills({ sim, onToggle, onDetail }: { sim: SimResult; onToggle: (record: string, on: boolean) => void; onDetail?: (record: string) => void }) {
   const groups = useMemo(() => {
     const m = new Map<string, SkillView[]>();
     for (const s of sim.skills) m.set(s.group, [...(m.get(s.group) ?? []), s]);
@@ -1045,7 +1041,7 @@ export function Skills({ sim, onToggle }: { sim: SimResult; onToggle: (record: s
       {groups.map(([g, list]) => (
         <Panel key={g} title={g} aside={`${list.length}`}>
           {list.map((s) => (
-            <SkillRow key={s.record} s={s} onToggle={onToggle} />
+            <SkillRow key={s.record} s={s} onToggle={onToggle} onDetail={onDetail} />
           ))}
         </Panel>
       ))}
@@ -1053,7 +1049,22 @@ export function Skills({ sim, onToggle }: { sim: SimResult; onToggle: (record: s
   );
 }
 
-function SkillRow({ s, onToggle }: { s: SkillView; onToggle: (record: string, on: boolean) => void }) {
+/** The Skills tab: the tree, the priority list and every skill, with one window for a skill's totals. */
+function SkillsPane({ build, sim, onChange }: { build: Build; sim: SimResult; onChange: (fn: (b: Build) => void) => void }) {
+  const [detail, setDetail] = useState<string>();
+  const close = useCallback(() => setDetail(undefined), []);
+  return (
+    <>
+      <SkillSearch />
+      <SkillTree build={build} sim={sim} onChange={onChange} onDetail={setDetail} />
+      <SkillPriority build={build} onChange={onChange} />
+      <Skills sim={sim} onToggle={(rec, on) => onChange((b) => void (b.toggles[rec] = on))} onDetail={setDetail} />
+      {detail && <SkillDetail sim={sim} record={detail} onClose={close} />}
+    </>
+  );
+}
+
+function SkillRow({ s, onToggle, onDetail }: { s: SkillView; onToggle: (record: string, on: boolean) => void; onDetail?: (record: string) => void }) {
   const [open, setOpen] = useState(false);
   const bonus = s.level - s.base;
   return (
@@ -1079,6 +1090,11 @@ function SkillRow({ s, onToggle }: { s: SkillView; onToggle: (record: string, on
               <input type="checkbox" checked={s.applied} onChange={(e) => onToggle(s.record, e.target.checked)} />
               Count this skill's bonuses as active
             </label>
+          )}
+          {onDetail && (s.totals || s.parentRecord) && (
+            <button className="link" onClick={() => onDetail(s.record)}>
+              {s.parentRecord ? `Totals of ${s.parent} with its modifiers` : 'Totals with its modifiers'}
+            </button>
           )}
           {s.levelParts.length > 1 && <Parts parts={s.levelParts} />}
           {s.lines.map((l, i) => (
