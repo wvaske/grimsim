@@ -1,4 +1,5 @@
 import type { Rec } from './arz.ts';
+import { awakenedFromLine, awakenings, awakenLine, type AwakenItem, type Awakening } from './awaken.ts';
 import { factionStock, itemSources, standingName, type FactionOffer, type SourceKind } from './sources.ts';
 import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
@@ -7,7 +8,7 @@ import { debuffEffects, targetsEnemy } from './engine/debuffs.ts';
 import { bagLines, grantedSkill, skillDisplayName, skillLines, type GrantedSkill } from './engine/sim.ts';
 import { FITS, fitLabel, fitOfClass } from './fits.ts';
 import { setMembers, type SetMember } from './candidates.ts';
-import { attrAt, attrGroup, attrLabel, GROUPS, isRange, matchTerms, parseTerms, SCOPES, SKILL_FIELDS, type Scope } from './itemattrs.ts';
+import { attrAt, attrGroup, attrLabel, GROUPS, isRange, matchTerms, parseTerms, SCOPES, SKILL_FIELDS, type Scope, ANY_SKILL_IN, attrFor } from './itemattrs.ts';
 
 /** Where an item can go. Weapons carry their weapon kind in `subtype`. */
 export type ItemType = 'head' | 'shoulders' | 'chest' | 'hands' | 'legs' | 'feet' | 'waist' | 'amulet' | 'ring' | 'medal' | 'weapon' | 'offhand' | 'shield' | 'relic' | 'component' | 'augment' | 'prefix' | 'suffix';
@@ -63,9 +64,13 @@ export interface ItemEntry {
   /** Details of the granted skill. */
   skill?: GrantedSkill;
   /** Changes the item makes to the character's skills. */
-  modifiers: { skill: string; /** The skill's record, lower case. */ record?: string; /** The class the skill belongs to. */ mastery?: string; lines: string[] }[];
+  modifiers: { skill: string; /** The skill's record, lower case. */ record?: string; /** The class the skill belongs to. */ mastery?: string; lines: string[]; /** What this one modifier gives, by attribute id. */ attrs?: Record<string, number> }[];
   /** What the item's set gives, each line with the number of pieces it needs. */
   setBonus?: { pieces: number; lines: string[]; /** The set's record and its items by name. */ record: string; members: SetMember[] };
+  /** The better version this item can be made into (an awakened recipe). */
+  awakens?: Awakening;
+  /** For an awakened item: what it is made from. */
+  awakenedFrom?: AwakenItem;
   lines: string[];
   petLines: string[];
   /** Lower-case lines of everything written on the item, for text search. */
@@ -104,7 +109,7 @@ const SKIP_DIR = /^records\/items\/(enemygear|loottables|lootchests|loreobjects|
 
 export const ALL_SKILLS = 'All skills';
 /** "Any skill in <class>": the item helps at least one skill of the class, whichever it is. */
-export const ANY_SKILL_IN = 'Any skill in ';
+export { ANY_SKILL_IN };
 /** How a filter counts: the item must match it, must match at least one of the `or` filters, or must not match it. */
 export type FilterMode = 'and' | 'or' | 'not';
 export const FILTER_MODES: readonly FilterMode[] = ['and', 'or', 'not'];
@@ -136,7 +141,7 @@ function put(out: Attrs, id: string, v: number): void {
 /** Negative resistances on something that lands on enemies are resistance reduction, not the wearer's resistance. */
 const ENEMY_RESIST = /^defensive(Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Bleeding|ElementalResistance|AllResistance)$/;
 
-function bagAttrs(bag: Bag, onEnemy: boolean, out: Attrs, prefix: string): void {
+export function bagAttrs(bag: Bag, onEnemy: boolean, out: Attrs, prefix: string): void {
   const done = new Set<string>();
   for (const key of bag.keys()) {
     const m = key.match(/^(.*)(Min|Max)$/);
@@ -168,7 +173,7 @@ function bagAttrs(bag: Bag, onEnemy: boolean, out: Attrs, prefix: string): void 
 }
 
 /** Attributes of one record at a level: stats (a range as its average), conversions, and resistance reduction. */
-function recAttrs(rec: Rec, level: number, onEnemy: boolean, out: Attrs, prefix = ''): void {
+export function recAttrs(rec: Rec, level: number, onEnemy: boolean, out: Attrs, prefix = ''): void {
   const bag = new Bag();
   extractStats(rec, level, SRC, bag);
   bagAttrs(bag, onEnemy, out, prefix);
@@ -180,7 +185,7 @@ function recAttrs(rec: Rec, level: number, onEnemy: boolean, out: Attrs, prefix 
 }
 
 /** Attributes of a skill at a level: the skill, its buff or pet ability, and its bonuses to pets. */
-function skillAttrs(db: GameDB, rec: Rec, level: number, out: Attrs, hitsEnemy = false): void {
+export function skillAttrs(db: GameDB, rec: Rec, level: number, out: Attrs, hitsEnemy = false): void {
   const buff = db.get(str(rec.buffSkillName));
   const petSkill = db.get(str(rec.petSkillName));
   const petBuff = !buff && petSkill ? db.get(str(petSkill.buffSkillName)) : undefined;
@@ -327,8 +332,13 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
     const mod = db.get(str(rec['modifierSkillName' + i]));
     if (!target || !mod) continue;
     const { lines: own, petLines } = skillLines(db, mod, 1, SRC);
-    modifiers.push({ skill: skillName(db, str(rec['modifiedSkillName' + i])), record: str(rec['modifiedSkillName' + i]).toLowerCase(), mastery: classOfSkill(db, str(rec['modifiedSkillName' + i])), lines: [...own, ...petLines.map((l) => `Pets: ${l}`)] });
-    skillAttrs(db, mod, 1, ofMods, targetsEnemy(target) || targetsEnemy(db.get(str(target.buffSkillName))));
+    // a lowered resistance on a skill that places something (a mine, a seal, a wind devil) is what that thing does to enemies
+    const onEnemy = targetsEnemy(target) || targetsEnemy(db.get(str(target.buffSkillName))) || /SpawnPet/.test(str(target.Class) || target._class || '');
+    // once for this modifier alone, once among all the item's modifiers
+    const alone: Attrs = {};
+    skillAttrs(db, mod, 1, alone, onEnemy);
+    modifiers.push({ skill: skillName(db, str(rec['modifiedSkillName' + i])), record: str(rec['modifiedSkillName' + i]).toLowerCase(), mastery: classOfSkill(db, str(rec['modifiedSkillName' + i])), lines: [...own, ...petLines.map((l) => `Pets: ${l}`)], attrs: Object.keys(alone).length ? alone : undefined });
+    skillAttrs(db, mod, 1, ofMods, onEnemy);
   }
 
   const set = rec.itemSetName ? setInfo(db, str(rec.itemSetName), sets) : undefined;
@@ -400,6 +410,40 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
 }
 
 /** Every equippable item, component, augment, relic and affix in the game database. */
+/** The larger of two values that are there; below zero, the lower. */
+const larger = (a: number, b: number) => (!a ? b : !b ? a : a > 0 || b > 0 ? Math.max(a, b) : Math.min(a, b));
+
+/**
+ * Attributes that stand for several: resistance reduction of whichever kind (`rr:any:<type>`), and
+ * everything some item gives to pets as "to the character or to pets" (`either:<id>`), which an item
+ * has when it gives the one or the other.
+ */
+function grouped(index: ItemEntry[]): void {
+  const bags = new Set<Attrs>();
+  for (const e of index) {
+    for (const s of SCOPES) if (e.attrs[s]) bags.add(e.attrs[s]!);
+    for (const m of e.modifiers) if (m.attrs) bags.add(m.attrs);
+  }
+  groupAttrs(bags);
+}
+
+/** The same for any collection of attributes (each one once): what "pets get somewhere" is taken from the collection itself. */
+export function groupAttrs(bags: Iterable<Attrs>): void {
+  for (const bag of bags)
+    for (const [k, v] of Object.entries(bag)) {
+      const m = k.match(/^((?:pet:)?rr:)(?:stack|flat|percent):(\w+)$/);
+      if (m) bag[`${m[1]}any:${m[2]}`] = larger(bag[`${m[1]}any:${m[2]}`] ?? 0, v);
+    }
+  // what pets get from some item, somewhere
+  const forPets = new Set<string>();
+  for (const bag of bags) for (const k of Object.keys(bag)) if (k.startsWith('pet:')) forPets.add(k.slice(4));
+  for (const bag of bags)
+    for (const id of forPets) {
+      const v = larger(Object.hasOwn(bag, id) ? bag[id] : 0, Object.hasOwn(bag, 'pet:' + id) ? bag['pet:' + id] : 0);
+      if (v) bag['either:' + id] = v;
+    }
+}
+
 export function buildItemIndex(db: GameDB): ItemEntry[] {
   const out: ItemEntry[] = [];
   const sets = new Map<string, SetInfo | undefined>();
@@ -419,10 +463,16 @@ export function buildItemIndex(db: GameDB): ItemEntry[] {
     const e = entry(db, path, rec, type, subtype, sets);
     if (e) out.push(e);
   }
+  grouped(out);
   const from = itemSources(db);
   const stock = factionStock(db);
+  const awaken = awakenings(db);
   for (const e of out) {
     if (e.type === 'prefix' || e.type === 'suffix') continue;
+    e.awakens = awaken.of(e.record);
+    e.awakenedFrom = awaken.from(e.record);
+    if (e.awakens) e.text.push(awakenLine(e.awakens).toLowerCase());
+    if (e.awakenedFrom) e.text.push(awakenedFromLine(e.awakenedFrom).toLowerCase());
     const s = from(e.record);
     const offers = stock.of(e.record);
     if (offers.length) e.factions = offers;
@@ -442,6 +492,11 @@ export interface AttrFilter {
   id: string;
   /** Look only here; otherwise anywhere on the item. */
   where?: Scope;
+  /**
+   * Only on a modifier the item gives to one of these skills: names from `skillOptions`, a skill or
+   * "Any skill in <class>". Any one is enough. With it, nothing but skill modifiers is looked at.
+   */
+  on?: string[];
   min?: number;
   max?: number;
   /** The item must not have it (within the range, when one is given). The same as mode `not`. */
@@ -480,6 +535,8 @@ export interface ItemQuery {
   owned?: boolean;
   /** Only what a save has ever held, as far as the item record goes back: what is owned now, and what was since sold, used or lost. */
   seen?: boolean;
+  /** `can`: items that can be awakened into a better version; `made`: the awakened versions. Any one is enough. */
+  awakening?: string[];
   minLevel?: number;
   maxLevel?: number;
   /** Attributes the item must have; all of them, or any one with `anyAttr`. Excluded ones always apply. */
@@ -489,7 +546,7 @@ export interface ItemQuery {
   skills?: SkillFilter[];
   anySkill?: boolean;
   /** Order of the results, highest first (names Z to A) unless `asc`. Without it: by the first attribute asked for, else by skill levels, else by level. */
-  sort?: { by: 'level' | 'name' | 'attr' | 'skills'; id?: string; where?: Scope; asc?: boolean };
+  sort?: { by: 'level' | 'name' | 'attr' | 'skills'; id?: string; where?: Scope; on?: string[]; asc?: boolean };
   limit?: number;
 }
 
@@ -509,14 +566,15 @@ export function queryProblem(q: unknown): string | undefined {
   if (o.rarities !== undefined && !strings(o.rarities)) return 'rarities must be a list of strings';
   if (o.sources !== undefined && !strings(o.sources)) return 'sources must be a list of strings';
   if (o.factions !== undefined && !strings(o.factions)) return 'factions must be a list of strings';
+  if (o.awakening !== undefined && !strings(o.awakening)) return 'awakening must be a list of strings';
   if (o.standing !== undefined && !(o.standing && typeof o.standing === 'object' && !Array.isArray(o.standing) && Object.values(o.standing).every((v) => typeof v === 'number' && Number.isFinite(v)))) return 'standing must be { faction id: standing number }';
   if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
-  if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where) && mode(s.mode)))) return 'attrs must be a list of { id, where?, min?, max?, not?, mode? }';
+  if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where) && (s.on === undefined || strings(s.on)) && mode(s.mode)))) return 'attrs must be a list of { id, where?, on?, min?, max?, not?, mode? }';
   if (o.skills !== undefined && !(Array.isArray(o.skills) && o.skills.every((s) => s && typeof s === 'object' && typeof s.name === 'string' && number(s.min) && (s.how === undefined || ['levels', 'modifier', 'either'].includes(s.how)) && mode(s.mode)))) return 'skills must be a list of { name, min?, how?, mode? }';
   if (!flag(o.anySkill) || !flag(o.anyAttr) || !flag(o.owned) || !flag(o.seen)) return 'anySkill, anyAttr, owned and seen must be true or false';
   if (o.sort !== undefined) {
-    const s = o.sort as { by?: unknown; id?: unknown; where?: unknown; asc?: unknown };
-    if (!s || typeof s !== 'object' || !['level', 'name', 'attr', 'skills'].includes(s.by as string) || (s.id !== undefined && typeof s.id !== 'string') || (s.by === 'attr' && typeof s.id !== 'string') || !scope(s.where) || !flag(s.asc)) return 'sort must be { by: level | name | attr | skills, id?, where?, asc? }';
+    const s = o.sort as { by?: unknown; id?: unknown; where?: unknown; on?: unknown; asc?: unknown };
+    if (!s || typeof s !== 'object' || !['level', 'name', 'attr', 'skills'].includes(s.by as string) || (s.id !== undefined && typeof s.id !== 'string') || (s.by === 'attr' && typeof s.id !== 'string') || !scope(s.where) || (s.on !== undefined && !strings(s.on)) || !flag(s.asc)) return 'sort must be { by: level | name | attr | skills, id?, where?, on?, asc? }';
   }
   return undefined;
 }
@@ -530,7 +588,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
   const modeOf = (f: { mode?: FilterMode; not?: boolean }): FilterMode => f.mode ?? (f.not ? 'not' : 'and');
   const wanted = (q.attrs ?? []).filter((f) => modeOf(f) !== 'not');
   const has = (e: ItemEntry, f: AttrFilter) => {
-    const v = attrAt(e.attrs, f.id, f.where).value;
+    const v = attrFor(e, f.id, f.where, f.on).value;
     return v !== 0 && (f.min == null || v >= f.min) && (f.max == null || v <= f.max);
   };
   const helps = (e: ItemEntry, s: SkillFilter) => {
@@ -565,6 +623,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
     if (q.factions?.length && !(e.factions ?? []).some((o) => q.factions!.includes(o.faction))) return false;
     // a standing the game data does not give counts as Friendly, the least any quartermaster asks
     if (q.standing && !(e.factions ?? []).some((o) => (!q.factions?.length || q.factions.includes(o.faction)) && Object.hasOwn(q.standing!, o.faction) && q.standing![o.faction] >= (o.standing || 5))) return false;
+    if (q.awakening?.length && !((q.awakening.includes('can') && e.awakens) || (q.awakening.includes('made') && e.awakenedFrom))) return false;
     if (q.owned && !owned?.has(e.record.toLowerCase())) return false;
     if (q.seen && !seen?.has(e.record.toLowerCase()) && !owned?.has(e.record.toLowerCase())) return false;
     if (q.minLevel != null && e.level < q.minLevel) return false;
@@ -580,9 +639,9 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
   // the most levels of the skills asked for
   const asked = [...new Set((q.skills ?? []).filter((s) => modeOf(s) !== 'not').map((s) => s.name))];
   const levels = (e: ItemEntry) => asked.reduce((a, name) => a + given(e, name), 0);
-  const sort = q.sort ?? (wanted.length ? { by: 'attr' as const, id: wanted[0].id, where: wanted[0].where } : asked.length ? { by: 'skills' as const } : { by: 'level' as const });
+  const sort = q.sort ?? (wanted.length ? { by: 'attr' as const, id: wanted[0].id, where: wanted[0].where, on: wanted[0].on } : asked.length ? { by: 'skills' as const } : { by: 'level' as const });
   const dir = sort.asc ? -1 : 1;
-  const key = (e: ItemEntry) => (sort.by === 'attr' ? attrAt(e.attrs, sort.id ?? '', sort.where).value : sort.by === 'skills' ? levels(e) : sort.by === 'level' ? e.level : 0);
+  const key = (e: ItemEntry) => (sort.by === 'attr' ? attrFor(e, sort.id ?? '', sort.where, sort.on).value : sort.by === 'skills' ? levels(e) : sort.by === 'level' ? e.level : 0);
   hits.sort((a, b) => (sort.by === 'name' ? -dir * a.name.localeCompare(b.name) : dir * (key(b) - key(a))) || b.level - a.level || a.name.localeCompare(b.name));
   return { total: hits.length, items: hits.slice(0, q.limit ?? 200) };
 }

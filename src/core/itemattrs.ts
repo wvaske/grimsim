@@ -36,13 +36,15 @@ export const isRange = (id: string) => /^(offensive|retaliation)/.test(id) && !/
 
 /**
  * Display name of an attribute id. Ids are stat keys (a Min/Max pair without its ending), or one of
- * `pet:<id>`, `rr:<kind>:<type>`, `conv:<from>><to>`, `race:<kind>:<name>`, `skill:<field>`, `has:<what>`.
+ * `pet:<id>`, `either:<id>` (the item gives it to the character or to pets), `rr:<kind>:<type>` (kind `any`: whichever kind), `conv:<from>><to>`, `race:<kind>:<name>`, `skill:<field>`, `has:<what>`.
  */
 export function attrLabel(id: string): string {
   if (id.startsWith('pet:')) return 'Pets: ' + attrLabel(id.slice(4));
+  if (id.startsWith('either:')) return 'You or pets: ' + attrLabel(id.slice(7));
   let m: RegExpMatchArray | null;
-  if ((m = id.match(/^rr:(stack|flat|percent):(\w+)$/))) {
+  if ((m = id.match(/^rr:(stack|flat|percent|any):(\w+)$/))) {
     const t = typeName(m[2], 'any');
+    if (m[1] === 'any') return `Resistance reduction: any kind, ${t} Resistance (the largest of the three kinds)`;
     if (m[1] === 'stack') return `Resistance reduction: -% ${t} Resistance on enemies (adds up)`;
     if (m[1] === 'flat') return `Resistance reduction: reduced target's ${t} Resistance, flat (highest wins)`;
     return `Resistance reduction: % reduced target's ${t} Resistance (highest wins)`;
@@ -55,7 +57,7 @@ export function attrLabel(id: string): string {
   return label.replace(/ \(min\)$/, '') + (unit.includes('%') ? ' %' : '');
 }
 
-export const GROUPS = ['Character', 'Flat damage', '% damage', 'Damage over time', 'Duration', 'Retaliation', 'Resistance', 'Maximum resistance', 'Armor and block', 'Resistance reduction', 'Effects on enemies', 'Conversion', 'Against enemy kinds', 'Skills', 'Has', 'Pets', 'Other'] as const;
+export const GROUPS = ['Character', 'Flat damage', '% damage', 'Damage over time', 'Duration', 'Retaliation', 'Resistance', 'Maximum resistance', 'Armor and block', 'Resistance reduction', 'Effects on enemies', 'Conversion', 'Against enemy kinds', 'Skills', 'Has', 'Pets', 'You or pets', 'Other'] as const;
 
 const DAMAGE = 'Physical|Pierce|Fire|Cold|Lightning|Poison|Life|Aether|Chaos|Elemental';
 const DOT = 'Physical|Bleeding|Fire|Cold|Lightning|Poison|Life';
@@ -63,6 +65,7 @@ const DOT = 'Physical|Bleeding|Fire|Cold|Lightning|Poison|Life';
 /** The heading an attribute is listed under. */
 export function attrGroup(id: string): (typeof GROUPS)[number] {
   if (id.startsWith('pet:')) return 'Pets';
+  if (id.startsWith('either:')) return 'You or pets';
   if (id.startsWith('rr:')) return 'Resistance reduction';
   if (id.startsWith('conv:')) return 'Conversion';
   if (id.startsWith('race:')) return 'Against enemy kinds';
@@ -110,6 +113,33 @@ export function matchTerms(lines: string[], terms: Term[]): boolean {
     if (found === t.not) return false;
   }
   return true;
+}
+
+/** "Any skill in <class>": at least one skill of the class, whichever it is. */
+export const ANY_SKILL_IN = 'Any skill in ';
+
+/** A modifier an item gives to one skill, as far as a search looks at it. */
+export interface ModOf {
+  skill: string;
+  mastery?: string;
+  attrs?: Record<string, number>;
+}
+/** Whether a modifier is on one of the skills named: a skill by its name, or every skill of a class as "Any skill in <class>". */
+export const modOn = (m: ModOf, on: readonly string[]) => on.some((n) => (n.startsWith(ANY_SKILL_IN) ? m.mastery === n.slice(ANY_SKILL_IN.length) : m.skill === n));
+
+/**
+ * An item's value for an attribute as a filter asks for it. With skills named (`on`), only the
+ * modifiers the item gives to those skills count, and the skill the value sits on is told.
+ */
+export function attrFor(e: { attrs: Partial<Record<Scope, Record<string, number>>>; modifiers: ModOf[] }, id: string, where?: Scope, on?: readonly string[]): { value: number; where?: Scope; skill?: string } {
+  if (!on?.length) return attrAt(e.attrs, id, where);
+  let best: { value: number; where?: Scope; skill?: string } = { value: 0 };
+  for (const m of e.modifiers) {
+    if (!modOn(m, on)) continue;
+    const v = m.attrs && Object.hasOwn(m.attrs, id) ? m.attrs[id] : 0;
+    if (v && (!best.where || (v > 0 ? v > best.value : best.value < 0 && v < best.value))) best = { value: v, where: 'mod', skill: m.skill };
+  }
+  return best;
 }
 
 /** An item's value for an attribute in one place, or its largest value in any place (the most negative one when none is above zero). */

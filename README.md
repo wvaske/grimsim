@@ -33,7 +33,7 @@ Equipment, skills and devotions can all be edited. The skill trees and the const
 ![The Devotions tab: the constellation map, affinities and celestial power bindings](docs/screenshots/devotions.jpg)
 
 - **Skills**: add and remove points on the tree. A lookup finds any skill of any class by name, class or what it does. A skill that summons something lists what the summon does (a seal's auras, a totem's attack), and a shape change lists the abilities it gives.
-- **Devotions**: take stars on the map, see affinities, and bind celestial powers to skills.
+- **Devotions**: take stars on the map, see affinities, and bind celestial powers to skills. Pointing at a star tells what its celestial power is and does at its highest level. "List and search" shows the constellations as a list to search like the item database: by text, by attribute among the star bonuses or on the power (resistance reduction of any kind, on what a power summons too), by kind of power, by affinity given or affordable now; stars and whole constellations are taken and dropped from the list.
 - **Skill priority**: list the skills that points should go to when gear takes another skill past its cap. The Skills tab shows the points that are wasted now and moves them on request, and every item you own is judged with them moved. Only points past a cap move.
 - **New character**: "New…" starts an empty build from a name and a level. "Level and attributes" sets any build's level and attribute points.
 - **Saved builds**: changes save themselves. Changing a game save makes a saved build named "<character> (edited)"; "Save as…" makes a copy under a new name.
@@ -52,7 +52,7 @@ The Equipment tab shows each worn item with its affixes, component and augment. 
 
 ### Search every item
 
-The item database covers every item, affix, component and augment.
+The item database covers every item, affix, component and augment. Items that can be awakened into a better version (Fangs of Asterkarn) say so, with what it takes, there and on the Equipment and Compare tabs; a filter finds them or the awakened versions.
 
 ![The item database: filters on the left, two versions of an item with skill bonuses, the skill it grants and where it drops](docs/screenshots/items.jpg)
 
@@ -60,6 +60,8 @@ The item database covers every item, affix, component and augment.
 - **Attributes**: any of about 500, each with a least and a most. Attributes are indexed where they sit: on the item, on the skill it grants, on a modifier it gives one of your skills, or on its set bonus. Bonuses to pets, conversions by type, bonuses against kinds of enemy and resistance reduction are attributes of their own, so "Fire Resistance" never finds "-% Fire Resistance on enemies".
 - **Skills**: items that give levels to a skill, modify it, give levels to a whole class or to all skills, or to "any skill in" a class.
 - **AND, OR, NOT**: each attribute and skill filter is marked as one of the three. Every AND must hold, at least one OR, and no NOT.
+- **Attributes that stand for several**: resistance reduction of any kind for one resistance (or any resistance), and under "You or pets" everything an item can give to the character or to pets, matched when it gives either.
+- **An effect on a modifier of chosen skills**: set an attribute filter to "skill modifier" and name the skills or classes the modifier may be on, for example chaos resistance reduction on any Occultist or Necromancer skill.
 - **Where it comes from**: random drop, a specific creature, hero, boss or nemesis, chest, vendor, faction, or crafted. The sources are traced through the game's loot tables and listed on each item by name.
 - **Faction**: pick one or more factions to see what their quartermasters sell, with the standing each item takes (Friendly to Revered). Items whose blueprint a faction sells count too. With a character from a game save open, each faction shows that character's standing, and **Only what <character> has the standing to buy** keeps just the items its reputation has unlocked.
 - **Seen**: only what has been in your saves at some time, even if it was since sold or lost. This goes back as far as the item records do (the app's own, and the watcher's on the game machine).

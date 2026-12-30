@@ -38,7 +38,7 @@ export function SeenRow({ v }: { v: SeenVariant }) {
 }
 
 /** Every copy of an item the saves have held. With `onPick`, one of them can be chosen. */
-export function SeenList({ record, picked, onPick, onLoaded }: { record: string; picked?: string; onPick?: (v?: SeenVariant) => void; onLoaded?: (l: SeenVariant[]) => void }) {
+export function SeenList({ record, picked, onPick, onLoaded, onEquip }: { record: string; picked?: string; onPick?: (v?: SeenVariant) => void; onLoaded?: (l: SeenVariant[]) => void; /** Shows "Equip" on each copy. */ onEquip?: (v: SeenVariant) => void }) {
   const [list, setList] = useState<SeenVariant[]>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -67,6 +67,19 @@ export function SeenList({ record, picked, onPick, onLoaded }: { record: string;
         <label key={v.key} className={'seenpick' + (picked === v.key ? ' on' : '')}>
           {onPick && <input type="radio" name={'seen-' + record} checked={picked === v.key} onChange={() => onPick(v)} onClick={() => picked === v.key && onPick(undefined)} />}
           <SeenRow v={v} />
+          {onEquip && (
+            <button
+              className="ghost equipseen"
+              title="Wear this copy on the open character as it was seen, in the app: the game save is not changed"
+              onClick={(e) => {
+                // not a choice of the row it sits in
+                e.preventDefault();
+                onEquip(v);
+              }}
+            >
+              Equip…
+            </button>
+          )}
         </label>
       ))}
     </div>

@@ -1,9 +1,11 @@
 import type { Rec } from '../arz.ts';
 import { at, cleanText, num, str, type GameDB } from '../gamedb.ts';
+import { awakenedFromLine, awakenings, awakenLine } from '../awaken.ts';
 import { Bag } from './bag.ts';
 import { evalEquation, extractSkillBonuses, extractStats, fmt, type SkillBonuses } from './collect.ts';
 import { runDamage, type DamageResult, type Vec } from './damage.ts';
 import { keyLabel } from './labels.ts';
+import { skillTotals, type SkillTotals } from './skilltotals.ts';
 import { debuffEffects, debuffTiming, summarizeDebuffs, targetsEnemy, type DebuffSource, type DebuffSummary } from './debuffs.ts';
 import type { Build, Contribution, Conversion, ItemRef, Slot, Source } from './types.ts';
 import { DAMAGE_TYPES, DOT_TYPES, ELEMENTAL, SLOTS, TYPE_LABEL } from './types.ts';
@@ -48,6 +50,8 @@ export interface ItemView {
   set?: string;
   /** Inventory picture (a resource path for /api/tex). */
   bitmap?: string;
+  /** "Can be awakened into ..." with what it takes, or "Awakened version of ..." (see `awakenings`). */
+  awakening?: string;
   parts: ItemPartView[];
 }
 
@@ -150,9 +154,13 @@ export interface SkillView {
   /** A celestial power can be bound to this skill. */
   bindable: boolean;
   parent?: string;
+  /** For a modifier: the record of the skill it changes. */
+  parentRecord?: string;
   lines: string[];
   petLines: string[];
   attack?: AttackView;
+  /** For a skill that is not a modifier: its numbers with every modifier counted in. */
+  totals?: SkillTotals;
 }
 
 export interface PetVariant {
@@ -459,12 +467,23 @@ export function summonLines(db: GameDB, rec: Rec, level: number, src: Source, pl
     const called = db.tag(swapped.description);
     return called ? [`Changes what is summoned to: ${called}`] : [];
   }
+  const out: string[] = [];
+  for (const a of summonAbilities(db, rec, level, playerLevel)) {
+    const who = a.buff ? (a.onEnemies ? ' (enemies near it)' : ' (allies near it)') : '';
+    const lines = a.buff ? [...new Set([...recLines(a.rec, a.level, src), ...recLines(a.buff, a.level, src)])] : recLines(a.rec, a.level, src);
+    for (const l of lines) out.push(`${a.name}${who}: ${l}`);
+  }
+  return out;
+}
+
+/** The abilities the game shows on what a skill summons, each at the level the summon has it. */
+export function summonAbilities(db: GameDB, rec: Rec, level: number, playerLevel = 1): { name: string; rec: Rec; buff?: Rec; level: number; onEnemies: boolean }[] {
   const path = str(rec.spawnObjects, level);
   const pet = path ? db.get(path) : undefined;
   if (!pet) return [];
   const petLevel = Math.max(1, Math.round(evalEquation(pet.charLevel, { charLevel: playerLevel, averagePlayerLevel: playerLevel }) || playerLevel));
   const vars = { charLevel: petLevel, averagePlayerLevel: playerLevel };
-  const out: string[] = [];
+  const out: ReturnType<typeof summonAbilities> = [];
   const seen = new Set<string>();
   for (let i = 1; i <= 30; i++) {
     const sp = str(pet['skillName' + i]).toLowerCase();
@@ -479,10 +498,7 @@ export function summonLines(db: GameDB, rec: Rec, level: number, src: Source, pl
     const name = db.tag(sr.skillDisplayName) || db.tag(buff?.skillDisplayName);
     if (!name) continue;
     // an aura on enemies is told from one on allies by the game's own flag
-    const onEnemies = !!num(buff?.debufSkill) || /Debuf/.test(str(buff?.Class));
-    const who = buff ? (onEnemies ? ' (enemies near it)' : ' (allies near it)') : '';
-    const lines = buff ? [...new Set([...recLines(sr, lvl, src), ...recLines(buff, lvl, src)])] : recLines(sr, lvl, src);
-    for (const l of lines) out.push(`${name}${who}: ${l}`);
+    out.push({ name, rec: sr, buff, level: lvl, onEnemies: !!num(buff?.debufSkill) || /Debuf/.test(str(buff?.Class)) });
   }
   return out;
 }
@@ -562,6 +578,10 @@ export function simulate(db: GameDB, build: Build): SimResult {
     const cls = str(base.Class);
     const isWeapon = cls.startsWith('Weapon');
     const view: ItemView = { slot, name: '', rarity: str(base.itemClassification) || 'Common', level: num(base.levelRequirement), itemClass: cls, bitmap: str(base.bitmap) || str(base.artifactBitmap) || str(base.relicBitmap) || undefined, parts: [] };
+    const better = awakenings(db).of(ref.base);
+    const lesser = awakenings(db).from(ref.base);
+    if (better) view.awakening = awakenLine(better);
+    else if (lesser) view.awakening = awakenedFromLine(lesser);
     const nameOf = (rec: Rec, role: string): string => {
       if (role === 'base') {
         return [db.tag(base.itemQualityTag), db.tag(base.itemStyleTag), db.tag(base.itemNameTag) || db.tag(base.description)].filter(Boolean).join(' ');
@@ -627,6 +647,17 @@ export function simulate(db: GameDB, build: Build): SimResult {
       if (pb) for (const l of recLines(pb, 1, source)) lines.push(`Pets: ${l}`);
       const skill = grantedSkill(db, rec, 1);
       if (skill) lines.push(`Grants skill: ${skill.name} (level ${skill.level})`);
+      // what it changes about the character's skills, line by line under the skill's name
+      for (let i = 1; i <= 6; i++) {
+        const target = str(rec['modifiedSkillName' + i]);
+        const mod = db.get(str(rec['modifierSkillName' + i]));
+        if (!target || !mod || !db.get(target)) continue;
+        const what = skillLines(db, mod, 1, source);
+        const all = [...what.lines, ...what.petLines.map((l) => `Pets: ${l}`)];
+        const to = `Modifies ${skillDisplayName(db, target)}`;
+        if (all.length) for (const l of all) lines.push(`${to}: ${l}`);
+        else lines.push(to);
+      }
       // a plain item has no level of its own: its affixes set what is needed to wear it
       if (role === 'base' || role === 'prefix' || role === 'suffix') view.level = Math.max(view.level, num(rec.levelRequirement));
       view.parts.push({ role, record: path, name: names[role] ?? role, lines, skill });
@@ -1082,6 +1113,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
       power: isPower(s) ? (s.unbound ? {} : { boundTo: boundTarget(s)!.path, boundToName: boundTarget(s)!.name }) : undefined,
       bindable: bindable(s),
       parent: s.parent?.name,
+      parentRecord: s.parent?.path,
       lines,
       petLines,
     };
@@ -1095,17 +1127,21 @@ export function simulate(db: GameDB, build: Build): SimResult {
     // a buff's flat damage is added to the attacks of whoever has the buff; the buff itself hits nothing
     const isBuff = /^Skill_Buff/.test(s.cls) && !isDebuff(s);
     const isAttack = !MODIFIER_CLASS.test(s.cls) && !ALWAYS_ON.test(s.cls) && !isSpawn(s.statRec) && !isBuff && !s.unbound;
-    if (isAttack) {
-      const own = new Bag();
-      extractStats(s.statRec, s.level, src, own);
-      let weaponPct = num(s.statRec.weaponDamagePct, s.level);
-      for (const c of s.children) {
-        const cs: Source = { ...c.source, detail: `level ${c.level}` };
-        extractStats(c.statRec, c.level, cs, own);
-        weaponPct += num(c.statRec.weaponDamagePct, c.level);
+    // the skill and its modifiers together, each stat under the part it comes from
+    const shown = (m: SkillState): Source => (m.kind === 'item' && m.parent ? { kind: 'item', name: m.levelParts[0]?.source.name ?? m.name, detail: 'item modifier' } : { ...m.source, detail: `level ${m.level}` });
+    const own = new Bag();
+    let weaponPct = 0;
+    if (!s.parent) {
+      for (const m of [s, ...s.children]) {
+        extractStats(m.statRec, m.level, shown(m), own);
+        weaponPct += num(m.statRec.weaponDamagePct, m.level);
       }
+    }
+    if (isAttack) {
       const baseDmg = flatPool(own);
       if (baseDmg.size || weaponPct) {
+        // "Total Damage Modified" on the skill or a modifier scales everything the skill deals
+        const mult = 1 + own.sum('offensiveDamageMultModifier') / 100;
         const dmg = new Map<string, Vec>();
         for (const [t, v] of baseDmg) dmg.set(t, [v[0], v[1]]);
         for (const [t, v] of playerPool) {
@@ -1114,6 +1150,7 @@ export function simulate(db: GameDB, build: Build): SimResult {
           d[1] += (v[1] * weaponPct) / 100;
           dmg.set(t, d);
         }
+        if (mult !== 1) for (const v of dmg.values()) (v[0] *= mult), (v[1] *= mult);
         const bonus = (t: string) => {
           const b = playerBonus(t);
           const extra = bonusParts(own, t);
@@ -1122,9 +1159,22 @@ export function simulate(db: GameDB, build: Build): SimResult {
         const damage = runDamage(dmg, [own.conversions, player.conversions], bonus);
         const notes: string[] = [];
         if (weaponPct) notes.push(`${fmt(weaponPct)}% weapon damage`);
+        if (mult !== 1) notes.push(`${fmt((mult - 1) * 100)}% total damage modified`);
         view.attack = { name: s.name, record: s.path, level: s.level, weaponPct, cooldown: num(s.statRec.skillCooldownTime, s.level) || undefined, notes, damage };
         if (damage.lines.length) attacks.push(attackRow(s.path, s.group, view.attack, useRate(weaponPct, view.attack.cooldown, s.proc)));
       }
+    }
+    if (!s.parent && s.cls !== 'Skill_Mastery' && !(s.kind === 'devotion' && s.cls === 'Skill_Passive')) {
+      view.totals = skillTotals({
+        members: [s, ...s.children].map((m) => ({ rec: m.rec, statRec: m.statRec, level: m.level, source: shown(m) })),
+        own,
+        damage: view.attack?.damage,
+        weaponPct,
+        weaponPool: playerPool,
+        player,
+        cdr,
+        onEnemy: isAttack || isDebuff(s),
+      });
     }
     skillViews.push(view);
   }

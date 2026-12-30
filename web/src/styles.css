@@ -369,12 +369,15 @@ table.sortable th button.sortbtn { padding: 5px 8px; }
 .attrfilter select.mode { font-size: 11px; font-weight: 700; padding: 2px 4px; }
 .attrfilter select.mode.or { color: var(--accent); border-color: var(--accent); }
 .attrfilter select.mode.not { color: var(--bad); border-color: var(--bad); }
-.attrfilter > input { width: 100%; min-width: 0; }
-.attrfilter > input.unknown { border-color: var(--warn); }
-.attrfilter.not > input { text-decoration: line-through; }
+.attrfilter > input, .attrpick > input { width: 100%; min-width: 0; }
+.attrfilter > input.unknown, .attrpick > input.unknown { border-color: var(--warn); }
+.attrfilter.not > input, .attrfilter.not .attrpick > input { text-decoration: line-through; }
 .attrfilter .how { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; font-size: 12px; color: var(--dim); }
 .attrfilter .how select { flex: 1; min-width: 0; }
 .attrfilter .how input[inputmode] { width: 54px; }
+.attrfilter .onskills { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--dim); }
+.attrfilter .onskills input { flex: 1; min-width: 120px; font-size: 12px; }
+.attrfilter .onskills .picked { background: none; border: 1px solid var(--accent); border-radius: 999px; padding: 2px 8px; font-size: 12px; color: var(--accent); cursor: pointer; }
 .attrfilter .how label { display: flex; gap: 3px; align-items: center; white-space: nowrap; }
 .addattr, .order { display: flex; gap: 6px; align-items: center; }
 .addattr select, .order select { flex: 1; min-width: 0; }
@@ -486,6 +489,8 @@ button.pin.on { color: var(--accent); border-color: var(--accent); }
 
 .seenlist { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; margin: 4px 0; }
 .seenpick { display: flex; gap: 8px; align-items: flex-start; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
+.seenpick .seenrow { flex: 1; min-width: 0; }
+.seenpick .equipseen { flex: none; align-self: center; }
 .seenpick.on { border-color: var(--accent, var(--good)); }
 .seenrow .affix small { color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
 .seenrow .good { color: var(--good); } .seenrow .warnc { color: var(--warn); }
@@ -556,3 +561,60 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); cur
 .players .who button.on { background: var(--panel2); color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
 .players .who small { color: var(--dim); }
 .players h4 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+.devolist { grid-template-columns: 300px minmax(0, 1fr); }
+.devolist .grid.items { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.devocard.part { border-color: #6b5a2a; } .devocard.done { border-color: #ffd257; }
+.devocard .short { color: var(--warn); }
+.devocard .starinfo { opacity: 1; padding: 4px 0; }
+.devocard .line.found { background: #3a3113; border-radius: 3px; }
+.starpick { width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 11px; border: 1px solid var(--line); background: none; color: var(--dim); cursor: pointer; }
+.starpick[aria-pressed="true"] { background: #ffd257; border-color: #ffd257; color: #1a1408; font-weight: 700; }
+.devoview { margin-bottom: 10px; }
+.powerinfo { margin-bottom: 4px; }
+.powerinfo img { width: 18px; height: 18px; vertical-align: -4px; margin-right: 5px; }
+.powerinfo .told { color: var(--dim); font-style: italic; }
+.powerinfo .skillbonus small { color: var(--dim); }
+.devo .devoside { position: sticky; top: 64px; }
+
+.attrfilter { position: relative; }
+.attrpick { min-width: 0; display: flex; }
+.attrpick > input { padding-right: 24px; }
+.attrpick .drop { margin-left: -24px; width: 23px; padding: 0; border: 0; background: none; font-size: 11px; color: var(--dim); }
+.attrlist { position: absolute; z-index: 30; left: 0; right: 0; top: 33px; max-height: 340px; overflow-y: auto; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px #000a; font-size: 12.5px; }
+.attrlist .group { position: sticky; z-index: 1; top: 0; background: var(--panel2); color: var(--dim); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; padding: 5px 8px 3px; }
+.attrlist .opt { display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; cursor: pointer; }
+.attrlist .opt small { color: var(--dim); }
+.attrlist .opt:hover, .attrlist .opt.active { background: #3a3113; }
+.attrlist .opt.cur { color: var(--accent); font-weight: 600; }
+
+/* a skill with its modifiers counted in */
+.skilltotal { position: absolute; z-index: 2; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--accent); background: #14110d; color: var(--accent); font-size: 11px; line-height: 16px; text-align: center; cursor: pointer; opacity: 0.75; }
+.skilltotal:hover, .skilltotal:focus-visible { opacity: 1; background: var(--accent); color: #14110d; }
+.treeinfo button.link { margin-top: 4px; }
+.skilldetail { width: min(760px, 100%); }
+.skilldetail .counted { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 8px; }
+.skilldetail .chip { font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); }
+.skilldetail .chip.base { border-color: var(--accent); color: var(--accent); }
+.skilldetail .chip.item { color: #9fd0e8; }
+.skilldetail .chip.proc { color: #c9a7ff; }
+.skilldetail .attrgroup { margin-top: 12px; }
+.skilldetail .attrgroup h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--dim); }
+.skilldetail .caret { color: var(--dim); display: inline-block; width: 12px; }
+.skilldetail .part { margin: 8px 0 0 14px; }
+table.steps { border-collapse: collapse; font-size: 12.5px; margin: 2px 6px 6px 18px; }
+table.steps td { padding: 1px 6px; vertical-align: top; }
+table.steps td.op { color: var(--dim); width: 14px; text-align: center; }
+table.steps td.amt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--good); font-weight: 600; }
+table.steps td.amt.neg { color: var(--bad); }
+table.steps tr.opmul td.amt { color: var(--warn); }
+table.steps tr.opeq td { border-top: 1px solid var(--line); }
+table.steps tr.opeq td.amt { color: var(--text); }
+table.steps tr.sub td { font-size: 12px; color: var(--dim); }
+table.steps tr.sub td.amt { font-weight: 400; }
+table.steps i { display: block; color: var(--dim); font-style: normal; font-size: 11.5px; }
+table.steps tr.sub i { display: inline; margin-left: 6px; }
+.skilldetail .title { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.skilldetail .title h3 { margin: 0; }
+
+.line.awaken { color: var(--accent); font-size: 12px; margin-top: 4px; }

@@ -323,6 +323,57 @@ test('item search: each filter is AND, OR or NOT; any skill of a class', { skip:
   assert.ok(ix.every((e) => !e.skillLevels[wideKey] || e.skillLevels[any] >= e.skillLevels[wideKey]));
 });
 
+test('item search: an attribute only on modifiers of chosen skills or classes', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { buildItemIndex, searchItems, queryProblem, ANY_SKILL_IN } = await import('../src/core/items.ts');
+  const ix = buildItemIndex(new GameDB(GAME));
+  const all = (q: Parameters<typeof searchItems>[1]) => searchItems(ix, { ...q, limit: 50000 }).items;
+  const id = 'rr:stack:Chaos';
+  const on = [ANY_SKILL_IN + 'Occultist', ANY_SKILL_IN + 'Necromancer'];
+  const anyMod = all({ attrs: [{ id, where: 'mod' }] });
+  const hits = all({ attrs: [{ id, where: 'mod', on }] });
+  assert.ok(hits.length > 0 && hits.length < anyMod.length);
+  // each has the reduction on a modifier of one of the two classes, not merely somewhere beside such a modifier
+  for (const e of hits) assert.ok(e.modifiers.some((m) => (m.mastery === 'Occultist' || m.mastery === 'Necromancer') && m.attrs?.[id]), e.name);
+  // and nothing that has it is left out
+  const want = ix.filter((e) => e.modifiers.some((m) => (m.mastery === 'Occultist' || m.mastery === 'Necromancer') && m.attrs?.[id]));
+  assert.equal(hits.length, want.length);
+  // one skill by name; each class alone adds up to both
+  const one = hits[0].modifiers.find((m) => m.attrs?.[id])!.skill;
+  assert.ok(all({ attrs: [{ id, on: [one] }] }).every((e) => e.modifiers.some((m) => m.skill === one && m.attrs?.[id])));
+  const each = new Set(on.flatMap((o) => all({ attrs: [{ id, on: [o] }] }).map((e) => e.record)));
+  assert.equal(each.size, hits.length);
+  // what all the modifiers of an item give is what each gives, put together
+  assert.ok(ix.every((e) => !e.attrs.mod || Object.keys(e.attrs.mod).every((k) => e.modifiers.some((m) => m.attrs && k in m.attrs))));
+  // a lowered resistance on a skill that places something counts as reduction too
+  assert.ok(all({ attrs: [{ id, on: ['Thermite Mine'] }] }).length > 0);
+  assert.match(queryProblem({ attrs: [{ id, on: 'Occultist' }] }) ?? '', /attrs must be/);
+});
+
+test('item search: resistance reduction of any kind, and what an item gives to the character or to pets', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { buildItemIndex, searchItems, attrOptions } = await import('../src/core/items.ts');
+  const ix = buildItemIndex(new GameDB(GAME));
+  const ids = (id: string) => new Set(searchItems(ix, { attrs: [{ id }], limit: 50000 }).items.map((e) => e.record));
+  const union = (...l: string[]) => new Set(l.flatMap((id) => [...ids(id)]));
+  // any kind is the three kinds together, for one resistance and for all
+  for (const t of ['Chaos', 'any']) assert.deepEqual(ids(`rr:any:${t}`), union(`rr:stack:${t}`, `rr:flat:${t}`, `rr:percent:${t}`));
+  assert.ok(ids('rr:any:Chaos').size > ids('rr:stack:Chaos').size);
+  // to the character or to pets is the two together
+  const opts = attrOptions(ix);
+  const petIds = opts.filter((o) => o.id.startsWith('pet:')).map((o) => o.id.slice(4));
+  assert.ok(petIds.length > 50 && petIds.includes('offensiveFireModifier') && petIds.includes('rr:any:Chaos'));
+  for (const id of petIds) {
+    assert.deepEqual(ids('either:' + id), union(id, 'pet:' + id), id);
+    assert.ok(ids('either:' + id).size >= ids(id).size);
+  }
+  assert.ok(ids('either:rr:any:any').size > ids('rr:any:any').size);
+  assert.equal(opts.find((o) => o.id === 'either:rr:any:Chaos')?.group, 'You or pets');
+  assert.match(opts.find((o) => o.id === 'rr:any:Chaos')!.label, /any kind, Chaos Resistance/);
+  // nothing is offered for the character or pets that no item gives to pets
+  assert.ok(opts.filter((o) => o.id.startsWith('either:')).every((o) => opts.some((p) => p.id === 'pet:' + o.id.slice(7))));
+});
+
 test('a summoning skill lists what the summon does', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
   const { skillLines } = await import('../src/core/engine/sim.ts');
   const db = new GameDB(GAME);
@@ -681,4 +732,112 @@ test('real data: a boss fight gives each attack after resistances on every targe
   assert.ok(d.bossHealth > 0 && d.killSeconds && Math.abs(d.killSeconds.always - d.bossHealth / d.toBoss.always) < 1e-6);
   assert.equal(d.fromBoss.length, f.targets.length);
   assert.ok(d.fromBoss.every((x) => x.raw > 0 && x.all >= x.always - 1e-9));
+});
+
+test('devotion search: star bonuses, celestial powers at their highest level, and what a power is', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { GameDB } = await import('../src/core/gamedb.ts');
+  const { devotionLayout } = await import('../src/core/layout.ts');
+  const { searchDevotions, devoAttrOptions, devoAttr } = await import('../src/core/devosearch.ts');
+  const list = devotionLayout(new GameDB(GAME)).constellations;
+  const names = (q: Parameters<typeof searchDevotions>[1]) => searchDevotions(list, q).map((c) => c.name);
+  // every power says what it is, and its level is the top of its experience table, not 1
+  const powers = list.flatMap((c) => c.stars).filter((s) => s.power);
+  assert.ok(powers.length > 50);
+  for (const s of powers) assert.ok(s.powerLines?.length && s.powerDescription && s.powerKind && (s.powerMaxLevel ?? 0) >= 10, s.power);
+  // resistance reduction on a power, on what a power summons, and by text
+  assert.ok(names({ attrs: [{ id: 'rr:any:Chaos', where: 'power' }] }).includes('Manticore'));
+  assert.ok(names({ attrs: [{ id: 'rr:stack:Aether' }] }).includes('Widow'));
+  assert.deepEqual(names({ attrs: [{ id: 'rr:any:Chaos', where: 'stars' }] }), []);
+  assert.ok(names({ text: '"elemental storm"' }).length === 1);
+  // star bonuses are those of the whole constellation, largest first
+  const fire = searchDevotions(list, { attrs: [{ id: 'offensiveFireModifier', where: 'stars' }] });
+  assert.ok(fire.length > 3 && fire.every((c, i) => !i || devoAttr(fire[i - 1], 'offensiveFireModifier').value >= devoAttr(c, 'offensiveFireModifier').value));
+  // kinds of power, affinity, state, and the modes
+  assert.ok(names({ power: 'summon' }).includes('Revenant') && !names({ power: 'none' }).some((n) => names({ power: 'any' }).includes(n)));
+  assert.equal(names({ power: 'any' }).length + names({ power: 'none' }).length, list.length);
+  assert.ok(searchDevotions(list, { afford: {} }).length > 0 && searchDevotions(list, { afford: {} }).every((c) => !Object.keys(c.requires).length));
+  assert.ok(searchDevotions(list, { gives: ['Chaos'] }).length > 3 && searchDevotions(list, { gives: ['Chaos'] }).every((c) => c.grants.Chaos > 0));
+  const one = list[0];
+  assert.deepEqual(searchDevotions(list, { taken: true }, (c) => (c === one ? 1 : 0)), [one]);
+  const not = names({ attrs: [{ id: 'offensiveFireModifier' }, { id: 'rr:any:any', mode: 'not' }] });
+  assert.ok(not.length > 0 && not.length < fire.length + 5 && !not.includes('Ulzuin\'s Torch') === names({ attrs: [{ id: 'rr:any:any' }] }).includes('Ulzuin\'s Torch'));
+  assert.ok(devoAttrOptions(list).some((o) => o.id === 'skill:skillCooldownTime' && o.where.power));
+});
+
+test('real data: a skill with its modifiers counted in, and every total is what its lines add up to', { skip: !existsSync(`${GAME}/database/database.arz`) || !existsSync(roon) }, () => {
+  const db = new GameDB(GAME);
+  const build = buildFromSave(parseCharacter(readFileSync(roon)));
+  const P = 'records/skills/playerclass08/';
+  for (const k of Object.keys(build.skills)) if (k.toLowerCase().startsWith(P + 'soulsiphon')) delete build.skills[k];
+  build.skills[P + 'soulsiphon1.dbr'] = 12;
+  build.skills[P + 'soulsiphon1b.dbr'] = 1; // Sear Souls: vitality to aether, 10% less damage
+  build.skills[P + 'soulsiphon2.dbr'] = 8;
+  build.equipment.head = { base: 'records/items/gearhead/d317_head.dbr' }; // +15% converted to health, +2s
+  build.equipment.amulet = { base: 'records/items/gearaccessories/necklaces/d122_necklace.dbr' }; // +160 aether, +1s
+  const sim = simulate(db, build);
+  const siphon = sim.skills.find((s) => s.record === P + 'soulsiphon1.dbr')!;
+  const t = siphon.totals!;
+  assert.ok(t.onEnemy);
+  const attr = (key: string) => t.attrs.find((a) => a.key === key)!;
+  // modifiers are not skills of their own here, and point at the skill they change
+  const mods = sim.skills.filter((s) => s.parentRecord === siphon.record);
+  assert.ok(mods.length >= 4);
+  assert.ok(mods.every((m) => !m.totals));
+  // the two sources of life steal stack, and the health returned is that share of the hit
+  assert.equal(attr('offensiveLifeLeech').value, 39);
+  assert.equal(attr('offensiveLifeLeech').steps.filter((s) => s.op === '+').length, 2);
+  const hit = attr('dmg:hit');
+  assert.ok(Math.abs(hit.value - siphon.attack!.damage.totalMin) < 1e-6);
+  assert.ok(Math.abs(attr('dmg:leech').value - hit.value * 0.39) < 1e-6);
+  // duration: the skill, the transmuter and both items
+  assert.equal(attr('skillActiveDuration').steps.filter((s) => s.op === '+').length, 4);
+  // Sear Souls: the skill's vitality becomes aether, and everything is a tenth less
+  assert.ok(attr('dmg:Life').steps.some((s) => s.label === 'converted to Aether' && s.value < 0));
+  assert.ok(attr('dmg:Aether').steps.some((s) => s.op === '×' && s.value === -10));
+  assert.ok(attr('dmg:Aether').steps.some((s) => s.label === 'converted from Vitality'));
+
+  // every breakdown of every skill replays to the figures it states
+  let checked = 0;
+  for (const s of sim.skills) {
+    for (const a of s.totals?.attrs ?? []) {
+      let lo = 0;
+      let hi = 0;
+      a.steps.forEach((st, i) => {
+        const max = st.max ?? st.value;
+        if (st.op === '+') (lo += st.value), (hi += max);
+        else if (st.op === '×') (lo *= 1 + st.value / 100), (hi *= 1 + st.value / 100);
+        else if (st.op === '%') (lo *= st.value / 100), (hi *= st.value / 100);
+        else {
+          if (i > 0) {
+            assert.ok(Math.abs(lo - st.value) < 1e-6 && Math.abs(hi - max) < 1e-6, `${s.name} / ${a.label}: "${st.label}" says ${st.value}-${max}, the lines give ${lo}-${hi}`);
+            checked++;
+          }
+          lo = st.value;
+          hi = max;
+        }
+      });
+      assert.ok(Math.abs(lo - a.value) < 1e-6 && Math.abs(hi - (a.max ?? a.value)) < 1e-6, `${s.name} / ${a.label}: ends at ${lo}-${hi}, shown as ${a.value}-${a.max ?? a.value}`);
+    }
+  }
+  assert.ok(checked > 50);
+});
+
+test('awakening: items that can be made into a better version, and what that takes', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { buildItemIndex, searchItems, queryProblem } = await import('../src/core/items.ts');
+  const { awakenLine } = await import('../src/core/awaken.ts');
+  const ix = buildItemIndex(new GameDB(GAME));
+  const can = searchItems(ix, { awakening: ['can'], limit: 1000 }).items;
+  const made = searchItems(ix, { awakening: ['made'], limit: 1000 }).items;
+  assert.ok(can.length > 100 && can.length === made.length, `${can.length} can be awakened, ${made.length} awakened`);
+  const byRecord = new Map(ix.map((e) => [e.record.toLowerCase(), e]));
+  for (const e of can) {
+    const to = byRecord.get(e.awakens!.record);
+    assert.ok(to, `${e.name}: the awakened version is an item`);
+    assert.equal(to.awakenedFrom?.record, e.record.toLowerCase());
+    assert.ok(e.awakens!.needs.length && e.awakens!.cost > 0, `${e.name}: needs something`);
+  }
+  const bolt = can.find((e) => e.name === 'Mythical Boltspitter')!;
+  assert.match(awakenLine(bolt.awakens!), /^Can be awakened into Boltspitter \(Legendary\): 12 Ashes of Awakening, .*200,000 iron$/);
+  assert.ok(searchItems(ix, { text: '"can be awakened"', limit: 1000 }).total === can.length);
+  assert.equal(queryProblem({ awakening: 'can' }), 'awakening must be a list of strings');
 });

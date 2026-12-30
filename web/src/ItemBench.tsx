@@ -52,6 +52,7 @@ export function ItemBench({
   charId,
   onClose,
   onEquip,
+  onEquipSeen,
 }: {
   entry: ItemEntry;
   startRolled: boolean;
@@ -62,6 +63,8 @@ export function ItemBench({
   onClose: () => void;
   /** Put the item, as rolled, on the open character in this slot. */
   onEquip?: (slot: Slot, affixes: { prefix?: string; suffix?: string; ascendant?: string }) => void;
+  /** Wear a copy the saves have held, as it was. */
+  onEquipSeen?: (v: SeenVariant) => void;
 }) {
   const [info, setInfo] = useState<RollInfo>();
   const [error, setError] = useState('');
@@ -188,7 +191,7 @@ export function ItemBench({
         <h4>
           Copies your saves have held <small className="dim">{seenAll ? `${seenAll.length} seen` : ''}</small>
         </h4>
-        <SeenList record={entry.record} picked={seen?.key} onPick={setSeen} onLoaded={setSeenAll} />
+        <SeenList record={entry.record} picked={seen?.key} onPick={setSeen} onLoaded={setSeenAll} onEquip={slots.length ? onEquipSeen : undefined} />
         {seenAll && seenAll.length > 0 && <div className="meta">Choose one to put it beside the new item and what is worn. Click it again to let it go.</div>}
         {seen && !seen.held && <AddToSave entry={entry} rolled={rolled} info={info} fullName={seen.name} chars={chars} charId={charId} seen={seen} />}
         {seen?.held && <div className="meta">A save holds this copy now{seen.places.length ? ` (${seen.places.join(', ')})` : ''}, so there is nothing to send back.</div>}

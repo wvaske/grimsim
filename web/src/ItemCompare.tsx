@@ -69,6 +69,7 @@ function Head({ it, empty }: { it?: ItemView; empty: string }) {
         {it.rarity} · level {it.level}
         {it.set ? ` · ${it.set}` : ''}
       </div>
+      {it.awakening && <div className="line awaken">{it.awakening}</div>}
     </div>
   );
 }
