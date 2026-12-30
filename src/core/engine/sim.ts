@@ -1,5 +1,6 @@
 import type { Rec } from '../arz.ts';
 import { at, cleanText, num, str, type GameDB } from '../gamedb.ts';
+import { awakenedFromLine, awakenings, awakenLine } from '../awaken.ts';
 import { Bag } from './bag.ts';
 import { evalEquation, extractSkillBonuses, extractStats, fmt, type SkillBonuses } from './collect.ts';
 import { runDamage, type DamageResult, type Vec } from './damage.ts';
@@ -49,6 +50,8 @@ export interface ItemView {
   set?: string;
   /** Inventory picture (a resource path for /api/tex). */
   bitmap?: string;
+  /** "Can be awakened into ..." with what it takes, or "Awakened version of ..." (see `awakenings`). */
+  awakening?: string;
   parts: ItemPartView[];
 }
 
@@ -575,6 +578,10 @@ export function simulate(db: GameDB, build: Build): SimResult {
     const cls = str(base.Class);
     const isWeapon = cls.startsWith('Weapon');
     const view: ItemView = { slot, name: '', rarity: str(base.itemClassification) || 'Common', level: num(base.levelRequirement), itemClass: cls, bitmap: str(base.bitmap) || str(base.artifactBitmap) || str(base.relicBitmap) || undefined, parts: [] };
+    const better = awakenings(db).of(ref.base);
+    const lesser = awakenings(db).from(ref.base);
+    if (better) view.awakening = awakenLine(better);
+    else if (lesser) view.awakening = awakenedFromLine(lesser);
     const nameOf = (rec: Rec, role: string): string => {
       if (role === 'base') {
         return [db.tag(base.itemQualityTag), db.tag(base.itemStyleTag), db.tag(base.itemNameTag) || db.tag(base.description)].filter(Boolean).join(' ');

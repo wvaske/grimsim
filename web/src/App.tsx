@@ -939,6 +939,7 @@ export function ItemBody({ it, onRemovePart }: { it: ItemView; onRemovePart?: (r
         {it.rarity} · level {it.level}
         {it.set ? ` · ${it.set}` : ''}
       </div>
+      {it.awakening && <div className="line awaken">{it.awakening}</div>}
       {it.parts.map((p) => (
         <div key={p.role} className="part">
           {p.role !== 'base' && (

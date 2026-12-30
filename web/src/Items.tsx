@@ -7,6 +7,7 @@ import { readKept, useKept } from './kept.ts';
 import { SkillLine } from './SkillTip.tsx';
 import { SOURCE_KINDS, SOURCE_LABEL, standingName, type Faction, type FactionOffer, type Renown, type SourceKind } from '../../src/core/sources.ts';
 import { usePins } from './pins.ts';
+import { awakenedFromLine, awakenLine } from '../../src/core/awaken.ts';
 import { GrantedSkillView } from './Debuffs.tsx';
 import type { AttrOption, FilterMode, ItemEntry, ItemQuery, SkillFilter, SkillOption, SkillRef } from '../../src/core/items.ts';
 import type { SimResult } from '../../src/core/engine/sim.ts';
@@ -154,6 +155,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   const [factionList, setFactionList] = useState<{ factions: Faction[]; character?: string; renown?: Renown[] }>({ factions: [] });
   const [owned, setOwned] = useKept(k('owned'), false, (v) => typeof v === 'boolean');
   const [seen, setSeen] = useKept(k('seen'), false, (v) => typeof v === 'boolean');
+  const [awakening, setAwakening] = useKept<string[]>(k('awakening'), [], Array.isArray);
   const [minLevel, setMinLevel] = useKept(k('minLevel'), '', (v) => typeof v === 'string');
   const [maxLevel, setMaxLevel] = useKept(k('maxLevel'), '', (v) => typeof v === 'string');
   const [keptRows, setRows] = useKept<AttrRow[]>(k('rows'), [], Array.isArray);
@@ -220,6 +222,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       standing,
       owned: owned || undefined,
       seen: seen || undefined,
+      awakening: awakening.length ? awakening : undefined,
       minLevel: number(minLevel),
       maxLevel: number(maxLevel),
       attrs,
@@ -227,7 +230,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       sort,
       limit: 150,
     };
-  }, [text, types, fixedTypes, fits, fixedFits, rarities, sources, factions, standing, owned, seen, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
+  }, [text, types, fixedTypes, fits, fixedFits, rarities, sources, factions, standing, owned, seen, awakening, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
   useEffect(() => {
     let stale = false;
     const t = setTimeout(() => {
@@ -258,6 +261,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setFits([]);
     setRarities([]);
     setSources([]);
+    setAwakening([]);
     setFactions([]);
     setByRenown(false);
     setOwned(false);
@@ -269,7 +273,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     setSortBy('');
     setAsc(false);
   };
-  const filtered = !!(text || types.length || fits.length || rarities.length || sources.length || factions.length || standing || owned || seen || minLevel || maxLevel || rows.length || skills.length);
+  const filtered = !!(text || types.length || fits.length || rarities.length || sources.length || factions.length || standing || owned || seen || awakening.length || minLevel || maxLevel || rows.length || skills.length);
 
   const shown = (query.attrs ?? []).filter((f) => f.mode !== 'not');
   const wanted = (query.skills ?? []).filter((f) => f.mode !== 'not').map((f) => f.name);
@@ -349,6 +353,19 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
           <input type="checkbox" checked={seen} onChange={(e) => setSeen(e.target.checked)} />
           <span>Seen: only what has been in my saves, even if since sold</span>
         </label>
+        <h4 title="Fangs of Asterkarn: some items can be made into a better version of themselves, for Ashes of Awakening, a component and iron.">Awakening</h4>
+        <div className="chips">
+          {(
+            [
+              ['can', 'can be awakened'],
+              ['made', 'awakened version'],
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} className={awakening.includes(id) ? 'on' : ''} aria-pressed={awakening.includes(id)} onClick={() => setAwakening(awakening.includes(id) ? awakening.filter((x) => x !== id) : [...awakening, id])}>
+              {label}
+            </button>
+          ))}
+        </div>
         <h4>Required level</h4>
         <div className="lvl">
           <input inputMode="numeric" placeholder="min" aria-label="Lowest level" value={minLevel} onChange={(e) => setMinLevel(e.target.value.replace(/\D/g, ''))} />
@@ -605,6 +622,22 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                 </details>
               )}
               {e.fits && <div className="line note">Goes on: {e.fits.map(fitLabel).join(', ')}</div>}
+              {e.awakens && (
+                <div className={line('line awaken', awakenLine(e.awakens))}>
+                  {awakenLine(e.awakens)}{' '}
+                  <button className="link" title="Show the awakened version" onClick={() => setText(`"${e.awakens!.name.toLowerCase()}"`)}>
+                    show it
+                  </button>
+                </div>
+              )}
+              {e.awakenedFrom && (
+                <div className={line('line awaken', awakenedFromLine(e.awakenedFrom))}>
+                  {awakenedFromLine(e.awakenedFrom)}{' '}
+                  <button className="link" title="Show the item it is made from" onClick={() => setText(`"${e.awakenedFrom!.name.toLowerCase()}"`)}>
+                    show it
+                  </button>
+                </div>
+              )}
               {e.sourceLines?.map((l, i) => (
                 <div key={'src' + i} className={line('line source', l)}>
                   {l}

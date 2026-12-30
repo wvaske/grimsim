@@ -821,3 +821,23 @@ test('real data: a skill with its modifiers counted in, and every total is what 
   }
   assert.ok(checked > 50);
 });
+
+test('awakening: items that can be made into a better version, and what that takes', { skip: !existsSync(`${GAME}/database/database.arz`) }, async () => {
+  const { buildItemIndex, searchItems, queryProblem } = await import('../src/core/items.ts');
+  const { awakenLine } = await import('../src/core/awaken.ts');
+  const ix = buildItemIndex(new GameDB(GAME));
+  const can = searchItems(ix, { awakening: ['can'], limit: 1000 }).items;
+  const made = searchItems(ix, { awakening: ['made'], limit: 1000 }).items;
+  assert.ok(can.length > 100 && can.length === made.length, `${can.length} can be awakened, ${made.length} awakened`);
+  const byRecord = new Map(ix.map((e) => [e.record.toLowerCase(), e]));
+  for (const e of can) {
+    const to = byRecord.get(e.awakens!.record);
+    assert.ok(to, `${e.name}: the awakened version is an item`);
+    assert.equal(to.awakenedFrom?.record, e.record.toLowerCase());
+    assert.ok(e.awakens!.needs.length && e.awakens!.cost > 0, `${e.name}: needs something`);
+  }
+  const bolt = can.find((e) => e.name === 'Mythical Boltspitter')!;
+  assert.match(awakenLine(bolt.awakens!), /^Can be awakened into Boltspitter \(Legendary\): 12 Ashes of Awakening, .*200,000 iron$/);
+  assert.ok(searchItems(ix, { text: '"can be awakened"', limit: 1000 }).total === can.length);
+  assert.equal(queryProblem({ awakening: 'can' }), 'awakening must be a list of strings');
+});

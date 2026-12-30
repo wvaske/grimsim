@@ -616,3 +616,5 @@ table.steps i { display: block; color: var(--dim); font-style: normal; font-size
 table.steps tr.sub i { display: inline; margin-left: 6px; }
 .skilldetail .title { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .skilldetail .title h3 { margin: 0; }
+
+.line.awaken { color: var(--accent); font-size: 12px; margin-top: 4px; }

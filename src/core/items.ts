@@ -1,4 +1,5 @@
 import type { Rec } from './arz.ts';
+import { awakenedFromLine, awakenings, awakenLine, type AwakenItem, type Awakening } from './awaken.ts';
 import { factionStock, itemSources, standingName, type FactionOffer, type SourceKind } from './sources.ts';
 import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
@@ -66,6 +67,10 @@ export interface ItemEntry {
   modifiers: { skill: string; /** The skill's record, lower case. */ record?: string; /** The class the skill belongs to. */ mastery?: string; lines: string[]; /** What this one modifier gives, by attribute id. */ attrs?: Record<string, number> }[];
   /** What the item's set gives, each line with the number of pieces it needs. */
   setBonus?: { pieces: number; lines: string[]; /** The set's record and its items by name. */ record: string; members: SetMember[] };
+  /** The better version this item can be made into (an awakened recipe). */
+  awakens?: Awakening;
+  /** For an awakened item: what it is made from. */
+  awakenedFrom?: AwakenItem;
   lines: string[];
   petLines: string[];
   /** Lower-case lines of everything written on the item, for text search. */
@@ -461,8 +466,13 @@ export function buildItemIndex(db: GameDB): ItemEntry[] {
   grouped(out);
   const from = itemSources(db);
   const stock = factionStock(db);
+  const awaken = awakenings(db);
   for (const e of out) {
     if (e.type === 'prefix' || e.type === 'suffix') continue;
+    e.awakens = awaken.of(e.record);
+    e.awakenedFrom = awaken.from(e.record);
+    if (e.awakens) e.text.push(awakenLine(e.awakens).toLowerCase());
+    if (e.awakenedFrom) e.text.push(awakenedFromLine(e.awakenedFrom).toLowerCase());
     const s = from(e.record);
     const offers = stock.of(e.record);
     if (offers.length) e.factions = offers;
@@ -525,6 +535,8 @@ export interface ItemQuery {
   owned?: boolean;
   /** Only what a save has ever held, as far as the item record goes back: what is owned now, and what was since sold, used or lost. */
   seen?: boolean;
+  /** `can`: items that can be awakened into a better version; `made`: the awakened versions. Any one is enough. */
+  awakening?: string[];
   minLevel?: number;
   maxLevel?: number;
   /** Attributes the item must have; all of them, or any one with `anyAttr`. Excluded ones always apply. */
@@ -554,6 +566,7 @@ export function queryProblem(q: unknown): string | undefined {
   if (o.rarities !== undefined && !strings(o.rarities)) return 'rarities must be a list of strings';
   if (o.sources !== undefined && !strings(o.sources)) return 'sources must be a list of strings';
   if (o.factions !== undefined && !strings(o.factions)) return 'factions must be a list of strings';
+  if (o.awakening !== undefined && !strings(o.awakening)) return 'awakening must be a list of strings';
   if (o.standing !== undefined && !(o.standing && typeof o.standing === 'object' && !Array.isArray(o.standing) && Object.values(o.standing).every((v) => typeof v === 'number' && Number.isFinite(v)))) return 'standing must be { faction id: standing number }';
   if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
   if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where) && (s.on === undefined || strings(s.on)) && mode(s.mode)))) return 'attrs must be a list of { id, where?, on?, min?, max?, not?, mode? }';
@@ -610,6 +623,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
     if (q.factions?.length && !(e.factions ?? []).some((o) => q.factions!.includes(o.faction))) return false;
     // a standing the game data does not give counts as Friendly, the least any quartermaster asks
     if (q.standing && !(e.factions ?? []).some((o) => (!q.factions?.length || q.factions.includes(o.faction)) && Object.hasOwn(q.standing!, o.faction) && q.standing![o.faction] >= (o.standing || 5))) return false;
+    if (q.awakening?.length && !((q.awakening.includes('can') && e.awakens) || (q.awakening.includes('made') && e.awakenedFrom))) return false;
     if (q.owned && !owned?.has(e.record.toLowerCase())) return false;
     if (q.seen && !seen?.has(e.record.toLowerCase()) && !owned?.has(e.record.toLowerCase())) return false;
     if (q.minLevel != null && e.level < q.minLevel) return false;

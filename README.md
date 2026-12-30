@@ -52,7 +52,7 @@ The Equipment tab shows each worn item with its affixes, component and augment. 
 
 ### Search every item
 
-The item database covers every item, affix, component and augment.
+The item database covers every item, affix, component and augment. Items that can be awakened into a better version (Fangs of Asterkarn) say so, with what it takes, there and on the Equipment and Compare tabs; a filter finds them or the awakened versions.
 
 ![The item database: filters on the left, two versions of an item with skill bonuses, the skill it grants and where it drops](docs/screenshots/items.jpg)
 
