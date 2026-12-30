@@ -255,6 +255,14 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       setSortBy(n === i ? '' : n > i ? `attr:${n - 1}` : sortBy);
     }
   };
+  /** Adds a skill or class by name to the row's "on" list; false when the text names none. */
+  const takeOn = (i: number, r: AttrRow, value: string): boolean => {
+    const name = modSkillByName.get(value.trim().toLowerCase());
+    if (!name) return false;
+    if (!r.on?.includes(name)) setRow(i, { on: [...(r.on ?? []), name] });
+    setOnDraft({ ...onDraft, [i]: '' });
+    return true;
+  };
   const clear = () => {
     setText('');
     setTypes([]);
@@ -409,13 +417,16 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                     aria-label="Only modifiers on this skill or class"
                     value={onDraft[i] ?? ''}
                     onChange={(e) => {
-                      // a name from the list is taken at once; anything else stays as typed
-                      const name = modSkillByName.get(e.target.value.trim().toLowerCase());
-                      if (name) {
-                        if (!r.on?.includes(name)) setRow(i, { on: [...(r.on ?? []), name] });
-                        setOnDraft({ ...onDraft, [i]: '' });
-                      } else setOnDraft({ ...onDraft, [i]: e.target.value });
+                      // picked from the list: taken at once. Typed: kept as typed until Enter or leaving the box,
+                      // so a name that begins with another ("Inquisitor Seal") can be typed out
+                      const kind = (e.nativeEvent as InputEvent).inputType;
+                      const typed = !!kind && kind !== 'insertReplacementText';
+                      if (typed || !takeOn(i, r, e.target.value)) setOnDraft({ ...onDraft, [i]: e.target.value });
                     }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') takeOn(i, r, e.currentTarget.value);
+                    }}
+                    onBlur={(e) => takeOn(i, r, e.target.value)}
                   />
                 </div>
               )}
