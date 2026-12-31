@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextSort, sortRows } from '../web/src/sorting.ts';
+import { lineOrder, nextSort, sortRows } from '../web/src/sorting.ts';
 
 test('a header click sorts, turns round, and can go back to the table order', () => {
   assert.deepEqual(nextSort(undefined, 'dps', false, true), { key: 'dps', desc: true });
@@ -28,4 +28,10 @@ test('rows sort by number or text, empty values last, ties in their old order', 
   assert.deepEqual(sortRows(rows, undefined, by), rows);
   assert.notEqual(sortRows(rows, undefined, by), rows);
   assert.deepEqual(sortRows(['x10', 'x9', 'x100'], { key: 'k', desc: false }, (r) => r), ['x9', 'x10', 'x100']);
+});
+
+test("an item's lines: armor first, then A to Z by what each line is about", () => {
+  const lines = ['+40 Defensive Ability', '12% Aether Resistance', '+8% Armor', '+1,050 Armor', '3% Attack Damage Converted to Health', '10-20 Fire Damage', '+6% attack speed'];
+  assert.deepEqual(lineOrder(lines).map((i) => lines[i]), ['+1,050 Armor', '12% Aether Resistance', '+8% Armor', '3% Attack Damage Converted to Health', '+6% attack speed', '+40 Defensive Ability', '10-20 Fire Damage']);
+  assert.deepEqual(lineOrder([]), []);
 });

@@ -783,7 +783,9 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
             Cancel
           </button>
         </div>
-        {(picking.part === 'prefix' || picking.part === 'suffix') && <div className="note">Affixes are not filtered by which items they can be on.</div>}
+        {(picking.part === 'prefix' || picking.part === 'suffix') && (
+          <div className="note">{fitOf(picking.slot) ? `Only the ${picking.part === 'prefix' ? 'prefixes' : 'suffixes'} the loot tables put on a ${fitLabel(fitOf(picking.slot)!)}.` : 'Affixes are not filtered by which items they can be on.'}</div>
+        )}
         {(picking.part === 'component' || picking.part === 'augment') && fitOf(picking.slot) && (
           <div className="note">
             Only the {picking.part}s that can go on {bySlot.get(picking.slot)?.name ?? 'this item'} ({fitLabel(fitOf(picking.slot)!)}).
@@ -797,7 +799,7 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
         )}
         <Items
           fixedTypes={picking.part === 'base' ? SLOT_TYPES[picking.slot] : [picking.part]}
-          fixedFits={(picking.part === 'component' || picking.part === 'augment') && fitOf(picking.slot) ? [fitOf(picking.slot)!] : undefined}
+          fixedFits={picking.part !== 'base' && fitOf(picking.slot) ? [fitOf(picking.slot)!] : undefined}
           sim={sim}
           onPick={pick}
           pickLabel="Equip"

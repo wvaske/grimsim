@@ -6,9 +6,10 @@ import { Bag } from './engine/bag.ts';
 import { extractSkillBonuses, extractStats, type SkillBonuses } from './engine/collect.ts';
 import { debuffEffects, targetsEnemy } from './engine/debuffs.ts';
 import { bagLines, grantedSkill, skillDisplayName, skillLines, type GrantedSkill } from './engine/sim.ts';
+import { affixKinds } from './roll.ts';
 import { FITS, fitLabel, fitOfClass } from './fits.ts';
 import { setMembers, type SetMember } from './candidates.ts';
-import { attrAt, attrGroup, attrLabel, GROUPS, isRange, matchTerms, parseTerms, SCOPES, SKILL_FIELDS, type Scope, ANY_SKILL_IN, attrFor } from './itemattrs.ts';
+import { attrAt, attrGroup, attrLabel, GROUPS, isRange, matchTerms, parseTerms, SCOPES, SKILL_FIELDS, type Scope, ANY_POINTED, ANY_SKILL_IN, attrFor } from './itemattrs.ts';
 
 /** Where an item can go. Weapons carry their weapon kind in `subtype`. */
 export type ItemType = 'head' | 'shoulders' | 'chest' | 'hands' | 'legs' | 'feet' | 'waist' | 'amulet' | 'ring' | 'medal' | 'weapon' | 'offhand' | 'shield' | 'relic' | 'component' | 'augment' | 'prefix' | 'suffix';
@@ -22,6 +23,8 @@ export interface SkillRef {
   skill?: string;
   /** The class of that skill, or the class whose skills all get it. */
   cls?: string;
+  /** Levels the bonus gives. */
+  levels?: number;
   /** Every skill of every class. */
   all?: boolean;
 }
@@ -108,6 +111,7 @@ const CLASS_TYPE: Record<string, [ItemType, string]> = {
 const SKIP_DIR = /^records\/items\/(enemygear|loottables|lootchests|loreobjects|questitems|transmutes|lootsets|crafting|misc|bonusitems|rewards)\//;
 
 export const ALL_SKILLS = 'All skills';
+export { ANY_POINTED };
 /** "Any skill in <class>": the item helps at least one skill of the class, whichever it is. */
 export { ANY_SKILL_IN };
 /** How a filter counts: the item must match it, must match at least one of the `or` filters, or must not match it. */
@@ -291,9 +295,9 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
   extractSkillBonuses(rec, SRC, sb);
   const skills = [...sb.skills.map((s) => `+${s.levels} to ${skillName(db, s.skill)}`), ...sb.masteries.map((s) => `+${s.levels} to all skills in ${skillName(db, s.mastery)}`), ...sb.all.map((s) => `+${s.levels} to all skills`)];
   const skillRefs: SkillRef[] = [
-    ...sb.skills.map((s) => ({ skill: s.skill.toLowerCase(), cls: classOfSkill(db, s.skill) })),
-    ...sb.masteries.map((s) => ({ cls: skillName(db, s.mastery) })),
-    ...sb.all.map(() => ({ all: true })),
+    ...sb.skills.map((s) => ({ skill: s.skill.toLowerCase(), cls: classOfSkill(db, s.skill), levels: s.levels })),
+    ...sb.masteries.map((s) => ({ cls: skillName(db, s.mastery), levels: s.levels })),
+    ...sb.all.map((s) => ({ all: true, levels: s.levels })),
   ];
   const skillLevels: Record<string, number> = {};
   const give = (to: string, levels: number) => (skillLevels[to] = (skillLevels[to] ?? 0) + levels);
@@ -360,7 +364,8 @@ function entry(db: GameDB, path: string, rec: Rec, type: ItemType, subtype: stri
   const source = str(rec.factionSource);
   const factionTag = source ? db.tag('tagFaction' + source) : '';
   const faction = source ? (factionTag && factionTag !== 'tagFaction' + source ? factionTag : source) : undefined;
-  const fits = type === 'component' || type === 'augment' ? FITS.filter((f) => num(rec[f]) > 0) : [];
+  // a component or augment: what the game marks it for; a prefix or suffix: what the loot tables put it on
+  const fits = type === 'component' || type === 'augment' ? FITS.filter((f) => num(rec[f]) > 0) : affix ? (affixKinds(db).get(path.toLowerCase()) ?? []) : [];
   const note = cleanText(db.tag(rec.itemText)) || undefined;
   const rarity = affix ? (path.includes('/b_') || /\/b[a-z]?\d/.test(path.split('/').pop()!) ? 'Rare' : 'Magical') : str(rec.itemClassification) || 'Common';
   const text = [
@@ -505,8 +510,32 @@ export interface AttrFilter {
   mode?: FilterMode;
 }
 
+/** The class skills a character has points in. */
+export interface Pointed {
+  /** Their records, lower case. */
+  skills: string[];
+  /** How many of them each class has, by the class's name. */
+  classes: Record<string, number>;
+}
+
+/**
+ * The levels an item adds to the skills a character has points in, summed over those skills:
+ * a bonus to one of them counts once, a bonus to all skills of a class once for each of them in
+ * the class, and a bonus to all skills once for every one of them.
+ */
+export function pointedLevels(e: ItemEntry, p: Pointed, has: Set<string> = new Set(p.skills)): number {
+  let n = 0;
+  for (const r of e.skillRefs) {
+    const levels = r.levels ?? 0;
+    if (r.all) n += levels * has.size;
+    else if (r.skill) n += has.has(r.skill) ? levels : 0;
+    else if (r.cls && Object.hasOwn(p.classes, r.cls)) n += levels * p.classes[r.cls];
+  }
+  return n;
+}
+
 export interface SkillFilter {
-  /** A name from `skillOptions`. */
+  /** A name from `skillOptions`, or `ANY_POINTED`. */
   name: string;
   /** Fewest levels given. */
   min?: number;
@@ -522,7 +551,7 @@ export interface ItemQuery {
   types?: string[];
   /** Only these records (any case). */
   records?: string[];
-  /** Kinds of equipment (see `FITS`): only the components and augments that can go on one of them. */
+  /** Kinds of equipment (see `FITS`): only the components and augments that can go on one of them, and the prefixes and suffixes that drop on one of them. A component or augment marked for nothing passes; an affix no loot table gives does not. */
   fits?: string[];
   rarities?: string[];
   /** Ways of coming by the item (see `SOURCE_KINDS`); any one is enough. */
@@ -545,8 +574,14 @@ export interface ItemQuery {
   /** Skills the item must help; all of them, or any one with `anySkill`. */
   skills?: SkillFilter[];
   anySkill?: boolean;
-  /** Order of the results, highest first (names Z to A) unless `asc`. Without it: by the first attribute asked for, else by skill levels, else by level. */
-  sort?: { by: 'level' | 'name' | 'attr' | 'skills'; id?: string; where?: Scope; on?: string[]; asc?: boolean };
+  /** The skills the open character has points in: what `ANY_POINTED` and the order `pointed` go by. */
+  pointed?: Pointed;
+  /**
+   * Order of the results, highest first (names Z to A) unless `asc`. Without it: by the first attribute asked for, else by skill levels, else by level.
+   * `skills`: the levels added to the skills asked for, all together, with what a bonus to all skills (of the class, or of every class) adds to each.
+   * `pointed`: the levels added to the skills the character has points in, all together.
+   */
+  sort?: { by: 'level' | 'name' | 'attr' | 'skills' | 'pointed'; id?: string; where?: Scope; on?: string[]; asc?: boolean };
   limit?: number;
 }
 
@@ -571,10 +606,12 @@ export function queryProblem(q: unknown): string | undefined {
   if (!number(o.minLevel) || !number(o.maxLevel) || !number(o.limit)) return 'minLevel, maxLevel and limit must be numbers';
   if (o.attrs !== undefined && !(Array.isArray(o.attrs) && o.attrs.every((s) => s && typeof s === 'object' && typeof s.id === 'string' && number(s.min) && number(s.max) && flag(s.not) && scope(s.where) && (s.on === undefined || strings(s.on)) && mode(s.mode)))) return 'attrs must be a list of { id, where?, on?, min?, max?, not?, mode? }';
   if (o.skills !== undefined && !(Array.isArray(o.skills) && o.skills.every((s) => s && typeof s === 'object' && typeof s.name === 'string' && number(s.min) && (s.how === undefined || ['levels', 'modifier', 'either'].includes(s.how)) && mode(s.mode)))) return 'skills must be a list of { name, min?, how?, mode? }';
+  const p = o.pointed as { skills?: unknown; classes?: unknown } | undefined;
+  if (p !== undefined && !(p && typeof p === 'object' && strings(p.skills) && p.classes && typeof p.classes === 'object' && !Array.isArray(p.classes) && Object.values(p.classes).every((v) => typeof v === 'number' && Number.isFinite(v)))) return 'pointed must be { skills: [record], classes: { class name: how many } }';
   if (!flag(o.anySkill) || !flag(o.anyAttr) || !flag(o.owned) || !flag(o.seen)) return 'anySkill, anyAttr, owned and seen must be true or false';
   if (o.sort !== undefined) {
     const s = o.sort as { by?: unknown; id?: unknown; where?: unknown; on?: unknown; asc?: unknown };
-    if (!s || typeof s !== 'object' || !['level', 'name', 'attr', 'skills'].includes(s.by as string) || (s.id !== undefined && typeof s.id !== 'string') || (s.by === 'attr' && typeof s.id !== 'string') || !scope(s.where) || (s.on !== undefined && !strings(s.on)) || !flag(s.asc)) return 'sort must be { by: level | name | attr | skills, id?, where?, on?, asc? }';
+    if (!s || typeof s !== 'object' || !['level', 'name', 'attr', 'skills', 'pointed'].includes(s.by as string) || (s.id !== undefined && typeof s.id !== 'string') || (s.by === 'attr' && typeof s.id !== 'string') || !scope(s.where) || (s.on !== undefined && !strings(s.on)) || !flag(s.asc)) return 'sort must be { by: level | name | attr | skills | pointed, id?, where?, on?, asc? }';
   }
   return undefined;
 }
@@ -591,9 +628,12 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
     const v = attrFor(e, f.id, f.where, f.on).value;
     return v !== 0 && (f.min == null || v >= f.min) && (f.max == null || v <= f.max);
   };
+  const pointed = q.pointed ?? { skills: [], classes: {} };
+  const hasPoints = new Set(pointed.skills.map((r) => r.toLowerCase()));
+  const toPointed = (e: ItemEntry) => pointedLevels(e, pointed, hasPoints);
   const helps = (e: ItemEntry, s: SkillFilter) => {
-    const levels = given(e, s.name) >= Math.max(s.min ?? 0, Number.MIN_VALUE);
-    const modifies = s.name.startsWith(ANY_SKILL_IN) ? e.modifiers.some((m) => m.mastery === s.name.slice(ANY_SKILL_IN.length)) : e.modifiers.some((m) => m.skill === s.name);
+    const levels = (s.name === ANY_POINTED ? toPointed(e) : given(e, s.name)) >= Math.max(s.min ?? 0, Number.MIN_VALUE);
+    const modifies = s.name === ANY_POINTED ? e.modifiers.some((m) => !!m.record && hasPoints.has(m.record)) : s.name.startsWith(ANY_SKILL_IN) ? e.modifiers.some((m) => m.mastery === s.name.slice(ANY_SKILL_IN.length)) : e.modifiers.some((m) => m.skill === s.name);
     return s.how === 'modifier' ? modifies : s.how === 'either' ? levels || modifies : levels;
   };
   type Test = (e: ItemEntry) => boolean;
@@ -617,7 +657,7 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
     if (q.types?.length && !q.types.includes(e.type)) return false;
     if (records && !records.has(e.record.toLowerCase())) return false;
     // a component or augment the game marks for nothing is not held back
-    if (q.fits?.length && !((e.type === 'component' || e.type === 'augment') && (!e.fits || e.fits.some((f) => q.fits!.includes(f))))) return false;
+    if (q.fits?.length && !((e.type === 'component' || e.type === 'augment') && (!e.fits || e.fits.some((f) => q.fits!.includes(f)))) && !((e.type === 'prefix' || e.type === 'suffix') && e.fits?.some((f) => q.fits!.includes(f)))) return false;
     if (q.rarities?.length && !q.rarities.includes(e.rarity)) return false;
     if (q.sources?.length && !(e.sources ?? []).some((k) => q.sources!.includes(k))) return false;
     if (q.factions?.length && !(e.factions ?? []).some((o) => q.factions!.includes(o.faction))) return false;
@@ -638,12 +678,33 @@ export function searchItems(index: ItemEntry[], q: ItemQuery, owned?: { has(reco
   });
   // the most levels of the skills asked for
   const asked = [...new Set((q.skills ?? []).filter((s) => modeOf(s) !== 'not').map((s) => s.name))];
-  const levels = (e: ItemEntry) => asked.reduce((a, name) => a + given(e, name), 0);
+  // with what reaches a skill from wider bonuses: to all skills of its class, and to all skills
+  const classOf = asked.some((n) => n !== ANY_POINTED && !n.startsWith(ALL_SKILLS) && !n.startsWith(ANY_SKILL_IN)) ? skillClasses(index) : undefined;
+  const total = (e: ItemEntry, name: string) => {
+    if (name === ANY_POINTED) return toPointed(e);
+    if (name === ALL_SKILLS || name.startsWith(ANY_SKILL_IN)) return given(e, name);
+    if (name.startsWith(ALL_SKILLS)) return given(e, name) + given(e, ALL_SKILLS);
+    const cls = classOf?.get(name);
+    return given(e, name) + (cls ? given(e, `${ALL_SKILLS} in ${cls}`) : 0) + given(e, ALL_SKILLS);
+  };
+  const levels = (e: ItemEntry) => asked.reduce((a, name) => a + total(e, name), 0);
   const sort = q.sort ?? (wanted.length ? { by: 'attr' as const, id: wanted[0].id, where: wanted[0].where, on: wanted[0].on } : asked.length ? { by: 'skills' as const } : { by: 'level' as const });
   const dir = sort.asc ? -1 : 1;
-  const key = (e: ItemEntry) => (sort.by === 'attr' ? attrFor(e, sort.id ?? '', sort.where, sort.on).value : sort.by === 'skills' ? levels(e) : sort.by === 'level' ? e.level : 0);
+  const key = (e: ItemEntry) => (sort.by === 'attr' ? attrFor(e, sort.id ?? '', sort.where, sort.on).value : sort.by === 'skills' ? levels(e) : sort.by === 'pointed' ? toPointed(e) : sort.by === 'level' ? e.level : 0);
   hits.sort((a, b) => (sort.by === 'name' ? -dir * a.name.localeCompare(b.name) : dir * (key(b) - key(a))) || b.level - a.level || a.name.localeCompare(b.name));
   return { total: hits.length, items: hits.slice(0, q.limit ?? 200) };
+}
+
+const classesOfIndex = new WeakMap<ItemEntry[], Map<string, string>>();
+/** The class of each class skill some item gives levels to, by the skill's name. */
+function skillClasses(index: ItemEntry[]): Map<string, string> {
+  let m = classesOfIndex.get(index);
+  if (!m) {
+    m = new Map();
+    for (const e of index) e.skillRefs.forEach((r, i) => r.skill && r.cls && m!.set(e.skills[i].replace(/^\+\d+ to /, ''), r.cls));
+    classesOfIndex.set(index, m);
+  }
+  return m;
 }
 
 export interface SkillOption {

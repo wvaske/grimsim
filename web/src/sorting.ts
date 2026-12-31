@@ -29,3 +29,17 @@ export function sortRows<T, K extends string>(rows: readonly T[], sort: Sort<K> 
     })
     .map((x) => x.row);
 }
+
+/** What a line of an item is about, for putting lines in order: the text after its numbers and signs. */
+export const lineSortKey = (l: string) => l.replace(/^[^A-Za-z]+/, '').toLowerCase();
+
+/** The item's armor: "+1,050 Armor", not a percent bonus to armor. */
+const ARMOR_LINE = /^\+?[\d,.]+ Armor$/;
+
+/** The order to list an item's lines in, as positions in the list: armor first, then A to Z by what each line is about. */
+export function lineOrder(lines: readonly string[]): number[] {
+  return lines
+    .map((l, i) => ({ i, armor: ARMOR_LINE.test(l), key: lineSortKey(l) }))
+    .sort((a, b) => Number(b.armor) - Number(a.armor) || a.key.localeCompare(b.key, undefined, { numeric: true, sensitivity: 'base' }) || a.i - b.i)
+    .map((x) => x.i);
+}

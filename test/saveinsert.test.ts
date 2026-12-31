@@ -123,6 +123,14 @@ test('drops are rolled from the loot tables', { skip: !existsSync(`${GAME}/datab
   const rare = info.suffixes.find((a) => a.rare)!;
   for (let i = 0; i < 20; i++) assert.equal(rollDrop(db, ring, { suffix: rare.record }).suffix, rare.record);
   assert.deepEqual(rollDrop(db, ring, { prefix: 'none', suffix: 'none' }), { prefix: '', suffix: '' });
+  // rare only: whichever comes up on that side is one of the rare ones, on both sides when both are asked for
+  const rareOf = (side: 'prefixes' | 'suffixes') => new Set(info[side].filter((a) => a.rare).map((a) => a.record));
+  for (let i = 0; i < 30; i++) {
+    const d = rollDrop(db, ring, { suffix: 'rare' });
+    assert.ok(rareOf('suffixes').has(d.suffix));
+    const both = rollDrop(db, ring, { prefix: 'rare', suffix: 'rare' });
+    assert.ok(rareOf('prefixes').has(both.prefix) && rareOf('suffixes').has(both.suffix));
+  }
   assert.throws(() => rollDrop(db, ring, { prefix: 'records/items/lootaffixes/prefix/nothing.dbr' }), /no drop/);
   // a component has no affixes: a drop of it is just the component
   const soul = rollInfo(db, 'records/items/materia/compb_kilriansoul.dbr');

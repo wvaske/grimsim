@@ -14,6 +14,7 @@ import { AscendPick, classesOf } from './AscendPick.tsx';
 const pct = (x: number) => (x >= 0.1 ? `${(x * 100).toFixed(0)}%` : x >= 0.001 ? `${(x * 100).toFixed(1)}%` : x > 0 ? `${(x * 100).toFixed(2)}%` : '0%');
 const ANY = '';
 const NONE = 'none';
+const RARE = 'rare';
 
 function AffixSelect({ label, list, value, onChange }: { label: string; list: AffixChance[]; value: string; onChange: (v: string) => void }) {
   return (
@@ -22,6 +23,7 @@ function AffixSelect({ label, list, value, onChange }: { label: string; list: Af
       <select value={value} onChange={(e) => onChange(e.target.value)}>
         <option value={ANY}>by chance</option>
         <option value={NONE}>none</option>
+        {list.some((a) => a.rare) && <option value={RARE}>rare only</option>}
         {[false, true].map((rare) => {
           const group = list.filter((a) => a.rare === rare);
           return group.length ? (
@@ -159,7 +161,7 @@ export function ItemBench({
         {info && canRoll && (
           <>
             <div className="meta">
-              From {info.tables} loot {info.tables === 1 ? 'table' : 'tables'}, at item level {info.level}: {pct(info.plain)} of drops have no affix, {pct(info.rare)} have a rare one. Choose a prefix or suffix to hold a roll to it; the other is still rolled, among the drops that have yours.
+              From {info.tables} loot {info.tables === 1 ? 'table' : 'tables'}, at item level {info.level}: {pct(info.plain)} of drops have no affix, {pct(info.rare)} have a rare one. Choose a prefix or suffix to hold a roll to it, or “rare only” to roll among the rare ones; the other is still rolled, among the drops that have yours.
             </div>
             <div className="rollrow">
               <AffixSelect label="Prefix" list={info.prefixes} value={wish.prefix} onChange={(v) => setWish({ ...wish, prefix: v })} />

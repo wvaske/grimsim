@@ -3,6 +3,7 @@ import type { Rec } from './arz.ts';
 import { Bag } from './engine/bag.ts';
 import { extractStats } from './engine/collect.ts';
 import { bagLines, skillDisplayName, skillLines } from './engine/sim.ts';
+import { FITS, fitOfClass, type Fit } from './fits.ts';
 
 /**
  * Rolling an item the way the game drops it. A base item is listed in loot tables; each table says
@@ -55,6 +56,46 @@ function lootTables(db: GameDB): Map<string, string[]> {
     tablesOf.set(db, m);
   }
   return m;
+}
+
+const kindsOf = new WeakMap<GameDB, Map<string, Fit[]>>();
+/**
+ * The kinds of equipment each prefix and suffix can drop on, by the affix's record (lower case):
+ * the kinds of the items in the loot tables that draw from a list with the affix in it, at any level.
+ * An affix no loot table gives is not in the map.
+ */
+export function affixKinds(db: GameDB): Map<string, Fit[]> {
+  let out = kindsOf.get(db);
+  if (out) return out;
+  const found = new Map<string, Set<Fit>>();
+  const inTable = new Map<string, Set<string>>();
+  const affixesIn = (name: string): Set<string> => {
+    let s = inTable.get(name);
+    if (s) return s;
+    s = new Set();
+    inTable.set(name, s);
+    const t = db.get(name);
+    if (!t) return s;
+    for (const field of [...Object.values(FIELD.prefix), ...Object.values(FIELD.suffix)].filter((f) => f && f !== 'brokenTable')) {
+      for (let i = 1; i <= 60; i++) {
+        const list = num(t[`${field}Weight${i}`]) > 0 ? db.get(str(t[`${field}Name${i}`])) : undefined;
+        if (!list) continue;
+        for (const k of Object.keys(list)) {
+          const m = /^randomizerName(\d+)$/.exec(k);
+          if (m && num(list[`randomizerWeight${m[1]}`]) > 0 && str(list[k])) s.add(str(list[k]).toLowerCase());
+        }
+      }
+    }
+    return s;
+  };
+  for (const [item, tables] of lootTables(db)) {
+    const kind = fitOfClass(db.classOf(item) ?? '');
+    if (!kind) continue;
+    for (const t of tables) for (const a of affixesIn(t)) (found.get(a) ?? (found.set(a, new Set()), found.get(a)!)).add(kind);
+  }
+  out = new Map([...found].map(([a, s]) => [a, FITS.filter((f) => s.has(f))]));
+  kindsOf.set(db, out);
+  return out;
 }
 
 /** The affixes one kind of one loot table gives at a level, with their chances. */
@@ -180,7 +221,7 @@ function pick<T>(list: [T, number][], random: () => number): T {
   return list[list.length - 1][0];
 }
 
-/** What to hold a roll to: an affix's record, 'none' for no affix on that side, or nothing to leave it to chance. */
+/** What to hold a roll to: an affix's record, 'none' for no affix on that side, 'rare' for whichever of the rare ones comes up, or nothing to leave it to chance. */
 export interface RollWish {
   prefix?: string;
   suffix?: string;
@@ -195,6 +236,7 @@ export function rollDrop(db: GameDB, record: string, wish: RollWish = {}, random
   const want = (w: string | undefined, kind: Kind, dist: Dist | undefined): number => {
     if (w === undefined) return 1;
     if (w === 'none') return kind === 'none' ? 1 : 0;
+    if (w === 'rare') return kind === 'rare' ? 1 : 0;
     return kind === 'none' ? 0 : (dist?.get(w.toLowerCase()) ?? 0);
   };
   const ways: [{ t: Table; prefix: Kind; suffix: Kind }, number][] = [];
@@ -211,7 +253,7 @@ export function rollDrop(db: GameDB, record: string, wish: RollWish = {}, random
   const way = pick(ways, random);
   const side = (w: string | undefined, kind: Kind, dist: Dist): string => {
     if (kind === 'none') return '';
-    if (w !== undefined) return w.toLowerCase();
+    if (w !== undefined && w !== 'rare') return w.toLowerCase();
     return pick([...dist], random);
   };
   return { prefix: side(wish.prefix, way.prefix, way.t.prefix[way.prefix] ?? new Map()), suffix: side(wish.suffix, way.suffix, way.t.suffix[way.suffix] ?? new Map()) };

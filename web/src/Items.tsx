@@ -9,10 +9,11 @@ import { SOURCE_KINDS, SOURCE_LABEL, standingName, type Faction, type FactionOff
 import { usePins } from './pins.ts';
 import { awakenedFromLine, awakenLine } from '../../src/core/awaken.ts';
 import { GrantedSkillView } from './Debuffs.tsx';
+import { lineOrder } from './sorting.ts';
 import type { AttrOption, FilterMode, ItemEntry, ItemQuery, SkillFilter, SkillOption, SkillRef } from '../../src/core/items.ts';
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import { FITS, fitLabel } from '../../src/core/fits.ts';
-import { ANY_SKILL_IN, attrAt, attrFor, GROUPS, modOn, parseTerms, SCOPE_LABEL, SCOPES, type Scope } from '../../src/core/itemattrs.ts';
+import { ANY_POINTED, ANY_SKILL_IN, attrAt, attrFor, GROUPS, modOn, parseTerms, SCOPE_LABEL, SCOPES, type Scope } from '../../src/core/itemattrs.ts';
 import { api, tex } from './api.ts';
 import { AttrPicker } from './AttrPicker.tsx';
 
@@ -110,6 +111,17 @@ function skillsOf(sim: SimResult | undefined) {
   }
   return { classes, points, pointed };
 }
+/** The same for the search: the skills with points, and how many each class has. */
+function pointedOf(sim: SimResult | undefined): ItemQuery['pointed'] {
+  const classes: Record<string, number> = {};
+  const skills: string[] = [];
+  for (const s of sim?.skills ?? []) {
+    if (s.base <= 0 || /\/devotion\//i.test(s.record) || s.group === 'Devotion' || s.group === 'Granted by items' || /\/itemskills/i.test(s.record) || s.cls === 'Skill_Mastery') continue;
+    skills.push(s.record.toLowerCase());
+    classes[s.group] = (classes[s.group] ?? 0) + 1;
+  }
+  return skills.length ? { skills, classes } : undefined;
+}
 
 /** The records of a set's items the character wears now. */
 const wornOf = (sim: SimResult | undefined, set: string) => sim && new Set(sim.sets.find((s) => s.record.toLowerCase() === set.toLowerCase())?.members.filter((m) => m.worn).map((m) => m.record.toLowerCase()));
@@ -198,7 +210,10 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
   // typed names are matched to the list whatever their case
   const byName = useMemo(() => new Map(options.map((o) => [o.label.toLowerCase(), o])), [options]);
   const byId = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
-  const skillByName = useMemo(() => new Map(skillOpts.map((o) => [o.name.toLowerCase(), o.name])), [skillOpts]);
+  /** The skills the open character has points in; the text of it changes only when they do. */
+  const pointedKey = useMemo(() => JSON.stringify(pointedOf(sim) ?? null), [sim]);
+  const pointed = useMemo(() => (JSON.parse(pointedKey) as ItemQuery['pointed'] | null) ?? undefined, [pointedKey]);
+  const skillByName = useMemo(() => new Map([...(pointed ? [ANY_POINTED] : []), ...skillOpts.map((o) => o.name)].map((n) => [n.toLowerCase(), n])), [skillOpts, pointed]);
   const known = (r: AttrRow) => byName.get(r.name.trim().toLowerCase());
   /** The skills some item modifies, classes first; a class is typed by its bare name. */
   const modSkillOpts = useMemo(() => skillOpts.filter((o) => o.modified > 0 && (!o.wide || o.name.startsWith(ANY_SKILL_IN))).sort((a, b) => Number(b.wide) - Number(a.wide)), [skillOpts]);
@@ -211,7 +226,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
     const attrs = rows.filter(known).map((r) => ({ id: known(r)!.id, where: r.where || undefined, on: onOf(r), min: number(r.min), max: number(r.max), mode: r.mode }));
     const picked = sortBy.startsWith('attr:') ? rows[Number(sortBy.slice(5))] : undefined;
     const sort: ItemQuery['sort'] =
-      picked && known(picked) ? { by: 'attr', id: known(picked)!.id, where: picked.where || undefined, on: onOf(picked), asc } : sortBy === 'level' || sortBy === 'name' || sortBy === 'skills' ? { by: sortBy, asc: sortBy === 'name' ? !asc : asc } : undefined;
+      picked && known(picked) ? { by: 'attr', id: known(picked)!.id, where: picked.where || undefined, on: onOf(picked), asc } : sortBy === 'level' || sortBy === 'name' || sortBy === 'skills' || (sortBy === 'pointed' && pointed) ? { by: sortBy, asc: sortBy === 'name' ? !asc : asc } : undefined;
     return {
       text,
       types: fixedTypes ?? types,
@@ -227,10 +242,12 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
       maxLevel: number(maxLevel),
       attrs,
       skills: skills.filter((f) => skillByName.has(f.name.trim().toLowerCase())).map((f) => ({ name: skillByName.get(f.name.trim().toLowerCase())!, min: number(f.min), how: f.how, mode: f.mode })),
+      // sent only when something goes by it, so that a change of skill points does not search again for nothing
+      pointed: sort?.by === 'pointed' || skills.some((f) => f.name.trim().toLowerCase() === ANY_POINTED.toLowerCase()) ? pointed : undefined,
       sort,
       limit: 150,
     };
-  }, [text, types, fixedTypes, fits, fixedFits, rarities, sources, factions, standing, owned, seen, awakening, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
+  }, [pointed, text, types, fixedTypes, fits, fixedFits, rarities, sources, factions, standing, owned, seen, awakening, minLevel, maxLevel, rows, byName, skills, skillByName, sortBy, asc]);
   useEffect(() => {
     let stale = false;
     const t = setTimeout(() => {
@@ -311,7 +328,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
         )}
         {!fixedFits && !fixedTypes && (
           <>
-            <h4 title="Components and augments that can be attached to this kind of equipment. Choosing any shows only components and augments.">Component or augment for</h4>
+            <h4 title="Components and augments that can be attached to this kind of equipment, and prefixes and suffixes that drop on it. Choosing any shows only those; choose prefix or suffix under Slot to see only affixes.">Component, augment, prefix or suffix for</h4>
             <div className="chips">
               {FITS.map((f) => (
                 <button key={f} className={fits.includes(f) ? 'on' : ''} aria-pressed={fits.includes(f)} onClick={() => setFits(fits.includes(f) ? fits.filter((x) => x !== f) : [...fits, f])}>
@@ -470,6 +487,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
         </datalist>
         <h4>Skills</h4>
         <datalist id="skill-options">
+          {pointed && <option value={ANY_POINTED}>whichever skills {sim?.name ?? 'the character'} has points in</option>}
           {skillOpts.map((o) => (
             <option key={o.name} value={o.name}>
               {o.count} give levels{o.modified ? `, ${o.modified} modify it` : ''}
@@ -481,7 +499,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
           return (
             <div className={'attrfilter' + (f.mode === 'not' ? ' not' : '')} key={i}>
               <Mode value={f.mode} onChange={(mode) => setSkill(i, { mode })} />
-              <input list="skill-options" className={f.name && !ok ? 'unknown' : ''} placeholder="type a skill or mastery…" aria-label="Skill" title={f.name && !ok ? 'No item gives levels to or modifies a skill of this name; pick one from the list' : undefined} value={f.name} onChange={(e) => setSkill(i, { name: e.target.value })} />
+              <input list="skill-options" className={f.name && !ok ? 'unknown' : ''} placeholder="type a skill or mastery…" aria-label="Skill" title={f.name && !ok ? (f.name.trim().toLowerCase() === ANY_POINTED.toLowerCase() ? 'Open a character with points in skills to use this' : 'No item gives levels to or modifies a skill of this name; pick one from the list') : undefined} value={f.name} onChange={(e) => setSkill(i, { name: e.target.value })} />
               <button className="ghost" aria-label="Remove skill filter" onClick={() => setSkills(skills.filter((_, j) => j !== i))}>
                 ×
               </button>
@@ -498,14 +516,20 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
         })}
         <button className="ghost" onClick={() => setSkills([...skills, { name: '', min: '', how: 'levels', mode: 'and' }])}>
           + skill
-        </button>
+        </button>{' '}
+        {pointed && !skills.some((f) => f.name === ANY_POINTED) && (
+          <button className="ghost" title={`Items with a bonus that reaches a skill ${sim?.name ?? 'the character'} has points in: to the skill itself, to all skills of its class, or to all skills`} onClick={() => setSkills([...skills, { name: ANY_POINTED, min: '', how: 'levels', mode: 'and' }])}>
+            + any skill with points
+          </button>
+        )}
         <h4>Order</h4>
         <div className="order">
           <select aria-label="Order of the results" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
             <option value="">{shown.length ? 'first attribute' : wanted.length ? 'skill levels' : 'level'} (usual)</option>
             <option value="level">level</option>
             <option value="name">name</option>
-            {skills.length > 0 && <option value="skills">skill levels</option>}
+            {skills.length > 0 && <option value="skills">total bonus to the skills selected</option>}
+            {pointed && <option value="pointed">total bonus to skills with points</option>}
             {rows.map((r, i) =>
               known(r) && r.mode !== 'not' ? (
                 <option key={i} value={`attr:${i}`}>
@@ -588,31 +612,32 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                   })}
                 </div>
               )}
-              {e.lines.map((l, i) => (
-                <div key={i} className={line('line', l)}>
-                  {l}
+              {/* armor first, then A to Z within each kind: the item's own attributes (its pets' after them), skill bonuses, skill modifiers, the granted skill, the set */}
+              {lineOrder(e.lines).map((i) => (
+                <div key={i} className={line('line', e.lines[i])}>
+                  {e.lines[i]}
                 </div>
               ))}
-              {e.skills.map((l, i) => (
-                <div key={'s' + i} className={line('line skillbonus' + mark(e.skillRefs?.[i]) + (wanted.some((w) => l.toLowerCase().endsWith(' to ' + w.toLowerCase())) ? ' wanted' : ''), l)}>
-                  <SkillLine text={l} />
+              {lineOrder(e.petLines).map((i) => (
+                <div key={'p' + i} className={line('line pet', 'pets: ' + e.petLines[i])}>
+                  Pets: {e.petLines[i]}
+                </div>
+              ))}
+              {lineOrder(e.skills).map((i) => (
+                <div key={'s' + i} className={line('line skillbonus' + mark(e.skillRefs?.[i]) + (wanted.some((w) => e.skills[i].toLowerCase().endsWith(' to ' + w.toLowerCase())) ? ' wanted' : ''), e.skills[i])}>
+                  <SkillLine text={e.skills[i]} />
                   {yours(e.skillRefs?.[i])}
                 </div>
               ))}
-              {e.petLines.map((l, i) => (
-                <div key={'p' + i} className={line('line pet', 'pets: ' + l)}>
-                  Pets: {l}
-                </div>
-              ))}
-              {e.modifiers.map((m, i) => (
+              {lineOrder(e.modifiers.map((m) => m.skill)).map((i) => [e.modifiers[i], i] as const).map(([m, i]) => (
                 <div key={'m' + i} className={'modifier' + (wanted.includes(m.skill) || shown.some((s) => s.on && modOn(m, s.on) && m.attrs && Object.hasOwn(m.attrs, s.id)) ? ' wanted' : '')}>
                   <div className={'line skillbonus' + mark({ skill: m.record, cls: m.mastery })}>
                     <SkillLine text={`Modifies ${m.skill}`} />
                     {yours({ skill: m.record })}
                   </div>
-                  {m.lines.map((l, j) => (
-                    <div key={j} className={line('line sub', `${m.skill}: ${l}`)}>
-                      {l}
+                  {lineOrder(m.lines).map((j) => (
+                    <div key={j} className={line('line sub', `${m.skill}: ${m.lines[j]}`)}>
+                      {m.lines[j]}
                     </div>
                   ))}
                 </div>
@@ -632,7 +657,7 @@ export function Items({ fixedTypes, onPick, pickLabel, onInspect, inspectLabel, 
                   <SetPieces set={e.setBonus.record} members={e.setBonus.members} worn={wornOf(sim, e.setBonus.record)} onEquipAll={onEquipSet} />
                 </details>
               )}
-              {e.fits && <div className="line note">Goes on: {e.fits.map(fitLabel).join(', ')}</div>}
+              {e.fits && <div className="line note">{e.type === 'prefix' || e.type === 'suffix' ? 'Drops on' : 'Goes on'}: {e.fits.map(fitLabel).join(', ')}</div>}
               {e.awakens && (
                 <div className={line('line awaken', awakenLine(e.awakens))}>
                   {awakenLine(e.awakens)}{' '}
