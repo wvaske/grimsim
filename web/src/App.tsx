@@ -870,7 +870,7 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
                       {trial.moved ? `With this on: ${movesText(trial.moved.moves)}${stillPast(trial.moved.left)}.` : 'With this on, none are past a cap.'}
                     </div>
                   )}
-                  <ItemCompare next={trial.sim.items.find((i) => i.slot === trial.slot)} current={sim.items.filter((i) => i.slot === trial.slot)} currentTitle={fingers.length ? `Worn in ${slotWords(trial.slot)}` : undefined} beside={fingers.length ? besideOf(sim, trial.slot) : undefined} />
+                  <ItemCompare next={trial.sim.items.find((i) => i.slot === trial.slot)} current={sim.items.filter((i) => i.slot === trial.slot)} currentTitle={fingers.length ? `Worn in ${slotWords(trial.slot)} (replaced)` : undefined} beside={fingers.length ? besideOf(sim, trial.slot) : undefined} />
                 </>
               )}
             </section>

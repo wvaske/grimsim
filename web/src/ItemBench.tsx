@@ -230,7 +230,7 @@ export function ItemBench({
                     <b>The seen copy instead:</b> <Deltas now={metricsOf(settled(now))} after={metricsOf(settled(seenTrial))} />
                   </div>
                 )}
-                <ItemCompare next={trial.sim.items.find((i) => i.slot === slot)} current={sim.items.filter((i) => i.slot === slot)} currentTitle={OTHER_RING[slot] ? `Worn in ${slotWords(slot)}` : undefined} third={seen && seenTrial?.sim.items.find((i) => i.slot === slot)} thirdTitle="Seen copy" beside={besideOf(sim, slot)} />
+                <ItemCompare next={trial.sim.items.find((i) => i.slot === slot)} current={sim.items.filter((i) => i.slot === slot)} currentTitle={OTHER_RING[slot] ? `Worn in ${slotWords(slot)} (replaced)` : undefined} third={seen && seenTrial?.sim.items.find((i) => i.slot === slot)} thirdTitle="Seen copy" beside={besideOf(sim, slot)} />
               </>
             )}
           </>

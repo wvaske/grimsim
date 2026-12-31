@@ -111,9 +111,14 @@ function Detail({ c, now }: { c: Candidate; now: Metrics }) {
           ))}
         </div>
       )}
-      {ways.length > 1 && <Deltas now={now} after={way.after} />}
+      {ways.length > 1 &&
+        ways.map((w) => (
+          <div className="seendelta" key={w.item.slot}>
+            <b>In {slotWords(w.item.slot)}:</b> <Deltas now={now} after={w.after} />
+          </div>
+        ))}
       <SkillPointsLine points={way.skillPoints} />
-      <ItemCompare next={way.item} current={way.replaced} currentTitle={pair ? `Worn in ${slotWords(way.item.slot)}` : undefined} beside={pair ? { item: way.beside, title: `Also worn: ${slotWords(pair)}` } : undefined} />
+      <ItemCompare next={way.item} current={way.replaced} currentTitle={pair ? `Worn in ${slotWords(way.item.slot)} (replaced)` : undefined} beside={pair ? { item: way.beside, title: `Worn in ${slotWords(pair)} (stays on)` } : undefined} />
     </>
   );
 }

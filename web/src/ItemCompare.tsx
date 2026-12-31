@@ -78,7 +78,7 @@ function Head({ it, empty }: { it?: ItemView; empty: string }) {
 /** For a ring slot: the ring on the other finger, to list beside the comparison. */
 export function besideOf(sim: SimResult, slot: Slot): { item?: ItemView; title: string } | undefined {
   const pair = OTHER_RING[slot];
-  return pair && { item: sim.items.find((i) => i.slot === pair), title: `Also worn: ${slotWords(pair)}` };
+  return pair && { item: sim.items.find((i) => i.slot === pair), title: `Worn in ${slotWords(pair)} (stays on)` };
 }
 
 const MARK: Record<DiffRow['status'], [string, string]> = { same: ['', ''], changed: ['~', '~'], added: ['+', ''], removed: ['', '−'] };
@@ -115,7 +115,7 @@ export function ItemCompare({
   /** Another item for the same slot, listed beside the two with its lines marked against the worn one. */
   third?: ItemView;
   thirdTitle?: string;
-  /** What is worn in the slot's twin (the other ring) and stays on: listed as it is, so both worn items are in view. */
+  /** What is worn in the slot's twin (the other ring) and stays on: a third column, its lines marked against the new item, so both worn items are compared at once. */
   beside?: { item?: ItemView; title: string };
 }) {
   const sections = diffItems(next, current);
@@ -198,16 +198,21 @@ export function ItemCompare({
         <div className="thirdcol">
           <div className="colhead">{beside.title}</div>
           <Head it={beside.item} empty="Empty slot" />
-          {beside.item?.parts.map((p, i) => (
-            <Fragment key={i}>
-              {p.role !== 'base' && <h4>{`${p.role}: ${p.name}`}</h4>}
-              {p.lines.map((l, k) => (
-                <div key={k} className={'line' + (l.startsWith('Pets:') ? ' pet' : '')}>
-                  <SkillLine text={l} />
-                </div>
-              ))}
-            </Fragment>
-          ))}
+          {/* compared with the new item too: what only this one has, and what it has with other numbers */}
+          {beside.item &&
+            diffItems(next, [beside.item]).map((sec, i) => (
+              <Fragment key={i}>
+                {sec.role !== 'base' && sec.currentName && <h4>{`${sec.role}: ${sec.currentName}`}</h4>}
+                {sec.rows
+                  .filter((r) => r.current)
+                  .map((r, k) => (
+                    <div key={k} className={`line ${r.status}` + (r.current!.startsWith('Pets:') ? ' pet' : '')} title={r.status === 'removed' ? 'only on this one, not on the new item' : r.status === 'changed' ? 'on the new item with other numbers' : 'the same on the new item'}>
+                      <i aria-hidden>{MARK[r.status][1]}</i>
+                      <SkillLine text={r.current!} />
+                    </div>
+                  ))}
+              </Fragment>
+            ))}
           {skills(beside.item).map((p) => (
             <GrantedSkillView key={p.role} skill={p.skill!} />
           ))}
