@@ -34,6 +34,10 @@ export interface ItemRef {
 
 export const SLOTS = ['head', 'amulet', 'chest', 'legs', 'feet', 'hands', 'ring1', 'ring2', 'waist', 'shoulders', 'medal', 'relic', 'mainhand', 'offhand'] as const;
 export type Slot = (typeof SLOTS)[number];
+/** The other finger: a ring can be worn in either slot, and the ring in the other one stays on. */
+export const OTHER_RING: Partial<Record<Slot, Slot>> = { ring1: 'ring2', ring2: 'ring1' };
+/** A slot in words: "ring 1", "main hand". */
+export const slotWords = (s: Slot): string => (s === 'mainhand' ? 'main hand' : s === 'offhand' ? 'off hand' : s.replace(/(\d)$/, ' $1'));
 
 /**
  * A character build: everything the simulation needs, independent of any save file.

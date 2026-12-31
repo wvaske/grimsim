@@ -3,10 +3,10 @@ import { RARITIES, rarityOk, slotLabel } from './ownfilter.ts';
 import { TabActive, usePins } from './pins.ts';
 import { SkillLine } from './SkillTip.tsx';
 import type { Candidate, Candidates, Metrics } from '../../src/core/candidates.ts';
-import type { Build, Slot } from '../../src/core/engine/types.ts';
+import { OTHER_RING, slotWords, type Build, type Slot } from '../../src/core/engine/types.ts';
 import { api, type CharEntry } from './api.ts';
 import { n, TYPE_LABEL } from './App.tsx';
-import { ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
+import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 import { SortTh, useSort } from './SortTh.tsx';
 import { sortRows } from './sorting.ts';
 
@@ -88,6 +88,33 @@ function Change({ after, before, percent }: { after: number; before: number; per
       {d > 0 ? '+' : '−'}
       {percent ? `${n(Math.abs(p), 1)}%` : n(Math.abs(d))}
     </td>
+  );
+}
+
+/** A ring's two ways of being worn, ring 1 first; one way for anything else. */
+const waysOf = (c: Candidate): Candidate[] => (c.other ? [c, c.other].sort((a, b) => a.item.slot.localeCompare(b.item.slot)) : [c]);
+
+/** An item of the list opened: beside what it replaces. A ring is shown against either finger, with the other ring in view. */
+function Detail({ c, now }: { c: Candidate; now: Metrics }) {
+  const ways = waysOf(c);
+  const [slot, setSlot] = useState(c.item.slot);
+  const way = ways.find((w) => w.item.slot === slot) ?? c;
+  const pair = OTHER_RING[way.item.slot];
+  return (
+    <>
+      {ways.length > 1 && (
+        <div className="chips" role="group" aria-label="Which ring it takes the place of">
+          {ways.map((w) => (
+            <button key={w.item.slot} className={w === way ? 'on' : ''} aria-pressed={w === way} onClick={() => setSlot(w.item.slot)}>
+              In {slotWords(w.item.slot)}: {w.replaced[0] ? `replaces ${w.replaced[0].name}` : 'empty'}
+            </button>
+          ))}
+        </div>
+      )}
+      {ways.length > 1 && <Deltas now={now} after={way.after} />}
+      <SkillPointsLine points={way.skillPoints} />
+      <ItemCompare next={way.item} current={way.replaced} currentTitle={pair ? `Worn in ${slotWords(way.item.slot)}` : undefined} beside={pair ? { item: way.beside, title: `Also worn: ${slotWords(pair)}` } : undefined} />
+    </>
   );
 }
 
@@ -353,18 +380,18 @@ export function FoundItems({ build, chars, charId, onChange, only, title, fixedS
                             ))}
                           </td>
                           <td>
-                            {onChange && (
-                              <button className="ghost" disabled={busy} title={busy ? 'Checking against the build as it is now…' : undefined} onClick={(e) => (e.stopPropagation(), wear(c))}>
-                                Wear
-                              </button>
-                            )}
+                            {onChange &&
+                              waysOf(c).map((w, i, all) => (
+                                <button key={w.item.slot} className="ghost" disabled={busy} title={busy ? 'Checking against the build as it is now…' : all.length > 1 ? (w.replaced[0] ? `It takes the place of ${w.replaced[0].name}` : 'Nothing is worn there') : undefined} onClick={(e) => (e.stopPropagation(), wear(w))}>
+                                  {all.length > 1 ? `Wear in ${slotWords(w.item.slot)}` : 'Wear'}
+                                </button>
+                              ))}
                           </td>
                         </tr>
                         {shown === k && (
                           <tr className="canddetail">
                             <td colSpan={11}>
-                              <SkillPointsLine points={c.skillPoints} />
-                              <ItemCompare next={c.item} current={c.replaced} />
+                              <Detail c={c} now={res.now} />
                             </td>
                           </tr>
                         )}

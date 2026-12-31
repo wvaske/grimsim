@@ -618,3 +618,6 @@ table.steps tr.sub i { display: inline; margin-left: 6px; }
 .skilldetail .title h3 { margin: 0; }
 
 .line.awaken { color: var(--accent); font-size: 12px; margin-top: 4px; }
+.found tr.cand td:last-child button { white-space: nowrap; display: block; }
+.found tr.cand td:last-child button + button { margin-top: 4px; }
+.itemcompare + .chips, .canddetail .chips, .trial > .chips { margin: 6px 0; }

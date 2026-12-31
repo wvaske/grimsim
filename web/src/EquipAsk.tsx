@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SimResult } from '../../src/core/engine/sim.ts';
-import type { Build, Slot } from '../../src/core/engine/types.ts';
+import { slotWords, type Build, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
 import { fitLabel, fitsClass } from '../../src/core/fits.ts';
 import type { SeenVariant } from '../../src/core/seen.ts';
@@ -33,6 +33,8 @@ export interface EquipAskProps {
   sim: SimResult;
   /** Only this slot; otherwise any the item can go in. */
   slot?: Slot;
+  /** Where there is a choice, the slot to start on. */
+  prefer?: Slot;
   /** A prefix and suffix the item was rolled with. */
   affixes?: { prefix?: string; suffix?: string; ascendant?: string };
   /** A copy a save has held: it goes on as it was, and what a player put on it can be kept or dropped. */
@@ -47,14 +49,14 @@ export interface EquipAskProps {
  * is worn there move onto it or are dropped. A component or augment asks which worn item it goes on,
  * and offers only those it can go on.
  */
-export function EquipAsk({ entry, build, sim, slot: only, affixes, variant, onEquip, onClose }: EquipAskProps) {
+export function EquipAsk({ entry, build, sim, slot: only, prefer, affixes, variant, onEquip, onClose }: EquipAskProps) {
   const part = entry.type === 'component' || entry.type === 'augment' ? entry.type : undefined;
   const worn = new Map(sim.items.map((it) => [it.slot, it]));
   const slots: Slot[] = part
     ? sim.items.filter((it) => build.equipment[it.slot] && (!only || it.slot === only) && fitsClass(entry.fits, it.itemClass)).map((it) => it.slot)
     : (SLOTS_OF[entry.type] ?? []).filter((s) => (!only || s === only) && !(s === 'offhand' && /2h$/.test(entry.fitsAs ?? '')));
   // an empty slot first, so that nothing is replaced without need
-  const [slot, setSlot] = useState<Slot | undefined>(() => (part ? (slots.find((s) => !build.equipment[s]?.[part]) ?? slots[0]) : (slots.find((s) => !build.equipment[s]) ?? slots[0])));
+  const [slot, setSlot] = useState<Slot | undefined>(() => (prefer && slots.includes(prefer) ? prefer : part ? (slots.find((s) => !build.equipment[s]?.[part]) ?? slots[0]) : (slots.find((s) => !build.equipment[s]) ?? slots[0])));
   const [keep, setKeep] = useState({ component: true, augment: true });
   /** What the seen copy came with and a player can put on or take off in the game: kept on it unless unticked. */
   const [own, setOwn] = useState({ component: true, augment: true, ascendant: true });
@@ -126,13 +128,13 @@ export function EquipAsk({ entry, build, sim, slot: only, affixes, variant, onEq
           relicBonus: brings('component') ? ref.relicBonus : c ? was?.relicBonus : undefined,
           augment: brings('augment') ? ref.augment : a ? was?.augment : undefined,
         };
-      }, `Equipped ${variant.name} in ${slot}`);
+      }, `Equipped ${variant.name} in ${slotWords(slot)}`);
       return;
     }
     onEquip((b) => {
       const was = b.equipment[slot];
       b.equipment[slot] = { base: entry.record, prefix: affixes?.prefix || undefined, suffix: affixes?.suffix || undefined, ascendant: affixes?.ascendant || undefined, component: c ? was?.component : undefined, relicBonus: c ? was?.relicBonus : undefined, augment: a ? was?.augment : undefined };
-    }, `Equipped ${entry.name} in ${slot}`);
+    }, `Equipped ${entry.name} in ${slotWords(slot)}`);
   };
 
   /** What the seen copy has of its own. */
@@ -186,7 +188,7 @@ export function EquipAsk({ entry, build, sim, slot: only, affixes, variant, onEq
               <select aria-label={part ? 'The item it goes on' : 'Slot'} value={slot} disabled={slots.length === 1} onChange={(e) => setSlot(e.target.value as Slot)}>
                 {slots.map((s) => (
                   <option key={s} value={s}>
-                    {s}
+                    {slotWords(s)}
                     {worn.get(s) ? `: ${worn.get(s)!.name}` : ': empty'}
                   </option>
                 ))}

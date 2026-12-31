@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { SeenVariant } from '../../src/core/seen.ts';
 import { SeenList } from './SeenList.tsx';
 import type { SimResult } from '../../src/core/engine/sim.ts';
-import type { Build, Slot } from '../../src/core/engine/types.ts';
+import { OTHER_RING, slotWords, type Build, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
 import type { AffixChance, RollInfo } from '../../src/core/roll.ts';
 import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { api, settled, tex, type CharEntry, type Moved, type SaveAdded, type SavePlace } from './api.ts';
-import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
+import { besideOf, Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 import { SLOTS_OF } from './EquipAsk.tsx';
 import { AscendPick, classesOf } from './AscendPick.tsx';
 
@@ -204,16 +204,19 @@ export function ItemBench({
                 <select aria-label="Slot" value={slot} onChange={(e) => setSlot(e.target.value as Slot)}>
                   {slots.map((s) => (
                     <option key={s} value={s}>
-                      {s}
+                      {slotWords(s)}
                     </option>
                   ))}
                 </select>
               )}{' '}
-              {onEquip && slot && (
-                <button className="ghost" title="Wear it on the open character, in the app: the game save is not changed" onClick={() => onEquip(slot, { prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined, ascendant: ascendant || undefined })}>
-                  Equip in {slot}…
-                </button>
-              )}
+              {onEquip &&
+                slot &&
+                // a ring: either finger, whichever one is being looked at
+                (OTHER_RING[slot] ? slots : [slot]).map((s) => (
+                  <button key={s} className="ghost" title="Wear it on the open character, in the app: the game save is not changed" onClick={() => onEquip(s, { prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined, ascendant: ascendant || undefined })}>
+                    Equip in {slotWords(s)}…
+                  </button>
+                ))}
             </h4>
             {!trial && <div className="meta">Trying it on…</div>}
             {trial && now && slot && (
@@ -225,7 +228,7 @@ export function ItemBench({
                     <b>The seen copy instead:</b> <Deltas now={metricsOf(settled(now))} after={metricsOf(settled(seenTrial))} />
                   </div>
                 )}
-                <ItemCompare next={trial.sim.items.find((i) => i.slot === slot)} current={sim.items.filter((i) => i.slot === slot)} third={seen && seenTrial?.sim.items.find((i) => i.slot === slot)} thirdTitle="Seen copy" />
+                <ItemCompare next={trial.sim.items.find((i) => i.slot === slot)} current={sim.items.filter((i) => i.slot === slot)} currentTitle={OTHER_RING[slot] ? `Worn in ${slotWords(slot)}` : undefined} third={seen && seenTrial?.sim.items.find((i) => i.slot === slot)} thirdTitle="Seen copy" beside={besideOf(sim, slot)} />
               </>
             )}
           </>
