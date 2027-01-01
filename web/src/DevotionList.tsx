@@ -37,6 +37,7 @@ export function PowerInfo({ star, mark }: { star: StarNode; mark?: (base: string
         {star.powerKind && <small> · {KIND_LABEL[star.powerKind]}</small>}
       </div>
       {star.powerDescription && <div className={cls('line told', star.powerDescription)}>{star.powerDescription}</div>}
+      <div className={star.powerOnPets ? 'line pet' : 'meta'}>{star.powerOnPets ? 'Can be bound to a pet summon: the pet sets it off.' : 'Cannot be bound to a pet summon.'}</div>
       {!!star.powerLines?.length && <div className="meta">At level {star.powerMaxLevel}, its highest:</div>}
       {star.powerLines?.map((l, j) => (
         <div key={j} className={cls('line', l)}>
@@ -69,6 +70,7 @@ export interface DevotionListProps {
 export function DevotionList({ layout, colors, have, taken, onToggle, onAll, onShow }: DevotionListProps) {
   const [text, setText] = useKept('devo.text', '', (v) => typeof v === 'string');
   const [power, setPower] = useKept<string>('devo.power', '', (v) => typeof v === 'string');
+  const [onPets, setOnPets] = useKept('devo.onPets', false, (v) => typeof v === 'boolean');
   const [gives, setGives] = useKept<string[]>('devo.gives', [], Array.isArray);
   const [afford, setAfford] = useKept('devo.afford', false, (v) => typeof v === 'boolean');
   const [state, setState] = useKept<string>('devo.state', '', (v) => typeof v === 'string');
@@ -91,6 +93,7 @@ export function DevotionList({ layout, colors, have, taken, onToggle, onAll, onS
       text,
       attrs: rows.filter(known).map((r) => ({ id: known(r)!.id, where: r.where || undefined, min: number(r.min), max: number(r.max), mode: r.mode })),
       power: (power || undefined) as DevoQuery['power'],
+      onPets: onPets || undefined,
       gives: gives.length ? gives : undefined,
       afford: afford ? have : undefined,
       maxPoints: number(maxPoints),
@@ -98,7 +101,7 @@ export function DevotionList({ layout, colors, have, taken, onToggle, onAll, onS
       sort,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, rows, byName, power, gives, afford, have, maxPoints, state, sortBy, asc]);
+  }, [text, rows, byName, power, onPets, gives, afford, have, maxPoints, state, sortBy, asc]);
   const count = (c: Constellation) => c.stars.filter(taken).length;
   const found = searchDevotions(layout.constellations, query, count);
 
@@ -108,10 +111,11 @@ export function DevotionList({ layout, colors, have, taken, onToggle, onAll, onS
     const m = sortBy.match(/^(attr|per):(\d+)$/);
     if (m) setSortBy(Number(m[2]) === i ? '' : Number(m[2]) > i ? `${m[1]}:${Number(m[2]) - 1}` : sortBy);
   };
-  const filtered = !!(text || power || gives.length || afford || state || maxPoints || rows.length);
+  const filtered = !!(text || power || onPets || gives.length || afford || state || maxPoints || rows.length);
   const clear = () => {
     setText('');
     setPower('');
+    setOnPets(false);
     setGives([]);
     setAfford(false);
     setState('');
@@ -154,6 +158,10 @@ export function DevotionList({ layout, colors, have, taken, onToggle, onAll, onS
             </button>
           ))}
         </div>
+        <label className="picker ownedonly" title="Only constellations whose celestial power the game lets you bind to a skill that summons a pet. The pet then sets the power off.">
+          <input type="checkbox" checked={onPets} onChange={(e) => setOnPets(e.target.checked)} />
+          <span>Only powers that can go on a pet summon</span>
+        </label>
         <h4>Gives affinity</h4>
         <div className="chips">
           {layout.affinities.map((a) => (

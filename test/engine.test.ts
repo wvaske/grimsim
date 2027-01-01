@@ -790,6 +790,11 @@ test('devotion search: star bonuses, celestial powers at their highest level, an
   // star bonuses are those of the whole constellation, largest first
   const fire = searchDevotions(list, { attrs: [{ id: 'offensiveFireModifier', where: 'stars' }] });
   assert.ok(fire.length > 3 && fire.every((c, i) => !i || devoAttr(fire[i - 1], 'offensiveFireModifier').value >= devoAttr(c, 'offensiveFireModifier').value));
+  // which powers the game lets sit on a pet summon: attacks set off by attacking, not buffs on the character or powers set off by being hit
+  const petPowers = powers.filter((s) => s.powerOnPets).map((s) => s.power);
+  for (const p of ['Twin Fangs', 'Elemental Storm', "Wendigo's Mark", 'Blind Fury']) assert.ok(petPowers.includes(p), p);
+  for (const p of ["Shepherd's Call", 'Turtle Shell', 'Healing Rain', "Bysmiel's Command", 'Fetid Pool']) assert.ok(!petPowers.includes(p), p);
+  assert.ok(names({ onPets: true }).includes('Bat') && !names({ onPets: true }).includes("Shepherd's Crook") && names({ onPets: true }).length === petPowers.length);
   // kinds of power, affinity, state, and the modes
   assert.ok(names({ power: 'summon' }).includes('Revenant') && !names({ power: 'none' }).some((n) => names({ power: 'any' }).includes(n)));
   assert.equal(names({ power: 'any' }).length + names({ power: 'none' }).length, list.length);

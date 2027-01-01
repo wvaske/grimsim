@@ -6,6 +6,9 @@ export type DevoScope = 'stars' | 'power';
 export const DEVO_SCOPES: readonly DevoScope[] = ['stars', 'power'];
 export const DEVO_SCOPE_LABEL: Record<DevoScope, string> = { stars: 'star bonuses', power: 'celestial power' };
 
+/** Classes of the skills that summon a lasting pet. */
+export const PET_SUMMON_CLASS = /^Skill_(Targeted)?SpawnPet$/;
+
 export type DevoMode = 'and' | 'or' | 'not';
 
 export interface DevoFilter {
@@ -24,6 +27,8 @@ export interface DevoQuery {
   attrs?: DevoFilter[];
   /** Only constellations with a celestial power (`any`), with one of a kind, or with none. */
   power?: 'any' | 'none' | PowerKind;
+  /** Only constellations whose power can be bound to a pet summon. */
+  onPets?: boolean;
   /** Affinities given: any one is enough. */
   gives?: string[];
   /** Affinity in hand: only constellations that need no more than this. */
@@ -72,6 +77,7 @@ export function searchDevotions(list: Constellation[], q: DevoQuery, stars: (c: 
     if (q.power === 'any' && !p) return false;
     if (q.power === 'none' && p) return false;
     if (q.power && q.power !== 'any' && q.power !== 'none' && p?.powerKind !== q.power) return false;
+    if (q.onPets && !c.stars.some((s) => s.powerOnPets)) return false;
     if (q.gives?.length && !q.gives.some((a) => (c.grants[a] ?? 0) > 0)) return false;
     if (q.afford && Object.entries(c.requires).some(([a, v]) => (q.afford![a] ?? 0) < v)) return false;
     if (q.maxPoints != null && c.stars.length > q.maxPoints) return false;
