@@ -6,7 +6,7 @@ import { extractSkillBonuses, type SkillBonuses } from './engine/collect.ts';
 import { simulate, skillDisplayName, type ItemView } from './engine/sim.ts';
 import { rebalance, type SkillMove } from './priority.ts';
 import { judge, metricsOf, skillPointChange, type Metrics, type SkillPoints, type Verdict } from './metrics.ts';
-import type { Build, ItemRef, Slot } from './engine/types.ts';
+import { OTHER_RING, type Build, type ItemRef, type Slot } from './engine/types.ts';
 
 export { metricsOf, judge, skillPointChange, RESIST_ORDER, type Metrics, type SkillPoints } from './metrics.ts';
 
@@ -188,6 +188,10 @@ export interface Candidate {
   /** Overall change: % of all damage (own and pets together), % of health, and a quarter point per point of resistance. */
   score: number;
   verdict: Verdict;
+  /** For a ring: what is worn on the other finger, which stays on. */
+  beside?: ItemView;
+  /** For a ring: the same item worn on the other finger instead. */
+  other?: Candidate;
 }
 
 export interface Candidates {
@@ -253,10 +257,12 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
   for (const { ref, places, copies } of byRef.values()) {
     // every copy that is owned is already on the build: there is not another one to put in a second slot
     if (Object.values(build.equipment).filter((e) => sameRef(e, ref)).length >= copies) continue;
-    const ways = placements(classOf(db, ref.base), build, db).filter((w) => !opts.slot || w[opts.slot] === 'item');
-    if (!ways.length) continue;
+    // a ring asked for one finger is tried on the other too, to be shown beside it
+    const pair = opts.slot && OTHER_RING[opts.slot];
+    const ways = placements(classOf(db, ref.base), build, db).filter((w) => !opts.slot || w[opts.slot] === 'item' || (pair && w[pair] === 'item'));
+    if (!ways.some((w) => !opts.slot || w[opts.slot] === 'item')) continue;
     wearable++;
-    let best: Candidate | undefined;
+    const tried: Candidate[] = [];
     for (const way of ways) {
       const slot = (Object.keys(way) as Slot[]).find((s) => way[s] === 'item')!;
       const old = build.equipment[slot];
@@ -288,9 +294,14 @@ export async function candidates(db: GameDB, build: Build, found: FoundItem[], o
       const moved = rebalance(db, next, sim);
       const after = metricsOf(moved?.sim ?? sim);
       const c: Candidate = { moves: moved?.moves, id: refKey(ref), places, item, equip, replaces: replaced.map((i) => i.name), replaced, skillBonuses: skillBonusesFor(db, build, worn), skillPoints: skillPointChange(settled?.sim ?? base, moved?.sim ?? sim), tooHigh: item.level > build.level, after, ...judge(now, after) };
-      if (!best || c.score > best.score) best = c;
+      const beside = OTHER_RING[slot] && wornIn.get(OTHER_RING[slot]);
+      tried.push(beside ? { ...c, beside } : c);
     }
-    if (best) items.push(best);
+    // the slot that was asked for, or else the better of the two
+    const best = opts.slot ? tried.find((c) => c.item.slot === opts.slot) : tried.reduce<Candidate | undefined>((b, c) => (!b || c.score > b.score ? c : b), undefined);
+    if (!best) continue;
+    const other = tried.find((c) => c !== best);
+    items.push(other ? { ...best, other } : best);
   }
   items.sort((a, b) => b.score - a.score);
   return { now, moves: settled?.moves, items, found: found.length, wearable };

@@ -106,6 +106,34 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   const fireAndCold = [{ id: 'defensiveFire' }, { id: 'defensiveCold' }];
   assert.ok(searchItems(ix, { attrs: fireAndCold, anyAttr: true }).total > searchItems(ix, { attrs: fireAndCold }).total);
   assert.equal(searchItems(ix, { attrs: [{ id: 'constructor' }] }).total, 0);
+  // skills with points: an item counts when a bonus reaches one, and the total counts a wide bonus once for each skill it reaches
+  const { ANY_POINTED, pointedLevels } = await import('../src/core/items.ts');
+  const direct = ix.find((e) => e.skillRefs.some((x) => x.skill && x.cls))!;
+  const ref = direct.skillRefs.find((x) => x.skill && x.cls)!;
+  const pointed = { skills: [ref.skill!, 'records/none/a.dbr', 'records/none/b.dbr'], classes: { [ref.cls!]: 1, Nobody: 2 } };
+  assert.ok(queryProblem({ pointed: { skills: 'x' } }));
+  assert.equal(queryProblem({ pointed, sort: { by: 'pointed' }, skills: [{ name: ANY_POINTED }] }), undefined);
+  const reach = searchItems(ix, { pointed, skills: [{ name: ANY_POINTED }], limit: 100000 });
+  assert.ok(reach.items.includes(direct) && reach.items.every((e) => pointedLevels(e, pointed) > 0));
+  assert.ok(reach.items.some((e) => e.skillRefs.some((x) => x.all)) && reach.total < ix.length);
+  for (let i = 1; i < reach.items.length; i++) assert.ok(pointedLevels(reach.items[i - 1], pointed) >= pointedLevels(reach.items[i], pointed));
+  const wideOnly = ix.find((e) => e.skillRefs.length === 1 && e.skillRefs[0].all)!;
+  assert.equal(pointedLevels(wideOnly, pointed), wideOnly.skillRefs[0].levels! * 3);
+  assert.equal(searchItems(ix, { skills: [{ name: ANY_POINTED }] }).total, 0);
+  const byPoints = searchItems(ix, { pointed, sort: { by: 'pointed' }, limit: 50 }).items;
+  assert.ok(pointedLevels(byPoints[0], pointed) >= pointedLevels(reach.items[0], pointed));
+  // by the skills asked for: what all-skills bonuses add to the skill counts in the order
+  const named = direct.skills[direct.skillRefs.indexOf(ref)].replace(/^\+\d+ to /, '');
+  const sorted = searchItems(ix, { skills: [{ name: named }], sort: { by: 'skills' }, limit: 100000 }).items;
+  const tot = (e: (typeof ix)[number]) => (e.skillLevels[named] ?? 0) + (e.skillLevels[`All skills in ${ref.cls}`] ?? 0) + (e.skillLevels['All skills'] ?? 0);
+  for (let i = 1; i < sorted.length; i++) assert.ok(tot(sorted[i - 1]) >= tot(sorted[i]));
+  // prefixes and suffixes say what the loot tables put them on, and are found by it
+  const onRings = searchItems(ix, { types: ['prefix', 'suffix'], fits: ['ring'], limit: 100000 });
+  const affixes = searchItems(ix, { types: ['prefix', 'suffix'], limit: 100000 });
+  assert.ok(onRings.total > 20 && onRings.total < affixes.total && onRings.items.every((e) => e.fits!.includes('ring')));
+  assert.ok(searchItems(ix, { types: ['suffix'], fits: ['sword2h'], limit: 100000 }).items.some((e) => !e.fits!.includes('ring')));
+  // with no type chosen, components and augments for the kind come too
+  assert.ok(searchItems(ix, { fits: ['ring'], limit: 100000 }).items.some((e) => e.type === 'component') && searchItems(ix, { fits: ['ring'], limit: 100000 }).total > onRings.total);
   // by name: Z to A like every other order, A to Z when turned around
   const az = searchItems(ix, { types: ['relic'], sort: { by: 'name', asc: true } }).items;
   const za = searchItems(ix, { types: ['relic'], sort: { by: 'name' } }).items;
@@ -161,7 +189,9 @@ test('item index and search', { skip: !existsSync(`${GAME}/database/database.arz
   const rs = searchItems(ix, { skills: [{ name: 'Raise Skeletons' }], limit: 5000 });
   assert.equal(rs.total, opts.find((o) => o.name === 'Raise Skeletons')!.count);
   assert.ok(rs.items.every((e) => e.skillLevels['Raise Skeletons'] > 0));
-  for (let i = 1; i < rs.items.length; i++) assert.ok(rs.items[i - 1].skillLevels['Raise Skeletons'] >= rs.items[i].skillLevels['Raise Skeletons']);
+  // in order of everything the item adds to the skill: its own levels, and those to all skills of the class or of every class
+  const toRaise = (e: (typeof ix)[number]) => e.skillLevels['Raise Skeletons'] + (e.skillLevels['All skills in Necromancer'] ?? 0) + (e.skillLevels['All skills'] ?? 0);
+  for (let i = 1; i < rs.items.length; i++) assert.ok(toRaise(rs.items[i - 1]) >= toRaise(rs.items[i]));
   const rs3 = searchItems(ix, { skills: [{ name: 'Raise Skeletons', min: 3 }], limit: 5000 });
   assert.ok(rs3.total > 0 && rs3.total < rs.total && rs3.items.every((e) => e.skillLevels['Raise Skeletons'] >= 3));
   const two = [{ name: 'Raise Skeletons' }, { name: 'Summon Blight Fiend' }];
@@ -545,7 +575,8 @@ test('real data: components and augments are found by what they go on, and skill
   const n = (q: Parameters<typeof searchItems>[1]) => searchItems(ix, { ...q, limit: 50000 });
   const rings = n({ fits: ['ring'] });
   assert.ok(rings.total > 20);
-  assert.ok(rings.items.every((e) => (e.type === 'component' || e.type === 'augment') && (!e.fits || e.fits.includes('ring'))));
+  // what attaches to a ring, and the prefixes and suffixes that drop on one; nothing else
+  assert.ok(rings.items.every((e) => ((e.type === 'component' || e.type === 'augment') && (!e.fits || e.fits.includes('ring'))) || ((e.type === 'prefix' || e.type === 'suffix') && e.fits!.includes('ring'))));
   assert.ok(rings.items.some((e) => e.type === 'component') && rings.items.some((e) => e.type === 'augment'));
   // an augment for jewelry is not offered for a two-handed weapon
   const twoHand = new Set(n({ fits: ['sword2h'], types: ['augment'] }).items.map((e) => e.record));
@@ -572,9 +603,16 @@ test('real data: components and augments are found by what they go on, and skill
   assert.equal(ref.cls, 'Necromancer');
   assert.ok(ref.skill && ref.skill === ref.skill.toLowerCase());
   const wide = ix.find((e) => e.skills.some((l) => /to all skills in Necromancer$/.test(l)))!;
-  assert.deepEqual(wide.skillRefs[wide.skills.findIndex((l) => /to all skills in Necromancer$/.test(l))], { cls: 'Necromancer' });
+  {
+    const i = wide.skills.findIndex((l) => /to all skills in Necromancer$/.test(l));
+    // with the levels the line says
+    assert.deepEqual(wide.skillRefs[i], { cls: 'Necromancer', levels: Number(/^\+(\d+)/.exec(wide.skills[i])![1]) });
+  }
   const all = ix.find((e) => e.skills.some((l) => /to all skills$/.test(l)))!;
-  assert.deepEqual(all.skillRefs[all.skills.findIndex((l) => /to all skills$/.test(l))], { all: true });
+  {
+    const i = all.skills.findIndex((l) => /to all skills$/.test(l));
+    assert.deepEqual(all.skillRefs[i], { all: true, levels: Number(/^\+(\d+)/.exec(all.skills[i])![1]) });
+  }
   assert.ok(ix.some((e) => e.modifiers.some((m) => m.record && m.mastery)));
 });
 
@@ -752,6 +790,11 @@ test('devotion search: star bonuses, celestial powers at their highest level, an
   // star bonuses are those of the whole constellation, largest first
   const fire = searchDevotions(list, { attrs: [{ id: 'offensiveFireModifier', where: 'stars' }] });
   assert.ok(fire.length > 3 && fire.every((c, i) => !i || devoAttr(fire[i - 1], 'offensiveFireModifier').value >= devoAttr(c, 'offensiveFireModifier').value));
+  // which powers the game lets sit on a pet summon: attacks set off by attacking, not buffs on the character or powers set off by being hit
+  const petPowers = powers.filter((s) => s.powerOnPets).map((s) => s.power);
+  for (const p of ['Twin Fangs', 'Elemental Storm', "Wendigo's Mark", 'Blind Fury']) assert.ok(petPowers.includes(p), p);
+  for (const p of ["Shepherd's Call", 'Turtle Shell', 'Healing Rain', "Bysmiel's Command", 'Fetid Pool']) assert.ok(!petPowers.includes(p), p);
+  assert.ok(names({ onPets: true }).includes('Bat') && !names({ onPets: true }).includes("Shepherd's Crook") && names({ onPets: true }).length === petPowers.length);
   // kinds of power, affinity, state, and the modes
   assert.ok(names({ power: 'summon' }).includes('Revenant') && !names({ power: 'none' }).some((n) => names({ power: 'any' }).includes(n)));
   assert.equal(names({ power: 'any' }).length + names({ power: 'none' }).length, list.length);

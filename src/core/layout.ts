@@ -2,6 +2,7 @@ import type { Rec } from './arz.ts';
 import { cleanText, num, str, type GameDB } from './gamedb.ts';
 import { Bag } from './engine/bag.ts';
 import { extractStats } from './engine/collect.ts';
+import { PET_SUMMON_CLASS } from './devosearch.ts';
 import { targetsEnemy } from './engine/debuffs.ts';
 import { bagLines, MODIFIER_CLASS, skillDisplayName, skillLines, summonAbilities } from './engine/sim.ts';
 import { bagAttrs, groupAttrs, recAttrs, skillAttrs, type Attrs } from './items.ts';
@@ -58,6 +59,8 @@ export interface StarNode {
   powerPetLines?: string[];
   /** An attack, something cast on the character (a buff, a shield, a heal), or a summon. */
   powerKind?: PowerKind;
+  /** The game lets the power be bound to a skill that summons a pet: the pet then sets it off. */
+  powerOnPets?: boolean;
 }
 
 export type PowerKind = 'attack' | 'buff' | 'summon';
@@ -158,6 +161,15 @@ function powerTop(rec: Rec | undefined, linked: Rec | undefined): number {
   return (Array.isArray(steps) ? steps.length : 0) || num(rec?.skillMaxLevel) || num(linked?.skillMaxLevel) || 1;
 }
 
+/**
+ * Whether a celestial power may sit on a pet summon. The game lists, on the power or on the buff it
+ * works through, a template for each kind of skill it can be bound to.
+ */
+function bindsToPets(db: GameDB, rec: Rec, linked: Rec | undefined): boolean {
+  const list = [rec.skillTemplates, linked?.skillTemplates].find((x) => x !== undefined && x !== '');
+  return (Array.isArray(list) ? list : list ? [list] : []).some((t) => PET_SUMMON_CLASS.test(str(db.get(str(t))?.Class)));
+}
+
 /** The devotion map: constellations, their stars and the links between them. */
 export function devotionLayout(db: GameDB): DevotionLayout {
   const master = db.get('records/ui/skills/devotion/devotion_mastertable.dbr');
@@ -189,7 +201,7 @@ export function devotionLayout(db: GameDB): DevotionLayout {
       const bag = new Bag();
       const pet = new Bag();
       let power: string | undefined;
-      let told: Pick<StarNode, 'powerDescription' | 'powerLines' | 'powerPetLines' | 'powerKind'> = {};
+      let told: Pick<StarNode, 'powerDescription' | 'powerLines' | 'powerPetLines' | 'powerKind' | 'powerOnPets'> = {};
       if (rec) {
         const passive = str(rec.Class) === 'Skill_Passive';
         if (passive) {
@@ -208,6 +220,7 @@ export function devotionLayout(db: GameDB): DevotionLayout {
             powerLines: lines,
             powerPetLines: petLines,
             powerKind: /SpawnPet/.test(cls) ? 'summon' : /Attack/.test(cls) ? 'attack' : 'buff',
+            powerOnPets: bindsToPets(db, rec, linked),
           };
           const of: Attrs = (con.attrs.power ??= {});
           skillAttrs(db, rec, top, of);

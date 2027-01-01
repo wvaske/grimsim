@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TabActive } from './pins.ts';
 import { SkillCard, SkillLine, useAllSkills } from './SkillTip.tsx';
 import { searchSkills } from './skillinfo.ts';
@@ -6,7 +6,7 @@ import { SkillPriority } from './SkillPriority.tsx';
 import { clampLevel, MAX_LEVEL, newBuild, pointsOf, setAttributePoints } from '../../src/core/newbuild.ts';
 import { readKept, writeKept } from './kept.ts';
 import type { AttackView, ItemView, PetView, SimResult, SkillView, StatValue } from '../../src/core/engine/sim.ts';
-import { SLOTS, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
+import { OTHER_RING, SLOTS, slotWords, type Build, type Contribution, type ItemRef, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
 import type { SeenVariant } from '../../src/core/seen.ts';
 import { api, settled, tex, type CharEntry, type CharacterResponse, type Moved, type Status } from './api.ts';
@@ -20,7 +20,7 @@ import { Items } from './Items.tsx';
 import { Compare } from './Compare.tsx';
 import { AutoSaver } from './autosave.ts';
 import { FoundItems, movesText } from './FoundItems.tsx';
-import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
+import { besideOf, Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 import { applyPick, type PartKey } from './itemdiff.ts';
 import { SortTh, useSort } from './SortTh.tsx';
 import { sortRows } from './sorting.ts';
@@ -724,7 +724,7 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
   const bySlot = new Map(sim.items.map((it) => [it.slot, it]));
 
   // an item from the list tried on the build, to look at beside the worn one before taking it
-  const [trial, setTrial] = useState<{ entry: ItemEntry; sim?: SimResult; moved?: Moved; now?: { sim: SimResult; moved?: Moved }; error?: string }>();
+  const [trial, setTrial] = useState<{ entry: ItemEntry; slot: Slot; sim?: SimResult; moved?: Moved; now?: { sim: SimResult; moved?: Moved }; error?: string }>();
   const trialSeq = useRef(0);
   const closeTrial = () => {
     trialSeq.current++;
@@ -739,13 +739,15 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
   }, [!!trial]);
 
   // an item chosen for a slot whose item has a component or augment: asked whether they move onto it
-  const [asking, setAsking] = useState<ItemEntry>();
-  const pick = (e: ItemEntry) => {
+  const [asking, setAsking] = useState<{ entry: ItemEntry; slot?: Slot }>();
+  /** `to` is the slot when it has been chosen already; a ring without one is asked which finger. */
+  const pick = (e: ItemEntry, to?: Slot) => {
     if (!picking) return;
-    const { slot, part } = picking;
-    if (part === 'base' && hasAttached(build, slot)) {
+    const { part } = picking;
+    const slot = to ?? picking.slot;
+    if (part === 'base' && ((!to && OTHER_RING[slot]) || hasAttached(build, slot))) {
       closeTrial();
-      setAsking(e);
+      setAsking({ entry: e, slot: to });
       return;
     }
     onChange((b) => applyPick(b, slot, part, e.record));
@@ -755,31 +757,35 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
   const [ascending, setAscending] = useState<{ slot: Slot; value: string }>();
   /** What a component or augment has to fit to go on the item in the slot. */
   const fitOf = (slot: Slot) => fitOfClass(bySlot.get(slot)?.itemClass ?? '');
-  const tryOn = (e: ItemEntry) => {
-    if (!picking) return;
+  const tryOn = (e: ItemEntry, slot = picking?.slot) => {
+    if (!picking || !slot) return;
     const mine = ++trialSeq.current;
     const next = structuredClone(build);
-    applyPick(next, picking.slot, picking.part, e.record);
-    setTrial({ entry: e });
+    applyPick(next, slot, picking.part, e.record);
+    setTrial({ entry: e, slot });
     // a build with a priority list is judged with its over-cap points moved, on both sides
     const listed = !!build.skillPriority?.length;
     Promise.all([api.simulateMoved(next), listed ? api.simulateMoved(build) : undefined])
-      .then(([after, now]) => trialSeq.current === mine && setTrial({ entry: e, sim: after.sim, moved: after.moved, now }))
-      .catch((err) => trialSeq.current === mine && setTrial({ entry: e, error: (err as Error)?.message || String(err) || 'The simulation failed.' }));
+      .then(([after, now]) => trialSeq.current === mine && setTrial({ entry: e, slot, sim: after.sim, moved: after.moved, now }))
+      .catch((err) => trialSeq.current === mine && setTrial({ entry: e, slot, error: (err as Error)?.message || String(err) || 'The simulation failed.' }));
   };
 
   if (picking) {
+    // a ring can go on either finger, whichever slot the choosing started from
+    const fingers: Slot[] = picking.part === 'base' && OTHER_RING[picking.slot] ? ['ring1', 'ring2'] : [];
     return (
       <>
         <div className="title">
           <h3>
-            Choose {picking.part === 'base' ? 'an item' : `a ${picking.part}`} for {picking.slot}
+            Choose {picking.part === 'base' ? 'an item' : `a ${picking.part}`} for {slotWords(picking.slot)}
           </h3>
           <button className="ghost" onClick={() => setPicking(undefined)}>
             Cancel
           </button>
         </div>
-        {(picking.part === 'prefix' || picking.part === 'suffix') && <div className="note">Affixes are not filtered by which items they can be on.</div>}
+        {(picking.part === 'prefix' || picking.part === 'suffix') && (
+          <div className="note">{fitOf(picking.slot) ? `Only the ${picking.part === 'prefix' ? 'prefixes' : 'suffixes'} the loot tables put on a ${fitLabel(fitOf(picking.slot)!)}.` : 'Affixes are not filtered by which items they can be on.'}</div>
+        )}
         {(picking.part === 'component' || picking.part === 'augment') && fitOf(picking.slot) && (
           <div className="note">
             Only the {picking.part}s that can go on {bySlot.get(picking.slot)?.name ?? 'this item'} ({fitLabel(fitOf(picking.slot)!)}).
@@ -787,13 +793,13 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
         )}
         {picking.part === 'base' && (
           <>
-            <FoundItems key={picking.slot} build={build} chars={chars} charId={charId} onChange={onChange} forSlot={picking.slot} onWorn={() => setPicking(undefined)} title={`Your own items for ${picking.slot}`} />
+            <FoundItems key={picking.slot} build={build} chars={chars} charId={charId} onChange={onChange} forSlot={picking.slot} onWorn={() => setPicking(undefined)} title={`Your own items for ${slotWords(picking.slot)}`} />
             <h3 className="or">Or any item in the game</h3>
           </>
         )}
         <Items
           fixedTypes={picking.part === 'base' ? SLOT_TYPES[picking.slot] : [picking.part]}
-          fixedFits={(picking.part === 'component' || picking.part === 'augment') && fitOf(picking.slot) ? [fitOf(picking.slot)!] : undefined}
+          fixedFits={picking.part !== 'base' && fitOf(picking.slot) ? [fitOf(picking.slot)!] : undefined}
           sim={sim}
           onPick={pick}
           pickLabel="Equip"
@@ -802,11 +808,12 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
         />
         {asking && (
           <EquipAsk
-            key={asking.record}
-            entry={asking}
+            key={asking.entry.record}
+            entry={asking.entry}
             build={build}
             sim={sim}
-            slot={picking.slot}
+            slot={asking.slot ?? (fingers.length ? undefined : picking.slot)}
+            prefer={picking.slot}
             onClose={() => setAsking(undefined)}
             onEquip={(fn) => {
               onChange(fn);
@@ -820,15 +827,36 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
             <section className="panel trial" role="dialog" aria-label={`${trial.entry.name} beside what is worn`} onClick={(e) => e.stopPropagation()}>
               <div className="title">
                 <h3>
-                  {trial.entry.name} in {picking.slot}
+                  {trial.entry.name} in {slotWords(trial.slot)}
                 </h3>
                 <span>
-                  <button onClick={() => pick(trial.entry)}>Equip</button>{' '}
+                  {fingers.length ? (
+                    fingers.map((s) => (
+                      <Fragment key={s}>
+                        <button className={s === trial.slot ? undefined : 'ghost'} onClick={() => pick(trial.entry, s)}>
+                          Equip in {slotWords(s)}
+                        </button>{' '}
+                      </Fragment>
+                    ))
+                  ) : (
+                    <>
+                      <button onClick={() => pick(trial.entry)}>Equip</button>{' '}
+                    </>
+                  )}
                   <button className="ghost" onClick={closeTrial}>
                     Close
                   </button>
                 </span>
               </div>
+              {fingers.length > 0 && (
+                <div className="chips" role="group" aria-label="Which ring it takes the place of">
+                  {fingers.map((s) => (
+                    <button key={s} className={s === trial.slot ? 'on' : ''} aria-pressed={s === trial.slot} onClick={() => s !== trial.slot && tryOn(trial.entry, s)}>
+                      In {slotWords(s)}: {bySlot.get(s) ? `replaces ${bySlot.get(s)!.name}` : 'empty'}
+                    </button>
+                  ))}
+                </div>
+              )}
               {trial.error && <div className="banner bad">{trial.error}</div>}
               {!trial.sim && !trial.error && <div className="meta">Trying it on…</div>}
               {trial.sim && (
@@ -842,7 +870,7 @@ export function Equipment({ sim, build, onChange, chars, charId, onEquipSet }: {
                       {trial.moved ? `With this on: ${movesText(trial.moved.moves)}${stillPast(trial.moved.left)}.` : 'With this on, none are past a cap.'}
                     </div>
                   )}
-                  <ItemCompare next={trial.sim.items.find((i) => i.slot === picking.slot)} current={sim.items.filter((i) => i.slot === picking.slot)} />
+                  <ItemCompare next={trial.sim.items.find((i) => i.slot === trial.slot)} current={sim.items.filter((i) => i.slot === trial.slot)} currentTitle={fingers.length ? `Worn in ${slotWords(trial.slot)} (replaced)` : undefined} beside={fingers.length ? besideOf(sim, trial.slot) : undefined} />
                 </>
               )}
             </section>

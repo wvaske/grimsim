@@ -101,6 +101,15 @@ test('items in bags and stash are tried on the build', { skip: !existsSync(`${GA
   // for one slot: only items that go there, each worn in that slot
   const ring2 = await candidates(db, build, found, { slot: 'ring2' });
   assert.ok(ring2.items.length > 0 && ring2.items.every((c) => c.equip.ring2 && c.item.slot === 'ring2' && c.item.itemClass === 'ArmorJewelry_Ring'));
+  // a ring is tried on the other finger too, and the ring that stays on is given beside each way
+  for (const c of ring2.items.filter((x) => x.other)) {
+    assert.ok(c.other!.equip.ring1 && c.other!.item.slot === 'ring1' && !c.other!.other);
+    assert.equal(c.beside?.slot ?? 'ring1', 'ring1');
+    assert.equal(c.other!.beside?.slot ?? 'ring2', 'ring2');
+  }
+  assert.ok(ring2.items.some((c) => c.other));
+  // with no slot asked for, the better finger comes first and the other is still offered
+  for (const c of r.items.filter((x) => x.other)) assert.ok(c.score >= c.other!.score && c.item.slot !== c.other!.item.slot && c.item.itemClass === 'ArmorJewelry_Ring');
   const heads = await candidates(db, build, found, { slot: 'head' });
   assert.ok(heads.items.every((c) => c.item.slot === 'head') && heads.wearable < r.wearable);
   // mastery-wide and all-skills bonuses count when the build has points in a skill they reach

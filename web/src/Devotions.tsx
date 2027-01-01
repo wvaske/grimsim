@@ -4,6 +4,7 @@ import type { Build } from '../../src/core/engine/types.ts';
 import type { SimResult } from '../../src/core/engine/sim.ts';
 import { api, tex } from './api.ts';
 import { points, setPoints } from './SkillTree.tsx';
+import { PET_SUMMON_CLASS } from '../../src/core/devosearch.ts';
 import { DevotionList, PowerInfo } from './DevotionList.tsx';
 import { useKept } from './kept.ts';
 
@@ -75,6 +76,8 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
 
   const powers = sim.skills.filter((s) => s.power);
   const bindable = sim.skills.filter((s) => s.bindable);
+  /** Records of the powers the game lets sit on a pet summon. */
+  const onPets = useMemo(() => new Set((layout?.constellations ?? []).flatMap((c) => c.stars.filter((s) => s.powerOnPets).map((s) => s.record.toLowerCase()))), [layout]);
   /** Bind a power to a skill ('' unbinds). A skill holds one power, so whatever was on it comes off. */
   const bind = (power: string, skill: string) =>
     onChange((b) => {
@@ -297,16 +300,21 @@ export function Devotions({ build, sim, onChange }: { build: Build; sim: SimResu
                 </span>
                 <select aria-label={`Skill ${p.name} is bound to`} value={p.power?.boundTo ?? ''} onChange={(e) => bind(p.record, e.target.value)}>
                   <option value="">not bound (never fires)</option>
-                  {bindable.map((s) => (
-                    <option key={s.record} value={s.record}>
-                      {s.name}
-                      {s.group === 'Granted by items' ? ' (item)' : ''}
-                    </option>
-                  ))}
+                  {bindable.map((s) => {
+                    const summon = PET_SUMMON_CLASS.test(s.cls);
+                    const fits = !summon || onPets.has(p.record.toLowerCase());
+                    return (
+                      <option key={s.record} value={s.record} disabled={!fits && p.power?.boundTo !== s.record}>
+                        {s.name}
+                        {s.group === 'Granted by items' ? ' (item)' : ''}
+                        {summon ? (fits ? ' (pet summon)' : ' (pet summon: not for this power)') : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
             ))}
-            <div className="meta">A power only fires through the skill it is bound to. A skill holds one power.</div>
+            <div className="meta">A power only fires through the skill it is bound to. A skill holds one power. On a pet summon the pet sets it off, and only some powers can go there.</div>
           </div>
         )}
         {mode === 'map' && <input className="search" placeholder="Find a constellation, power or bonus…" value={find} onChange={(e) => setFind(e.target.value)} />}

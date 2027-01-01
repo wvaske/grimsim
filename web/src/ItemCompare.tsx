@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
-import type { ItemView } from '../../src/core/engine/sim.ts';
+import type { ItemView, SimResult } from '../../src/core/engine/sim.ts';
+import { OTHER_RING, slotWords, type Slot } from '../../src/core/engine/types.ts';
 import { RESIST_ORDER, type Metrics, type SkillPoints } from '../../src/core/metrics.ts';
 import { tex } from './api.ts';
 import { n, TYPE_LABEL } from './App.tsx';
@@ -74,6 +75,12 @@ function Head({ it, empty }: { it?: ItemView; empty: string }) {
   );
 }
 
+/** For a ring slot: the ring on the other finger, to list beside the comparison. */
+export function besideOf(sim: SimResult, slot: Slot): { item?: ItemView; title: string } | undefined {
+  const pair = OTHER_RING[slot];
+  return pair && { item: sim.items.find((i) => i.slot === pair), title: `Worn in ${slotWords(pair)} (stays on)` };
+}
+
 const MARK: Record<DiffRow['status'], [string, string]> = { same: ['', ''], changed: ['~', '~'], added: ['+', ''], removed: ['', '−'] };
 const SAID: Record<DiffRow['status'], string> = { same: 'the same on both', changed: 'different numbers', added: 'added', removed: 'removed' };
 
@@ -94,7 +101,23 @@ function cells(rows: DiffRow[]): [Cell | undefined, Cell | undefined][] {
  * A new item beside the worn item (or items) it would replace, line against line:
  * what is added, what is removed, and what stays with other numbers.
  */
-export function ItemCompare({ next, current, third, thirdTitle }: { next?: ItemView; current: ItemView[]; /** Another item for the same slot, listed beside the two with its lines marked against the worn one. */ third?: ItemView; thirdTitle?: string }) {
+export function ItemCompare({
+  next,
+  current,
+  currentTitle,
+  third,
+  thirdTitle,
+  beside,
+}: {
+  next?: ItemView;
+  current: ItemView[];
+  currentTitle?: string;
+  /** Another item for the same slot, listed beside the two with its lines marked against the worn one. */
+  third?: ItemView;
+  thirdTitle?: string;
+  /** What is worn in the slot's twin (the other ring) and stays on: a third column, its lines marked against the new item, so both worn items are compared at once. */
+  beside?: { item?: ItemView; title: string };
+}) {
   const sections = diffItems(next, current);
   const count = diffCount(sections);
   const skills = (it?: ItemView) => it?.parts.filter((p) => p.skill) ?? [];
@@ -106,10 +129,10 @@ export function ItemCompare({ next, current, third, thirdTitle }: { next?: ItemV
         <span className="chg">{count.changed} changed</span>
         <span className="meta">{count.same} the same</span>
       </div>
-      <div className={third ? 'withthird' : undefined}>
+      <div className={third || beside ? 'withthird' : undefined} style={third && beside ? { gridTemplateColumns: '2fr 1fr 1fr' } : undefined}>
       <div className="cols">
         <div className="colhead">New</div>
-        <div className="colhead">Worn now</div>
+        <div className="colhead">{currentTitle ?? 'Worn now'}</div>
         <Head it={next} empty="Nothing" />
         <Head it={current[0]} empty="Empty slot" />
         {sections.map((s, i) => (
@@ -167,6 +190,30 @@ export function ItemCompare({ next, current, third, thirdTitle }: { next?: ItemV
             </Fragment>
           ))}
           {skills(third).map((p) => (
+            <GrantedSkillView key={p.role} skill={p.skill!} />
+          ))}
+        </div>
+      )}
+      {beside && (
+        <div className="thirdcol">
+          <div className="colhead">{beside.title}</div>
+          <Head it={beside.item} empty="Empty slot" />
+          {/* compared with the new item too: what only this one has, and what it has with other numbers */}
+          {beside.item &&
+            diffItems(next, [beside.item]).map((sec, i) => (
+              <Fragment key={i}>
+                {sec.role !== 'base' && sec.currentName && <h4>{`${sec.role}: ${sec.currentName}`}</h4>}
+                {sec.rows
+                  .filter((r) => r.current)
+                  .map((r, k) => (
+                    <div key={k} className={`line ${r.status}` + (r.current!.startsWith('Pets:') ? ' pet' : '')} title={r.status === 'removed' ? 'only on this one, not on the new item' : r.status === 'changed' ? 'on the new item with other numbers' : 'the same on the new item'}>
+                      <i aria-hidden>{MARK[r.status][1]}</i>
+                      <SkillLine text={r.current!} />
+                    </div>
+                  ))}
+              </Fragment>
+            ))}
+          {skills(beside.item).map((p) => (
             <GrantedSkillView key={p.role} skill={p.skill!} />
           ))}
         </div>

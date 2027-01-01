@@ -2,18 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import type { SeenVariant } from '../../src/core/seen.ts';
 import { SeenList } from './SeenList.tsx';
 import type { SimResult } from '../../src/core/engine/sim.ts';
-import type { Build, Slot } from '../../src/core/engine/types.ts';
+import { OTHER_RING, slotWords, type Build, type Slot } from '../../src/core/engine/types.ts';
 import type { ItemEntry } from '../../src/core/items.ts';
 import type { AffixChance, RollInfo } from '../../src/core/roll.ts';
 import { metricsOf, skillPointChange } from '../../src/core/metrics.ts';
 import { api, settled, tex, type CharEntry, type Moved, type SaveAdded, type SavePlace } from './api.ts';
-import { Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
+import { besideOf, Deltas, ItemCompare, SkillPointsLine } from './ItemCompare.tsx';
 import { SLOTS_OF } from './EquipAsk.tsx';
 import { AscendPick, classesOf } from './AscendPick.tsx';
 
 const pct = (x: number) => (x >= 0.1 ? `${(x * 100).toFixed(0)}%` : x >= 0.001 ? `${(x * 100).toFixed(1)}%` : x > 0 ? `${(x * 100).toFixed(2)}%` : '0%');
 const ANY = '';
 const NONE = 'none';
+const RARE = 'rare';
 
 function AffixSelect({ label, list, value, onChange }: { label: string; list: AffixChance[]; value: string; onChange: (v: string) => void }) {
   return (
@@ -22,6 +23,7 @@ function AffixSelect({ label, list, value, onChange }: { label: string; list: Af
       <select value={value} onChange={(e) => onChange(e.target.value)}>
         <option value={ANY}>by chance</option>
         <option value={NONE}>none</option>
+        {list.some((a) => a.rare) && <option value={RARE}>rare only</option>}
         {[false, true].map((rare) => {
           const group = list.filter((a) => a.rare === rare);
           return group.length ? (
@@ -159,7 +161,7 @@ export function ItemBench({
         {info && canRoll && (
           <>
             <div className="meta">
-              From {info.tables} loot {info.tables === 1 ? 'table' : 'tables'}, at item level {info.level}: {pct(info.plain)} of drops have no affix, {pct(info.rare)} have a rare one. Choose a prefix or suffix to hold a roll to it; the other is still rolled, among the drops that have yours.
+              From {info.tables} loot {info.tables === 1 ? 'table' : 'tables'}, at item level {info.level}: {pct(info.plain)} of drops have no affix, {pct(info.rare)} have a rare one. Choose a prefix or suffix to hold a roll to it, or “rare only” to roll among the rare ones; the other is still rolled, among the drops that have yours.
             </div>
             <div className="rollrow">
               <AffixSelect label="Prefix" list={info.prefixes} value={wish.prefix} onChange={(v) => setWish({ ...wish, prefix: v })} />
@@ -204,16 +206,19 @@ export function ItemBench({
                 <select aria-label="Slot" value={slot} onChange={(e) => setSlot(e.target.value as Slot)}>
                   {slots.map((s) => (
                     <option key={s} value={s}>
-                      {s}
+                      {slotWords(s)}
                     </option>
                   ))}
                 </select>
               )}{' '}
-              {onEquip && slot && (
-                <button className="ghost" title="Wear it on the open character, in the app: the game save is not changed" onClick={() => onEquip(slot, { prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined, ascendant: ascendant || undefined })}>
-                  Equip in {slot}…
-                </button>
-              )}
+              {onEquip &&
+                slot &&
+                // a ring: either finger, whichever one is being looked at
+                (OTHER_RING[slot] ? slots : [slot]).map((s) => (
+                  <button key={s} className="ghost" title="Wear it on the open character, in the app: the game save is not changed" onClick={() => onEquip(s, { prefix: rolled.prefix || undefined, suffix: rolled.suffix || undefined, ascendant: ascendant || undefined })}>
+                    Equip in {slotWords(s)}…
+                  </button>
+                ))}
             </h4>
             {!trial && <div className="meta">Trying it on…</div>}
             {trial && now && slot && (
@@ -225,7 +230,7 @@ export function ItemBench({
                     <b>The seen copy instead:</b> <Deltas now={metricsOf(settled(now))} after={metricsOf(settled(seenTrial))} />
                   </div>
                 )}
-                <ItemCompare next={trial.sim.items.find((i) => i.slot === slot)} current={sim.items.filter((i) => i.slot === slot)} third={seen && seenTrial?.sim.items.find((i) => i.slot === slot)} thirdTitle="Seen copy" />
+                <ItemCompare next={trial.sim.items.find((i) => i.slot === slot)} current={sim.items.filter((i) => i.slot === slot)} currentTitle={OTHER_RING[slot] ? `Worn in ${slotWords(slot)} (replaced)` : undefined} third={seen && seenTrial?.sim.items.find((i) => i.slot === slot)} thirdTitle="Seen copy" beside={besideOf(sim, slot)} />
               </>
             )}
           </>

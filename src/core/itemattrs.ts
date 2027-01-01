@@ -117,6 +117,8 @@ export function matchTerms(lines: string[], terms: Term[]): boolean {
 
 /** "Any skill in <class>": at least one skill of the class, whichever it is. */
 export const ANY_SKILL_IN = 'Any skill in ';
+/** A skill filter's name for "whichever skills the character has points in"; the query says which those are (`pointed`). */
+export const ANY_POINTED = 'Any skill with points';
 
 /** A modifier an item gives to one skill, as far as a search looks at it. */
 export interface ModOf {
